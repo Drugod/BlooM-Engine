@@ -164,6 +164,26 @@ Dos exportaciones del perfil mediano con semillas de simulación distintas diero
 
 Arrancaron y cerraron con código 0 los tres prototipos (rectángulo, ROOT_L1 y formas), Doom II MAP01 y BlooM BLM01. La referencia conserva el hash de FASE 0. Registros en `build-runtime-phase1.2.2/logs/final-suite.log` y `portal-final.stdout.log`. Los BAT y opciones se describen en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
 
+## FASE 1.2.3 — Navegación vertical
+
+Compilación incremental Windows x64 `RelWithDebInfo` en `build-bloom-phase1`. CTest aprobó 256 semillas por combinación de tamaño (5, 10 y 20) y perfil (plano, moderado e intenso), 2.304 generaciones. El corpus vertical varió los anchos, cotas, altura de paso y dimensiones de las transiciones. Incluyó comprobaciones de subida y retorno por el grafo, límites de peldaño, activación y vecinos de cada plataforma, rechazo de un portal bloqueado y bytes reproducibles.
+
+| Habitaciones | Moderado, ms/semilla | Intenso, ms/semilla | Sectores máximos moderado / intenso |
+|---|---:|---:|---:|
+| 5 | 2,94 | 3,08 | 30 / 44 |
+| 10 | 6,95 | 7,14 | 71 / 109 |
+| 20 | 15,27 | 15,76 | 140 / 230 |
+
+El mapa mediano plano de la fase anterior tenía 1.608 líneas porque cada arista expuesta de 48 unidades se emitía por separado. La simplificación se aplica al modo vertical y conserva las aberturas, las acciones y los cambios de sector. En BPR001 intenso con semilla 12345, UZDoom registró 54 sectores, 7 rutas de escalera y 3 ascensores. La preparación tomó 5,60 ms y redujo los vértices de 1.616 a 273 y las líneas de 1.670 a 327. BPR002 registró 59 sectores, 8 rutas de escalera y 3 ascensores, 1.696 → 313 vértices y 1.756 → 373 líneas en 5,88 ms.
+
+- **Escaleras en UZDoom:** el jugador subió y bajó caminando, con alturas registradas 0 → 64 → 0. La prueba fijó la posición inicial con `warp` y usó movimiento normal desde allí.
+- **Ascensor en UZDoom:** la prueba llamó la plataforma, subió y salió por el rellano de la cota 64 y regresó a cota 0. Las muestras fueron 0 → 64 → 64 → 0 → 0. Una prueba adicional desde el rellano alto verificó que la misma plataforma (sector 18) bajó a 0. Las pruebas no usaron salto ni agachado ni implican un recorrido completo humano.
+- **Transiciones:** las seis combinaciones de tamaño y perfil vertical completaron BPR001 → BPR002 → MAP02 desde memoria, usando `warp` solo para posicionarse ante los interruptores. No se crearon WAD en la carpeta de ejecución normal. Los snapshots del RNG de simulación coincidieron en las publicaciones.
+- **Exportación:** dos procesos con semillas de simulación distintas obtuvieron los mismos hashes para ambos mapas. BPR001 intenso: `1D7CC57361B48A01FFBB1D81F491383DA051D545D39C2381E6D4D86D8DD5B622`. BPR002: `76409DDA63DA6319566055D4103EB1B0FD6ED3E74841D2BAF8AD4CDE45A60826`. El archivo abrió en UZDoom como PWAD externo y Ultimate Doom Builder R4333 abrió BPR001 con 54 sectores y 327 líneas.
+- **Regresión:** los hashes de BPR001 con semilla 12345 coinciden para el plano, formas, ROOT_L1 y rectángulo. Doom II MAP01 y BlooM BLM01 cargaron y cerraron con código 0. El ejecutable de referencia conserva su hash.
+
+Registros: `build-phase1.2.3-ctest.log` y `build-runtime-phase1.2.3/logs/`. El BAT abre el perfil moderado. Véanse argumentos y comportamiento de los ascensores en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

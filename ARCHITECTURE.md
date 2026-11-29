@@ -2,6 +2,14 @@
 
 ## Base auditada
 
+### Verticalidad de FASE 1.2.3
+
+`proc_level.cpp` asigna alturas por distancia de grafo desde el inicio. Alterna cotas elevadas, neutras y hundidas y limita el salto entre habitaciones incluso en enlaces que cierran ciclos. Cada enlace vertical se materializa en una cadena de sectores. Se reserva un tramo recto en la ruta para el rellano y los peldaños o la plataforma. Suelo, techo y texturas superior e inferior se serializan en el UDMF existente.
+
+Los ascensores usan el especial nativo `Plat_DownWaitUpStayLip` (206), con tag único, labio cero y llamada repetible en ambos rellanos. El validador exige ambos finales, altura de paso, ausencia de vecinos que puedan cambiar el destino de la plataforma y una ruta bidireccional con las capacidades de Doom II. Un enlace de escalera comprueba peldaños transitables en ambos sentidos.
+
+`SimplifyLevelWalls` fusiona paredes sólidas consecutivas cuando el vértice intermedio solo une esas dos líneas, los lados tienen los mismos sectores y materiales y sus offsets son continuos. Las aberturas y líneas con especiales conservan sus extremos. El perfil plano y los tres prototipos previos conservan su serialización original.
+
 ### Grafo y geometría multisector de FASE 1.2.2
 
 `proc_level.h/.cpp` separa `LevelTopology` (nodos de habitación, aristas y destino) de la ocupación física. El plan crece sobre posiciones ortogonales abstractas, admite un modo lineal y añade enlaces candidatos para cerrar ciclos. La realización genera plantas con las siete familias, ajusta las bandas espaciales a sus dimensiones, desplaza cada habitación y selecciona aberturas en sus bordes. Un enlace puede compartir pared o crear un sector de pasillo con tramo recto o giros.

@@ -6,6 +6,19 @@ Contratos de diseño de FASE 0.3 y estado del prototipo de FASES 1.0 y 1.1. Las 
 
 ## Implementaciones existentes
 
+En FASE 1.2.3 el BAT inicia el perfil moderado. Usa `12345 flat` para el mapa plano anterior o `12345 intense` para el perfil intenso. `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus comportamientos previos. Los ascensores se llaman con **Usar** frente a la plataforma y completan su ciclo con mecanismos de UZDoom.
+
+| Opción experimental | Valor y significado |
+|---|---|
+| `-procvertical` | 0 plano (predeterminado en CLI), 1 moderado, 2 intenso |
+| `-procrise` | 16–96 unidades de diferencia máxima entre habitaciones conectadas, 64 |
+| `-procclearance` | 64–192 unidades de altura libre mínima, 80. Se respeta además la altura del perfil base |
+| `-procstairs`, `-proclifts` | Pesos relativos de 0–100, 75 y 25. Los desniveles de hasta 24 unidades se resuelven como peldaños |
+| `-procstep` | Altura máxima de peldaño de 12–24 unidades, 16 |
+| `-proctread`, `-procliftdepth` | Profundidad en celdas de 48 unidades, 1–2. Predeterminados 1 y 2 |
+
+Los anchos de pasillos de 96 y 144 unidades se conservan para peldaños, rellanos y plataformas. El grafo de sectores considera el paso por el ascensor condicionado a su llamada y a que llegue al rellano. Ambos lados permiten llamar a la misma plataforma. La validación usa radio 16, altura de pie 56 y escalón máximo 24 de Doom II, más un margen vertical de ocho unidades. El prototipo trabaja con un solo suelo y techo por posición XY, con volúmenes propios por sector.
+
 En FASE 1.2.2, `-procedural -proclevel -seed 12345` activa el nivel multisector. El BAT inicia diez habitaciones por defecto. Los modos `small`, `large`, `shapes`, `root` y `rectangle` se pasan como segundo argumento. Se puede añadir `-procexport` después del modo.
 
 | Opción del motor | Rango y valor predeterminado |

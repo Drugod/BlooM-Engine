@@ -51,7 +51,9 @@ Las licencias se cotejaron en el árbol del commit fijado. Antes de distribuir, 
 
 Riesgos: solapamientos y topología degenerada al combinar reglas, errores de alcanzabilidad por cotas o puertas, discrepancias de determinismo entre plataformas y procedencia de código o activos adicionales. Cada incorporación requiere una prueba representativa y verificación por archivo. Fijar la semántica y los límites del IR antes de ampliar la gramática evita que una regla inválida llegue a los lectores del motor.
 
-## Procedencia de las fases 1.2.0 y 1.2.1
+## Procedencia de las fases 1.2.x
+
+Para FASE 1.2.3 se revisaron `Room_floor_ceil_heights`, el recorrido `visit_room` que propaga la cota de entrada y `ROOM_CLASS.pick_stair_delta_h` en `scripts/room.lua` del commit auditado. El encabezado declara GPL-2.0-or-later. Se toma como referencia conceptual asignar cotas por relaciones y respetar desniveles admitidos al enlazar. La asignación por distancias, los peldaños por celdas y el grafo condicionado de ascensores están escritos en C++ en BlooM. La plataforma usa la acción de UZDoom. No se incorporó código adicional de Obsidian.
 
 En FASE 1.2.2 se cotejaron `Grower_sprout_room` y `Grower_new_prelim_conn` en `scripts/grower.lua` y `Connect_finalize` en `scripts/connect.lua` del commit auditado. Los encabezados declaran GPL-2.0-or-later. La separación entre propuesta de enlace y realización sirve como referencia conceptual. El código de grafo, ocupación, bandas, portales y validación de `proc_level.cpp` es implementación propia de BlooM. Esta fase reutiliza las formas nativas ya atribuidas y no importa código adicional de Obsidian.
 
