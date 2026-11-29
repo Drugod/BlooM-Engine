@@ -2,6 +2,12 @@
 
 ## Base auditada
 
+### Detalle arquitectónico de FASE 1.2.4
+
+`proc_detail.cpp` aplica reglas sobre la ocupación después del enrutado. Reserva el inicio, la salida, las aberturas y su margen de una celda. Las columnas dejan un anillo transitable. Las pilastras requieren una franja interior continua que permita rodearlas. Los anexos requieren una pared recta y espacio libre en su perímetro. Las vigas, plataformas, molduras y cambios de techo subdividen una franja interior de una sala. Cada regla comprueba sus condiciones y presupuesto antes de editar celdas o sectores.
+
+`proc_level.cpp` conserva el grafo original de habitaciones y añade un conjunto explícito de portales de detalle y otro de sectores visuales sellados. Comprueba el recorrido por celdas y los portales UDMF. Un sector visual debe tener ventana y permanecer fuera del recorrido. `proc_map.cpp` conserva los extremos de ventanas, portales y especiales al simplificar líneas. Las texturas superiores e inferiores y los offsets se emiten mediante el escritor UDMF existente. El detalle usa un estado derivado del RNG procedural y carga por el proveedor en memoria de la Fase 1.1.
+
 ### Verticalidad de FASE 1.2.3
 
 `proc_level.cpp` asigna alturas por distancia de grafo desde el inicio. Alterna cotas elevadas, neutras y hundidas y limita el salto entre habitaciones incluso en enlaces que cierran ciclos. Cada enlace vertical se materializa en una cadena de sectores. Se reserva un tramo recto en la ruta para el rellano y los peldaños o la plataforma. Suelo, techo y texturas superior e inferior se serializan en el UDMF existente.

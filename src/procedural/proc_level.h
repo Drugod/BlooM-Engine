@@ -2,6 +2,7 @@
 #pragma once
 
 #include "proc_map.h"
+#include "proc_detail.h"
 #include <utility>
 
 namespace BloomProc
@@ -20,6 +21,7 @@ struct LevelOptions
     int stairWeight = 75, liftWeight = 25;
     int stepHeight = 16;
     int treadCells = 1, liftCells = 2;
+    DetailOptions detail;
 };
 
 struct LevelTopology
@@ -45,6 +47,9 @@ struct GeneratedLevel
     };
     std::vector<Transition> transitions;
     int stairs = 0, lifts = 0, originalVertices = 0, originalLines = 0;
+    DetailCounts detailCounts{};
+    std::set<int> sealedDetails;
+    std::set<std::pair<int,int>> detailPassages;
 };
 
 void ValidateLevelOptions(const LevelOptions& options);

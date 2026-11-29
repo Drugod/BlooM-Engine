@@ -43,7 +43,8 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
             *stats = {level.topology.rooms, int(level.topology.links.size()), int(level.map.sectors.size()),
                 int(level.map.lines.size()), level.attempts, level.bends,
                 int(std::count(level.corridors.begin(), level.corridors.end(), -1)), level.exitApproach,
-                level.stairs, level.lifts, int(level.map.vertices.size()), level.originalVertices, level.originalLines};
+                level.stairs, level.lifts, int(level.map.vertices.size()), level.originalVertices, level.originalLines,
+                level.detailCounts};
         map = std::move(level.map);
         break;
     }

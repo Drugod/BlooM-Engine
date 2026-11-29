@@ -17,6 +17,7 @@ struct LevelStats
     int rooms, connections, sectors, lines, attempts, bends, direct;
     Vertex exitApproach;
     int stairs, lifts, vertices, originalVertices, originalLines;
+    DetailCounts detailCounts;
 };
 
 // Owned by the main thread. Readers can retain bytes after a session reset.

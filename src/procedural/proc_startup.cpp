@@ -40,6 +40,14 @@ FARG(proclifts, "Play", "Lift selection weight", "25", "0 to 100 relative to -pr
 FARG(procstep, "Play", "Limit stair riser height", "16", "12 to 24 map units.");
 FARG(proctread, "Play", "Set stair tread depth", "1", "1 or 2 cells of 48 units.");
 FARG(procliftdepth, "Play", "Set lift depth", "2", "1 or 2 cells of 48 units.");
+FARG(procdetail, "Play", "Choose architectural detail profile", "0", "0 none, 1 light, 2 moderate, 3 intense.");
+FARG(procdetailfreq, "Play", "Scale architectural feature frequency", "100", "Percent from 0 to 100.");
+FARG(procdetaillight, "Play", "Scale architectural lighting contrast", "100", "Percent from 0 to 100.");
+FARG(procoutdoors, "Play", "Scale outdoor room frequency", "100", "Percent from 0 to 100.");
+FARG(procdensity, "Play", "Scale architectural density", "100", "Percent from 0 to 100.");
+FARG(procsectorbudget, "Play", "Limit detailed map sectors", "512", "Maximum 1024.");
+FARG(procvertexbudget, "Play", "Limit detailed map vertices", "16000", "Maximum 32768.");
+FARG(proclinebudget, "Play", "Limit detailed map linedefs", "16000", "Maximum 32768.");
 
 namespace BloomProc
 {
@@ -87,7 +95,12 @@ void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
         "-c" + std::to_string(Options.clearance) + "-st" + std::to_string(Options.stairWeight) +
         "-lf" + std::to_string(Options.liftWeight) + "-p" + std::to_string(Options.stepHeight) +
         "-t" + std::to_string(Options.treadCells) + "-q" + std::to_string(Options.liftCells) + "-" : "";
-    const auto path = folder / (prefix + vertical + profile.mapName + "-" + std::to_string(seed) + ".wad");
+    const auto& d = Options.detail;
+    const auto detail = d.profile ?
+        "detail-v1-p" + std::to_string(d.profile) + "-f" + std::to_string(d.frequency) +
+        "-i" + std::to_string(d.lighting) + "-o" + std::to_string(d.outdoors) + "-g" + std::to_string(d.density) +
+        "-s" + std::to_string(d.sectors) + "-x" + std::to_string(d.vertices) + "-e" + std::to_string(d.lines) + "-" : "";
+    const auto path = folder / (prefix + vertical + detail + profile.mapName + "-" + std::to_string(seed) + ".wad");
     if (std::filesystem::exists(path))
     {
         std::ifstream input(path, std::ios::binary);
@@ -128,9 +141,18 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         Printf("BlooM procedural: %d rooms, %d connections, %d sectors, %d linedefs, %d bends, %d direct, %d attempts, %.2f ms. Exit approach: %d %d\n",
             stats.rooms, stats.connections, stats.sectors, stats.lines, stats.bends, stats.direct, stats.attempts,
             ms, stats.exitApproach.x, stats.exitApproach.y);
-        if (Options.verticality)
+        if (Options.verticality || Options.detail.profile)
             Printf("BlooM procedural: %d stair routes, %d lifts, vertices %d -> %d, linedefs %d -> %d.\n",
                 stats.stairs, stats.lifts, stats.originalVertices, stats.vertices, stats.originalLines, stats.lines);
+        if (Options.detail.profile)
+        {
+            if (!TexMan.CheckForTexture(DetailSky, ETextureType::Wall).isValid())
+                throw std::runtime_error("Missing detail sky texture SKY1.");
+            const auto& n = stats.detailCounts;
+            Printf("BlooM procedural detail: %d columns, %d pilasters, %d niches, %d frames, %d windows, "
+                "%d beams, %d stepped ceilings, %d platforms, %d moldings, %d alcoves, %d courtyards, %d exterior platforms.\n",
+                n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7],n[8],n[9],n[10],n[11]);
+        }
     }
 }
 }
@@ -189,7 +211,27 @@ bool PrepareSession(const char* iwadAutoname)
             Options.stepHeight = ReadOption(FArg_procstep, "-procstep", Options.stepHeight, 24);
             Options.treadCells = ReadOption(FArg_proctread, "-proctread", Options.treadCells, 2);
             Options.liftCells = ReadOption(FArg_procliftdepth, "-procliftdepth", Options.liftCells, 2);
+            auto& d = Options.detail;
+            d.profile = ReadOption(FArg_procdetail, "-procdetail", d.profile, 3);
+            d.frequency = ReadOption(FArg_procdetailfreq, "-procdetailfreq", d.frequency, 100);
+            d.lighting = ReadOption(FArg_procdetaillight, "-procdetaillight", d.lighting, 100);
+            d.outdoors = ReadOption(FArg_procoutdoors, "-procoutdoors", d.outdoors, 100);
+            d.density = ReadOption(FArg_procdensity, "-procdensity", d.density, 100);
+            d.sectors = ReadOption(FArg_procsectorbudget, "-procsectorbudget", d.sectors, 1024);
+            d.vertices = ReadOption(FArg_procvertexbudget, "-procvertexbudget", d.vertices, 32768);
+            d.lines = ReadOption(FArg_proclinebudget, "-proclinebudget", d.lines, 32768);
             ValidateLevelOptions(Options);
+        }
+        else if (Args->CheckParm(FArg_procdetail))
+            throw std::runtime_error("-procdetail requires -proclevel.");
+        if (Options.detail.profile)
+        {
+            for (const auto* material : DetailWalls)
+                if (!TexMan.CheckForTexture(material, ETextureType::Wall).isValid())
+                    throw std::runtime_error(std::string("Missing detail wall texture ") + material);
+            for (const auto* material : DetailFlats)
+                if (!TexMan.CheckForTexture(material, ETextureType::Flat).isValid())
+                    throw std::runtime_error(std::string("Missing detail flat ") + material);
         }
         for (const auto& material : {Profile.wall, Profile.exitSwitch})
             if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())

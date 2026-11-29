@@ -164,11 +164,107 @@ static void TestVertical(const BloomProc::RoomProfile& profile)
     }
 }
 
-static bool PrintProbe(const BloomProc::RoomProfile& profile, bool lift)
+static void TestDetails(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    int previousCount = 0;
+    for (int detail = 0; detail <= 3; ++detail)
+    {
+        DetailCounts counts{};
+        int sectors = 0, vertices = 0, lines = 0, linesBefore = 0, sharedWindows = 0;
+        const auto start = std::chrono::steady_clock::now();
+        for (uint64_t seed = 0; seed < 256; ++seed)
+        {
+            LevelOptions options;
+            options.rooms = std::array{5,10,20}[seed%3];
+            options.verticality = int((seed/3)%3);
+            options.detail.profile = detail;
+            const auto level = GenerateLevel(profile,options,seed);
+            const auto& map = level.map;
+            for (size_t kind = 0; kind < counts.size(); ++kind) counts[kind] += level.detailCounts[kind];
+            sectors += int(map.sectors.size());
+            vertices += int(map.vertices.size());
+            lines += int(map.lines.size());
+            linesBefore += level.originalLines;
+            if (detail)
+            {
+                Check(map.lines.size() <= size_t(options.detail.lines) &&
+                    map.vertices.size() <= size_t(options.detail.vertices) &&
+                    map.sectors.size() <= size_t(options.detail.sectors), "Detail budget exceeded.");
+                const auto windows = std::count_if(map.lines.begin(),map.lines.end(),[&](const Linedef& l)
+                {
+                    if (!l.visual) return false;
+                    Check(l.blocking && l.back >= 0 && l.special == 0, "Unsafe window.");
+                    if (!level.sealedDetails.contains(map.sides[l.front].sector) &&
+                        !level.sealedDetails.contains(map.sides[l.back].sector)) ++sharedWindows;
+                    return true;
+                });
+                Check(windows == level.detailCounts[size_t(DetailKind::Window)], "Window count differs from geometry.");
+            }
+            if (seed%37 == 0)
+            {
+                const auto wad = WriteWAD(map,profile,seed);
+                const std::string_view bytes(reinterpret_cast<const char*>(wad.data()),wad.size());
+                Check((bytes.find(" sky1 = \"SKY1\"") != std::string_view::npos) == bool(detail),
+                    "Exported sky metadata differs from the profile.");
+                MapProvider provider;
+                Check(*provider.Prepare(profile,seed,RoomLayout::Multisector,options) == wad,
+                    "Detailed level is not reproducible.");
+                if (!detail) continue;
+                auto baseOptions = options;
+                baseOptions.detail.profile = 0;
+                const auto base = GenerateLevel(profile,baseOptions,seed);
+                Check(level.topology.links == base.topology.links && level.stairs == base.stairs &&
+                    level.lifts == base.lifts && level.attempts == base.attempts, "Detail changed the base routes.");
+                auto invalid = level;
+                auto window = std::find_if(invalid.map.lines.begin(),invalid.map.lines.end(),
+                    [](const Linedef& l) { return l.visual; });
+                if (window != invalid.map.lines.end())
+                {
+                    window->blocking = false;
+                    Reject([&] { ValidateLevelTopology(invalid,96); });
+                }
+            }
+        }
+        int total = 0;
+        for (int n : counts) total += n;
+        Check(detail ? total > previousCount : total == 0, "Detail density does not increase by profile.");
+        if (detail)
+            for (int n : counts) Check(n > 0, "Missing detail rule coverage.");
+        if (detail) Check(sharedWindows > 0, "Missing windows between rooms.");
+        previousCount = total;
+        const auto ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        std::cout << "Detail " << detail << ": 256 seeds, " << ms/256 << " ms/seed, means sectors/vertices/lines "
+            << sectors/256 << '/' << vertices/256 << '/' << lines/256 << " (lines before " << linesBefore/256
+            << "), rule counts";
+        for (int n : counts) std::cout << ' ' << n;
+        std::cout << ", inter-room windows " << sharedWindows << '\n';
+    }
+    LevelOptions limited;
+    const auto base = GenerateLevel(profile,limited,14);
+    auto stripped = limited;
+    stripped.detail.profile = 3;
+    stripped.detail.density = stripped.detail.lighting = stripped.detail.outdoors = 0;
+    const auto neutral = GenerateLevel(profile,stripped,14);
+    Check(neutral.map.sectors.size() == base.map.sectors.size(), "Zero detail density added sectors.");
+    Check(std::all_of(neutral.detailCounts.begin(),neutral.detailCounts.end(),[](int n) { return n == 0; }),
+        "Disabled detail rules generated features.");
+    for (size_t i = 0; i < base.map.sectors.size(); ++i)
+        Check(neutral.map.sectors[i].light == base.map.sectors[i].light, "Zero contrast changed lighting.");
+    limited.detail.profile = 3;
+    limited.detail.sectors = int(base.map.sectors.size());
+    const auto capped = GenerateLevel(profile,limited,14);
+    Check(capped.detailPassages.empty() && capped.sealedDetails.empty(), "Sector budget accepted extra sectors.");
+    limited.detail.lines = limited.detail.vertices = 4;
+    Reject([&] { GenerateLevel(profile,limited,14); });
+}
+
+static bool PrintProbe(const BloomProc::RoomProfile& profile, bool lift, int detail)
 {
     using namespace BloomProc;
     LevelOptions options;
     options.verticality = 2;
+    options.detail.profile = detail;
     options.stairWeight = lift ? 0 : 100;
     options.liftWeight = lift ? 100 : 0;
     for (uint64_t seed = 12345; seed < 12400; ++seed)
@@ -210,6 +306,52 @@ static bool PrintProbe(const BloomProc::RoomProfile& profile, bool lift)
                 return true;
             }
         }
+    }
+    return false;
+}
+
+static bool PrintDetailProbe(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    LevelOptions options;
+    options.detail.profile = 3;
+    for (uint64_t seed = 12345; seed < 12450; ++seed)
+    {
+        const auto level = GenerateLevel(profile,options,seed);
+        const auto& m = level.map;
+        const Linedef* window = nullptr;
+        const Linedef* outdoor = nullptr;
+        const Linedef* platform = nullptr;
+        for (const auto& line : m.lines)
+        {
+            if (line.back < 0) continue;
+            const auto front = m.sides[line.front].sector, back = m.sides[line.back].sector;
+            const auto& a = m.sectors[front];
+            const auto& b = m.sectors[back];
+            if (line.visual && a.floor == b.floor) window = &line;
+            if (!line.blocking && front < level.topology.rooms && back >= level.topology.rooms &&
+                a.ceilingTexture == "F_SKY1" && b.ceilingTexture != "F_SKY1" && a.floor == b.floor)
+                outdoor = &line;
+            if (!line.blocking && level.detailPassages.contains({front,back}) &&
+                b.floor-a.floor == 16 && b.ceilingTexture != "F_SKY1") platform = &line;
+        }
+        if (!window || !outdoor || !platform) continue;
+        std::cout << seed << '\n';
+        auto print = [&](const Linedef& l, bool reverse)
+        {
+            const auto& a = m.vertices[l.v1];
+            const auto& b = m.vertices[l.v2];
+            const bool horizontal = a.y == b.y;
+            const int direction = ((horizontal ? b.x > a.x : a.y > b.y) != reverse) ? 1 : -1;
+            const int x = horizontal ? (a.x+b.x)/2 : a.x-direction*24;
+            const int y = horizontal ? a.y-direction*24 : (a.y+b.y)/2;
+            std::cout << x << ' ' << y << ' ' << (horizontal ? a.y : a.x) << ' ' << direction << ' '
+                << (horizontal ? 'Y' : 'X') << '\n';
+        };
+        print(*window,false);
+        print(*outdoor,true); // Start indoors.
+        print(*platform,false); // Start on the lower floor.
+        return true;
     }
     return false;
 }
@@ -295,11 +437,13 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (argc == 4 && std::string_view(argv[1]) == "--vertical-exits")
+        const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        if ((argc == 4 && command == "--vertical-exits") || (argc == 5 && command == "--detail-exits"))
         {
             LevelOptions options;
             options.rooms = int(ParseSeed(argv[2]));
             options.verticality = int(ParseSeed(argv[3]));
+            if (argc == 5) options.detail.profile = int(ParseSeed(argv[4]));
             for (uint64_t seed : {12345, 12346})
             {
                 const auto exit = GenerateLevel(p,options,seed).exitApproach;
@@ -307,11 +451,14 @@ int main(int argc, char** argv)
             }
             return 0;
         }
-        if (argc == 3 && std::string_view(argv[1]) == "--probe")
-            return PrintProbe(p,std::string_view(argv[2]) == "lift") ? 0 : 1;
+        if ((argc == 3 || argc == 4) && command == "--probe")
+            return PrintProbe(p,std::string_view(argv[2]) == "lift",argc == 4 ? int(ParseSeed(argv[3])) : 0) ? 0 : 1;
+        if (command == "--detail-probe")
+            return PrintDetailProbe(p) ? 0 : 1;
         TestArchitecture(p);
         TestMultisector(p);
         TestVertical(p);
+        TestDetails(p);
         auto m = GenerateRoom(p, 12345);
         const auto a = WriteWAD(m, p, 12345);
         Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");

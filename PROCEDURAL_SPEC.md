@@ -2,11 +2,24 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo de FASES 1.0 y 1.1. Las tablas describen las interfaces propuestas. El prototipo usa el namespace `BloomProc`.
+Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.4. El prototipo usa el namespace `BloomProc`.
 
 ## Implementaciones existentes
 
-En FASE 1.2.3 el BAT inicia el perfil moderado. Usa `12345 flat` para el mapa plano anterior o `12345 intense` para el perfil intenso. `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus comportamientos previos. Los ascensores se llaman con **Usar** frente a la plataforma y completan su ciclo con mecanismos de UZDoom.
+En FASE 1.2.4, `Jugar-Procedural.bat` inicia diez habitaciones, verticalidad moderada y detalle moderado. Usa `12345 light`, `12345 detail-intense` o `12345 none` para cambiar el perfil de detalle. `flat`, `intense`, `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus recetas anteriores. `-procexport` tras la semilla o tras el modo escribe ambos mapas a medida que se generan en `build-procedural-generated/`.
+
+| Opción de detalle con `-proclevel` | Rango y valor predeterminado |
+|---|---|
+| `-procdetail` | 0 desactivado (predeterminado en CLI), 1 ligero, 2 moderado, 3 intenso |
+| `-procdetailfreq`, `-procdensity` | 0–100, ambos 100. Escalan probabilidad de selección y cantidad de detalles por sala |
+| `-procdetaillight`, `-procoutdoors` | 0–100, ambos 100. Escalan contraste y probabilidad de sectores de cielo |
+| `-procsectorbudget`, `-procvertexbudget`, `-proclinebudget` | Sectores 1–1024 (512), vértices y líneas 4–32768 (16.000 cada uno) con detalle activo |
+
+`DetailOptions` define estos datos tipados. El recuento previo reserva hasta cuatro aristas y vértices por celda editada. Los detalles que excedan esa reserva se omiten. El presupuesto final se comprueba sobre la geometría simplificada. Si ni el mapa base cabe tras los reintentos disponibles, la generación falla con diagnóstico.
+
+Las paredes de pilares y pilastras ocupan el espacio de celdas retiradas. Los vanos transitables de nichos y zonas laterales requieren 48 unidades de ancho y 64 de altura libre. Las ventanas son líneas de dos caras con hueco visible y bloqueo para el jugador. Pueden abrirse entre salas con muro común o hacia un hueco decorativo, incluso con cielo. Los patios usan `F_SKY1` y cambian de cota de muro y luz según su función. El prototipo comprueba la paleta provisional contra los recursos cargados de Doom II. Las pruebas y exportaciones están en [TESTING.md](TESTING.md).
+
+Los ascensores se llaman con **Usar** frente a la plataforma y completan su ciclo con mecanismos de UZDoom.
 
 | Opción experimental | Valor y significado |
 |---|---|
@@ -36,7 +49,7 @@ En FASE 1.2.1, `-procedural -procshapes -seed 12345` selecciona la gramática ar
 
 SplitMix64 elige la familia mediante pesos enteros fijos. También elige tamaños, giro, reflejo e iluminación. Cada eje usa una escala de 96, 112 o 128 unidades por celda. Se valida el contorno y la holgura de inicio y se reserva una trayectoria recta al interruptor de salida. El alcance actual es un sector plano por mapa, con espacios compuestos y candidatos a conexión.
 
-`Jugar-Procedural.bat` arranca la gramática arquitectónica. `Jugar-Procedural.bat 12345 root` mantiene el prototipo ROOT_L1 y `Jugar-Procedural.bat 12345 rectangle` ejecuta el rectangular. `Jugar-Procedural.bat 12345 -procexport` exporta los PWAD de la gramática al generarlos, con prefijo `shapes-v1-`. La opción `-procexport` también puede ir detrás del modo.
+`Jugar-Procedural.bat 12345 shapes -procexport` arranca esa gramática y exporta sus PWAD al generarlos, con prefijo `shapes-v1-`.
 
 En FASE 1.2.0, `-procedural -procgrammar -seed 12345` activa `ROOT_L1` en BPR001 y BPR002. El patrón reserva 12 celdas de habitación de 128 × 128 unidades. Genera un sector ortogonal cóncavo con suelo y techo planos, inicio orientado a la salida y contorno sólido. SplitMix64 elige giro e iluminación con la semilla de cada mapa. El generador predeterminado conserva la habitación rectangular. `-procexport` escribe solo por petición explícita y usa el prefijo `root-l1-v1-` para esta geometría. [OBSIDIAN_AUDIT.md](OBSIDIAN_AUDIT.md).
 

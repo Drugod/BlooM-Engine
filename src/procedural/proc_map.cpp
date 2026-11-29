@@ -151,10 +151,18 @@ void ValidateLevelMap(const Map& m)
         const auto& a = m.vertices[l.v1];
         const auto& b = m.vertices[l.v2];
         Require((a.x == b.x) != (a.y == b.y), "Degenerate or nonorthogonal linedef.");
-        const int front = side(l.front, l.v1, l.v2, !l.blocking);
+        const int front = side(l.front, l.v1, l.v2, !l.blocking || l.visual);
         if (l.back >= 0)
-            Require(side(l.back, l.v2, l.v1, !l.blocking) != front, "Linedef joins a sector to itself.");
-        else Require(l.back == -1 && l.blocking, "Open exterior wall.");
+        {
+            const int back = side(l.back, l.v2, l.v1, !l.blocking || l.visual);
+            Require(back != front, "Linedef joins a sector to itself.");
+            if (l.visual)
+                Require(l.blocking && l.special == 0 &&
+                    std::min(m.sectors[front].ceiling,m.sectors[back].ceiling) -
+                    std::max(m.sectors[front].floor,m.sectors[back].floor) >= 32,
+                    "Invalid visual opening.");
+        }
+        else Require(l.back == -1 && l.blocking && !l.visual, "Open exterior wall.");
         const bool lift = l.special == 206 && l.playerUse && l.useBack && l.repeat &&
             l.back >= 0 && !l.blocking && tags.contains(l.args[0]) && l.args[1] > 0 && l.args[2] > 0 && l.args[3] == 0;
         Require((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
@@ -196,7 +204,7 @@ void SimplifyLevelWalls(Map& map)
         const auto& a = map.lines[first];
         const auto& b = map.lines[second];
         // Keep portals and all action-bearing lines intact, including their endpoints.
-        if (a.v2 != b.v1 || !a.blocking || !b.blocking || a.special || b.special ||
+        if (a.v2 != b.v1 || !a.blocking || !b.blocking || a.visual || b.visual || a.special || b.special ||
             a.playerUse || b.playerUse || a.repeat || b.repeat || a.useBack || b.useBack ||
             a.args != b.args) continue;
         const auto& p = map.vertices[a.v1];
@@ -290,9 +298,11 @@ std::string WriteUDMF(const Map& m, uint64_t seed)
 std::vector<uint8_t> WriteWAD(const Map& m, const RoomProfile& p, uint64_t seed)
 {
     Require(Identifier(p.mapName) && Identifier(p.nextMap) && p.mapName != p.nextMap, "Invalid map identity or exit destination.");
+    Require(m.sky.empty() || Identifier(m.sky), "Invalid sky texture name.");
+    const auto sky = m.sky.empty() ? std::string{} : " sky1 = \"" + m.sky + "\"\n";
     const std::vector<std::string> names = {p.mapName, "TEXTMAP", "ENDMAP", "MAPINFO"};
     const std::vector<std::string> data = {"", WriteUDMF(m, seed), "",
-        "map " + p.mapName + " \"BlooM Engine - Procedural Room\"\n{\n next = \"" + p.nextMap + "\"\n}\n"};
+        "map " + p.mapName + " \"BlooM Engine - Procedural Room\"\n{\n next = \"" + p.nextMap + "\"\n" + sky + "}\n"};
     uint64_t end = 12;
     for (const auto& lump : data) end += lump.size();
     Require(end + names.size() * 16 < uint64_t(std::numeric_limits<int32_t>::max()), "WAD exceeds format limits.");

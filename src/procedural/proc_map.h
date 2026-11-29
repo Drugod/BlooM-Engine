@@ -17,6 +17,7 @@ struct Linedef
     bool blocking = true;
     bool useBack = false, repeat = false;
     std::array<int, 5> args{};
+    bool visual = false;  // Two-sided sight line with an impassable boundary.
 };
 struct Sidedef { int sector; std::string middle, upper, lower; int offsetX = 0; };
 struct Sector { int floor, ceiling, light; std::string floorTexture, ceilingTexture; int tag = 0; };
@@ -28,6 +29,7 @@ struct Map
     std::vector<Sidedef> sides;
     std::vector<Sector> sectors;
     std::vector<Thing> things;
+    std::string sky;
 };
 // Typed prototype profile; game-specific names belong in the adapter, not the generator.
 struct RoomProfile

@@ -424,6 +424,12 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         }
     Require(hasExit, "Exit room has no free north wall.");
 
+    const auto detail = ApplyArchitectureDetails(map,rooms,level.topology.exitRoom,level.topology.links,
+        occupied,openings,{sx,sy},exit,options.detail,rng);
+    level.detailCounts = detail.counts;
+    level.sealedDetails = detail.sealed;
+    level.detailPassages = detail.passages;
+
     // An independent cell walk proves passability inside sectors and across exactly the chosen portals.
     std::set<Point> reached{{sx,sy}};
     std::queue<Point> pending;
@@ -443,7 +449,8 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             pending.push(next);
         }
     }
-    Require(reached.size() == occupied.size(), "An occupied cell is unreachable.");
+    for (auto [cell,id] : occupied)
+        Require(reached.contains(cell) != detail.sealed.contains(id), "Unexpected cell accessibility.");
 
     std::map<Point,int> vertexIds;
     auto vertex = [&](Point p)
@@ -457,16 +464,21 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         const auto corners = Corners(cell);
         for (size_t d = 0; d < Neighbors.size(); ++d)
         {
-            const auto other = occupied.find(Add(cell,Neighbors[d]));
+            const auto adjacent = Add(cell,Neighbors[d]);
+            const auto other = occupied.find(adjacent);
             const int neighbor = other == occupied.end() ? -1 : other->second;
             if (neighbor >= 0 && neighbor <= sector) continue;
             const auto a = corners[d], b = corners[(d+1)%4];
             const auto key = EdgeKey(a,b);
             const bool passable = openings.contains(key);
+            const bool visual = detail.windows.contains(key);
             const bool isExit = key == exit;
             Require(!passable || neighbor >= 0, "Portal faces the void.");
             Linedef line{vertex(a),vertex(b),int(map.sides.size()),isExit ? 243 : 0,isExit,-1,!passable};
-            const std::string material = passable ? "-" : isExit ? profile.exitSwitch : profile.wall;
+            line.visual = visual;
+            const std::string material = passable || visual ? "-" : isExit ? profile.exitSwitch :
+                detail.solidFacing.contains(adjacent) ? detail.solidFacing.at(adjacent) :
+                detail.trim.contains(sector) && neighbor < 0 ? detail.trim.at(sector) : profile.wall;
             const auto liftTrigger = liftTriggers.find(key);
             if (liftTrigger != liftTriggers.end())
             {
@@ -478,10 +490,16 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             auto makeSide = [&](int id, int offset)
             {
                 Sidedef side{id,material};
-                if (options.verticality)
+                if (options.verticality || options.detail.profile)
                 {
                     side.offsetX = offset;
-                    if (neighbor >= 0) side.upper = side.lower = profile.wall;
+                    if (neighbor >= 0)
+                    {
+                        const int otherId = id == sector ? neighbor : sector;
+                        side.upper = side.lower = detail.trim.contains(otherId) ? detail.trim.at(otherId) :
+                            options.detail.profile && otherId >= level.topology.rooms &&
+                            map.sectors[otherId].floor != map.sectors[id].floor ? DetailWalls[3] : profile.wall;
+                    }
                 }
                 map.sides.push_back(std::move(side));
             };
@@ -496,7 +514,13 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     }
     level.originalVertices = int(map.vertices.size());
     level.originalLines = int(map.lines.size());
-    if (options.verticality) SimplifyLevelWalls(map);
+    if (options.verticality || options.detail.profile) SimplifyLevelWalls(map);
+    if (options.detail.profile)
+    {
+        map.sky = DetailSky;
+        Require(int(map.sectors.size()) <= options.detail.sectors && int(map.vertices.size()) <= options.detail.vertices &&
+            int(map.lines.size()) <= options.detail.lines, "Map exceeds architectural detail budget.");
+    }
     ValidateLevelTopology(level, options.corridorWidth * Unit);
     return level;
 }
@@ -504,6 +528,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
 
 void ValidateLevelOptions(const LevelOptions& o)
 {
+    ValidateDetailOptions(o.detail);
     Require(o.rooms >= 5 && o.rooms <= 20 && o.roomSize >= 1 && o.roomSize <= 3 &&
         o.corridorWidth >= 2 && o.corridorWidth <= 3 && o.separation >= 0 && o.separation <= 16 &&
         o.branchChance >= 0 && o.branchChance <= 100 && o.loopChance >= 0 && o.loopChance <= 100 &&
@@ -558,10 +583,19 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
             expected.insert(LinkKey(a,c)); expected.insert(LinkKey(b,c));
         }
     }
+    for (auto [parent,child] : level.detailPassages)
+    {
+        Require(parent >= 0 && parent < topology.rooms && child >= topology.rooms && child < int(map.sectors.size()) &&
+            corridorIds.insert(child).second && expected.emplace(parent,child).second, "Invalid architectural branch.");
+    }
+    for (const int id : level.sealedDetails)
+        Require(id >= topology.rooms && id < int(map.sectors.size()) && corridorIds.insert(id).second,
+            "Invalid ornamental window sector.");
     Require(corridorIds.size() + topology.rooms == map.sectors.size(), "Unexpected sector count.");
     using RunKey = std::tuple<int,int,bool,int>;
     std::map<RunKey,std::vector<std::pair<int,int>>> portalRuns;
     std::set<std::pair<int,int>> actual;
+    std::set<int> sealedWithWindow;
     std::map<int,std::set<int>> actualLiftNeighbors, liftCalls;
     for (const auto& line : map.lines)
     {
@@ -570,6 +604,11 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
         if (line.back < 0) continue;
         const int back = map.sides[line.back].sector;
         const auto key = LinkKey(front,back);
+        if (line.visual)
+        {
+            if (level.sealedDetails.contains(front)) sealedWithWindow.insert(front);
+            if (level.sealedDetails.contains(back)) sealedWithWindow.insert(back);
+        }
         const int lift = liftNeighbors.contains(front) ? front : liftNeighbors.contains(back) ? back : -1;
         if (lift >= 0) actualLiftNeighbors[lift].insert(lift == front ? back : front);
         if (line.blocking) continue;
@@ -602,6 +641,7 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
             "Lift travel does not match its landing floors.");
     }
     Require(actual == expected, "Physical portals differ from the connectivity graph.");
+    Require(sealedWithWindow == level.sealedDetails, "An ornamental sector has no visual opening.");
     std::set<std::pair<int,int>> wideEnough;
     for (auto& [key,runs] : portalRuns)
     {
@@ -611,7 +651,8 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
         {
             if (lo != end) start = lo;
             end = hi;
-            if (end-start >= minimumWidth) wideEnough.emplace(std::get<0>(key),std::get<1>(key));
+            const auto pair = std::pair{std::get<0>(key),std::get<1>(key)};
+            if (end-start >= (level.detailPassages.contains(pair) ? Unit : minimumWidth)) wideEnough.insert(pair);
         }
     }
     Require(wideEnough == expected, "A portal is too narrow.");
@@ -622,7 +663,7 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
             if (reached.contains(a)) reached.insert(b);
             if (reached.contains(b)) reached.insert(a);
         }
-    Require(reached.size() == map.sectors.size(), "Unreachable sector.");
+    Require(reached.size() + level.sealedDetails.size() == map.sectors.size(), "Unreachable sector.");
 }
 
 GeneratedLevel GenerateLevel(const RoomProfile& profile, const LevelOptions& options, uint64_t seed)

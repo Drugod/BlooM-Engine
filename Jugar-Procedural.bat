@@ -8,13 +8,17 @@ if not exist "wads\Doom2.wad" (
   pause
   exit /b 1
 )
-if not exist "build-runtime-phase1.2.3\uzdoom.exe" (
-  echo Falta el runtime build-runtime-phase1.2.3.
+set "BLOOM_RUNTIME=build-runtime-phase1.2.4"
+if not exist "%BLOOM_RUNTIME%\uzdoom.exe" (
+  echo Falta el runtime %BLOOM_RUNTIME%.
   pause
   exit /b 1
 )
-set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1"
+set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 2"
 set "BLOOM_EXPORT="
+if /i "%~2"=="none" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1"
+if /i "%~2"=="light" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 1"
+if /i "%~2"=="detail-intense" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 3"
 if /i "%~2"=="flat" set "BLOOM_LAYOUT=-proclevel -procrooms 10"
 if /i "%~2"=="intense" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 2"
 if /i "%~2"=="small" set "BLOOM_LAYOUT=-proclevel -procrooms 5"
@@ -24,5 +28,5 @@ if /i "%~2"=="root" set "BLOOM_LAYOUT=-procgrammar"
 if /i "%~2"=="rectangle" set "BLOOM_LAYOUT="
 if /i "%~2"=="-procexport" set "BLOOM_EXPORT=-procexport"
 if /i "%~3"=="-procexport" set "BLOOM_EXPORT=-procexport"
-"build-runtime-phase1.2.3\uzdoom.exe" -iwad "wads\Doom2.wad" -noautoload -noautoexec -config "build-runtime-phase1.2.3\config\procedural.ini" -savedir "build-runtime-phase1.2.3\saves" -procedural -seed "%BLOOM_SEED%" %BLOOM_LAYOUT% %BLOOM_EXPORT%
+"%BLOOM_RUNTIME%\uzdoom.exe" -iwad "wads\Doom2.wad" -noautoload -noautoexec -config "%BLOOM_RUNTIME%\config\procedural.ini" -savedir "%BLOOM_RUNTIME%\saves" -procedural -seed "%BLOOM_SEED%" %BLOOM_LAYOUT% %BLOOM_EXPORT%
 endlocal

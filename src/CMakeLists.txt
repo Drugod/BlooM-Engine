@@ -795,6 +795,7 @@ set (PCH_SOURCES
 	procedural/proc_grammar.cpp
 	procedural/proc_shapes.cpp
 	procedural/proc_level.cpp
+	procedural/proc_detail.cpp
 	procedural/proc_provider.cpp
 	procedural/proc_startup.cpp
 	d_defcvars.cpp

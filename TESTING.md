@@ -184,6 +184,44 @@ El mapa mediano plano de la fase anterior tenía 1.608 líneas porque cada arist
 
 Registros: `build-phase1.2.3-ctest.log` y `build-runtime-phase1.2.3/logs/`. El BAT abre el perfil moderado. Véanse argumentos y comportamiento de los ascensores en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
 
+## FASE 1.2.4 — Detalle arquitectónico y exteriores
+
+Compilación incremental Windows x64 `RelWithDebInfo` en `build-bloom-phase1`. CTest 1/1 en `build-procedural-tests`, con 256 semillas para cada perfil de detalle, 1.024 casos en total. Cada perfil incluye 5, 10 y 20 habitaciones y las tres intensidades verticales. La suite comprueba geometría, navegación, ventanas, presupuestos, opciones deshabilitadas y reproducibilidad. Los perfiles activos ejercitaron las doce familias de detalle.
+
+| Detalle | ms/semilla | Sectores medios | Vértices medios | Linedefs medios antes → después | Elementos totales | Ventanas entre salas |
+|---|---:|---:|---:|---:|---:|---:|
+| Desactivado | 7,06 | 48 | 844 | 2.015 → 894 | 0 | 0 |
+| Ligero | 12,92 | 75 | 464 | 2.176 → 532 | 10.394 | 92 |
+| Moderado | 12,13 | 95 | 588 | 2.292 → 666 | 16.950 | 143 |
+| Intenso | 12,85 | 118 | 729 | 2.433 → 813 | 23.358 | 208 |
+
+El perfil desactivado conserva sus recetas anteriores, incluido el mapa plano sin simplificar. Los tiempos son los del corpus en la máquina de prueba, con regeneraciones adicionales para comprobaciones de igualdad. Los recuentos de las doce familias están en `build-phase1.2.4-ctest.log`.
+
+Desde la raíz del repositorio, con CMake y CTest de Visual Studio, el runtime de FASE 1.2.4 preparado y los IWAD/PK3 de prueba en `wads/`:
+
+```powershell
+cmake --build build-bloom-phase1 --config RelWithDebInfo --parallel 6
+cmake --build build-procedural-tests --config Release --parallel 3
+ctest --test-dir build-procedural-tests -C Release -V
+.\src\procedural\tests\smoke_detail.ps1
+```
+
+La prueba física coloca al jugador con `warp` y después usa movimiento normal. Una ventana entre sectores a igual cota lo detuvo a 16,023 unidades de la línea. Cruzó del pasillo al patio, donde el nivel de luz pasó de 176 a 224, y subió una plataforma de 0 a 16. Con el detalle intenso, la escalera registró 0 → 64 → 0 y el ascensor 0 → 64 → 64 → 0 → 0. Son recorridos dirigidos de prueba.
+
+Los tres tamaños de muestra completaron BPR001 → BPR002 → MAP02 en memoria. Las publicaciones verificaron el estado intacto del RNG de simulación y la carpeta de ejecución en memoria quedó sin WAD. Doom II MAP01 y BlooM BLM01 arrancaron en modo clásico y cerraron con código 0. Los hashes anteriores de rectángulo, ROOT_L1, formas, multisector plano y vertical intenso coincidieron. También coincidió el hash del ejecutable de referencia de FASE 0.
+
+El runtime está en `build-runtime-phase1.2.4/`. Las tres muestras de la semilla 12345 están en `build-runtime-phase1.2.4/examples/build-procedural-generated/` con nombres que incluyen `detail-v1`. Los resultados de motor, tiempos y medidas por mapa están en `build-runtime-phase1.2.4/logs/suite.log`. Las opciones del BAT y los presupuestos se describen en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
+
+| Muestra BPR001 | Sectores | Vértices | Linedefs | Elementos |
+|---|---:|---:|---:|---:|
+| 5 habitaciones, plano, ligero | 20 | 153 | 168 | 18 |
+| 10 habitaciones, vertical moderado, detalle moderado | 84 | 502 | 571 | 56 |
+| 20 habitaciones, vertical intenso, detalle intenso | 237 | 1.386 | 1.563 | 155 |
+
+Dos procesos con `-rngseed 7654` y `-rngseed 9999` exportaron los mismos bytes con el perfil moderado. SHA-256 de BPR001: `1302ABD511EF31B052049FAC1D57F8B7BC066151B554AC9F82B16837FC642F48`. SHA-256 de BPR002: `ED049D92FACB8C95DF110615D347FA0FCDF2875B5074C1BE4ED79C03645ED754`. BPR001 también cargó en UZDoom como PWAD externo.
+
+Ultimate Doom Builder R4345 abrió BPR001 moderado como UZDoom Doom 2 (UDMF) con 84 sectores, 502 vértices y 571 líneas. La primera exportación produjo un aviso de cielo ausente en MAPINFO. La exportación final declara `sky1 = "SKY1"` y el editor mostró cero avisos.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |
