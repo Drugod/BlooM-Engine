@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../proc_map.h"
+#include <iostream>
+#include <fstream>
+#include <stdexcept>
+
+static void Check(bool ok, const char* message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+template<class F> static void Reject(F fn)
+{
+    bool rejected = false;
+    try { fn(); } catch (const std::runtime_error&) { rejected = true; }
+    Check(rejected, "Invalid input accepted");
+}
+int main(int argc, char** argv)
+{
+    using namespace BloomProc;
+    try
+    {
+        const RoomProfile p = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", "BPR001", "MAP02"};
+        auto m = GenerateRoom(p, 12345);
+        const auto a = WriteWAD(m, p, 12345);
+        Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");
+        Check(a != WriteWAD(GenerateRoom(p, 12346), p, 12346), "Seed not recorded");
+        if (argc == 2)
+        {
+            std::ofstream output(argv[1], std::ios::binary);
+            output.write(reinterpret_cast<const char*>(a.data()), std::streamsize(a.size()));
+            output.close();
+            Check(bool(output), "Cannot export test artifact");
+        }
+        Check(ParseSeed("18446744073709551615") == UINT64_MAX, "Maximum seed rejected");
+        for (const auto* value : {"", "-1", "+1", "123x", "18446744073709551616", " 1"})
+            Reject([&] { ParseSeed(value); });
+        m.lines[0].v2 = 99; Reject([&] { ValidateRoom(m); });
+        m = GenerateRoom(p, 0); m.vertices[1] = m.vertices[0]; Reject([&] { ValidateRoom(m); });
+        m = GenerateRoom(p, 0); m.things[0].x = 0; Reject([&] { ValidateRoom(m); });
+        m = GenerateRoom(p, 0); m.sectors[0].ceiling = 32; Reject([&] { ValidateRoom(m); });
+        m = GenerateRoom(p, 0); m.lines[1].special = 0; Reject([&] { ValidateRoom(m); });
+        m = GenerateRoom(p, 0); m.sides[0].middle = "BAD\"NAME"; Reject([&] { ValidateRoom(m); });
+        auto invalid = p; invalid.width = 0; Reject([&] { GenerateRoom(invalid, 0); });
+        std::cout << "PASS: deterministic WAD, seed boundaries, invalid references, degenerate geometry, spawn clearance, headroom, exit, names, dimensions\n";
+        return 0;
+    }
+    catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

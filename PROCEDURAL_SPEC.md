@@ -1,0 +1,123 @@
+# Contratos iniciales del sistema procedural
+
+## Estado y terminología
+
+Contratos de diseño de FASE 0.3 y estado del prototipo autorizado en FASE 1.0. Los tipos `Proc*` de las tablas siguen **propuestos**; la implementación básica usa los tipos y funciones del namespace `BloomProc` indicados a continuación. No constituye todavía una API pública estable.
+
+## Implementación existente de FASE 1.0
+
+- `Vertex`, `Linedef`, `Sidedef`, `Sector`, `Thing`, `Map` y `RoomProfile` en `src/procedural/proc_map.h`; modelo sin punteros al nivel activo.
+- `GenerateRoom`: 512 × 512 × 128 en el perfil inicial, contorno horario convexo, cuatro caras, inicio `(256,256)` mirando al norte, salida por uso `Exit_Normal`/243 en pared norte.
+- Materiales del adaptador: STARTAN3, FLOOR0_1, CEIL1_1 y SW1BRCOM. La textura del interruptor se repite a lo largo de esa pared; toda la línea activa la misma salida. No se incluyen imágenes del IWAD.
+- RNG SplitMix64 v1 local, aritmética uint64 definida; semilla decimal de 0 a 18446744073709551615, valor predeterminado 12345. Varía la iluminación entre 176 y 208 en pasos de 8. Las dimensiones permanecen fijas en este prototipo.
+- `WriteUDMF`: orden fijo, enteros y locale clásico; comentario con versión/semilla. `WriteWAD`: PWAD little-endian con BPR001, TEXTMAP, ENDMAP y MAPINFO; salida MAP02, sin nodos precalculados.
+- `ValidateRoom`: topología del subconjunto convexo, referencias, orientación, alturas, iluminación, nombres, holgura del jugador y una salida válida. No es un validador general de mapas arbitrarios.
+- Activación en el motor: `-procedural -seed 12345`. `-rngseed` conserva su función original y no interviene en los bytes generados. Se rechazan opciones de red, demos, bots, carga o selección de mapa incompatibles con el prototipo.
+- Exportación en `build-procedural-generated/room-v1-<semilla>.wad`, relativa al directorio de trabajo. Un archivo existente solo se reutiliza si sus bytes coinciden; no se sobrescribe un WAD distinto. No ejecutar simultáneamente dos generadores sobre el mismo destino.
+- `src/procedural/tests/` compila un ejecutable de pruebas independiente con el mismo módulo. Puede exportar el artefacto de semilla 12345 pasando una ruta como único argumento.
+
+La autorización de FASE 1.0 sustituye la propuesta anterior de usar solo un ejecutable separado: ahora existe activación dentro de UZDoom. Las secciones siguientes conservan el diseño futuro; no implican que catálogo, persistencia procedural, prefabs o red ya estén implementados.
+
+La entrada de contenido es un IWAD válido y, opcionalmente, PWAD/PK3 cargados mediante UZDoom. BlooM original y BlooM Eternal son mods PK3 dependientes de un IWAD compatible. Ninguno es obligatorio para generar mapas. El catálogo procede del conjunto final cargado, no de todos los archivos disponibles en `wads/`.
+
+## Contratos entre componentes
+
+| Contrato propuesto | Entrada | Salida | Invariantes |
+|---|---|---|---|
+| `ProcContentCatalog` | Estado final de recursos de UZDoom y manifiesto de carga | Catálogo inmutable de materiales, clases y capacidades | Respeta prioridades y reemplazos; no carga nuevos mods; orden canónico por identificadores estables |
+| `ProcProfileResolver` | Perfil externo, catálogo, parámetros y versión de esquema | `ProcResolvedProfile` o diagnósticos | Todas las referencias requeridas resueltas; roles explícitos; ninguna dependencia implícita de BlooM |
+| `ProcPrefabLibrary` | Mapas UDMF y manifiestos de conectores | Prefabs normalizados e inmutables | Límites, referencias internas/externas y transformaciones permitidas conocidos |
+| `ProcCampaignPlanner` | Definición de campaña, semilla raíz y estado persistente | `ProcMapRequest` y plan de transiciones | Identidades estables; no modifica el nivel activo; decide el siguiente destino antes de salir |
+| `ProcGenerator` | `ProcMapRequest`, perfil, prefabs y RNG propio | `ProcMapIR` | Datos por valor e índices; sin punteros a `FLevelLocals`, actores o texturas del motor |
+| `ProcValidator` | Modelo, perfil de movimiento y catálogo | `ProcValidationReport` | Fallos estructurales impiden publicar; reparaciones/reintentos limitados y deterministas |
+| `ProcMapWriter` | Modelo validado y metadatos | `ProcMapArtifact` | UDMF/WAD canónico; mismos datos producen los mismos bytes; sin recursos comerciales embebidos |
+| `ProcMapProvider` | Identidad de mapa y artefacto preparado | Adaptador compatible con apertura original | Resolver no genera ni consume RNG; propiedad de memoria explícita; identidad disponible antes de `P_CheckMapData` |
+| `ProcCampaignStore` | Artefactos, manifiestos y estado de campaña | Estado persistente versionado | Permite reabrir el mapa exacto antes de restaurar guardados y hubs |
+| `ProcCoopCoordinator` | Receta, participantes y hashes | Acuerdo de carga o rechazo | Todos confirman el mismo artefacto y configuración antes de simular; no altera partidas tradicionales |
+
+Las interfaces C++ concretas, formato binario de persistencia y protocolo de red requieren diseño posterior. La tabla define responsabilidades, no clases que puedan invocarse hoy.
+
+## Datos mínimos
+
+### `ProcMapRequest`
+
+Identificador de campaña y mapa; índice o ruta dentro de la campaña; semilla raíz y subsemilla del mapa; versión del generador y del algoritmo RNG; identificador/versión del perfil; parámetros normalizados; manifiesto ordenado y hashes de recursos; número y capacidades de jugadores; destino previsto de la salida.
+
+No depender del reloj, rutas absolutas de la máquina, orden de tablas hash ni del estado del RNG de combate. No usar números de textura como identidad persistente.
+
+### `ProcMapIR`
+
+Vértices, sectores, caras, líneas y entidades mediante índices estables; materiales por identificadores; propiedades UDMF tipadas; conectores; tags/TIDs/IDs; posiciones de inicio; enlaces de salida. Validar rangos y referencias antes de convertirlos en punteros del motor.
+
+Las coordenadas tendrán cuantización y límites explícitos. Para el primer prototipo se propone cuadrícula entera, planos horizontales y rotaciones de 90 grados cuando se incorporen prefabs. No prometer determinismo entre plataformas para operaciones flotantes arbitrarias.
+
+### `ProcMapArtifact`
+
+Bytes del mapa WAD con `TEXTMAP`, identidad lógica, versión de formato, hash de contenido propuesto SHA-256 y manifiesto de dependencias. Guardar sin marcas temporales variables en los bytes canónicos. La serialización UDMF debe fijar orden de elementos, propiedades, codificación y separador decimal.
+
+El checksum original de `MapData` se conserva para compatibilidad; no reemplaza el manifiesto procedural. La exportación WAD solo incluye geometría, metadatos propios y referencias. Empaquetar activos de terceros requiere autorización y licencia, no es una consecuencia automática de exportar.
+
+### `ProcValidationReport`
+
+Cada diagnóstico contendrá código estable, gravedad, etapa, mapa/prefab, índice o identificador del elemento, referencia problemática y explicación. Categorías propuestas: `MissingResource`, `InvalidReference`, `InvalidGeometry`, `UnreachableExit`, `UnsupportedFeature`, `GenerationBudgetExceeded`, `ArtifactMismatch`, `IncompatibleVersion`.
+
+Los avisos no deben ocultar errores fatales. Ante error, no publicar parcialmente ni sustituir silenciosamente materiales o actores. El estado anterior de campaña permanece válido. La política de fallback, si existe, debe ser explícita y formar parte de la receta.
+
+## Orden y propiedad
+
+1. UZDoom selecciona y valida IWAD y mods, compila scripts y resuelve recursos.
+2. Se congela una vista del catálogo para la receta. Cualquier cambio de recursos invalida ese catálogo.
+3. Se genera el modelo fuera del nivel activo. Un futuro trabajo en segundo plano solo utilizará datos inmutables; no se presupone que los subsistemas del motor sean seguros entre hilos.
+4. Se valida y serializa. El artefacto se publica completo antes de consultar/cargar el destino.
+5. El proveedor mantiene buffers y lectores vivos hasta que termine su uso; el almacén conserva el artefacto mientras pueda referenciarlo una partida, hub o transición.
+6. Se utiliza el cargador y la creación de actores originales. No generar desde cada consulta de existencia.
+
+Recomendada la retención de artefactos exactos en guardados o caché persistente verificable. Guardar solo semillas se considera insuficiente después de actualizar el generador. La política de espacio y migración de campañas infinitas queda pendiente.
+
+## Catálogo y aparición de actores
+
+Los perfiles asignarán roles, grupos, pesos y condiciones a clases efectivas. El descubrimiento por herencia o flags ofrece candidatos, no una prueba de balance ni de seguridad de aparición. Respetar `GetReplacement`, `ShouldSpawn`, dificultad, clases de jugador y filtros de cooperativo de `SpawnMapThing`.
+
+En el parser actual, `UDMFParser::ParseThing` interpreta `type` como número de editor y consulta `DoomEdMap`. Para la primera versión, utilizar números existentes y válidos. La selección por nombre de clases sin DoomEdNum necesita un adaptador o asignación declarativa de alcance controlado; no inventar que UDMF ya lo permite ni modificar globalmente números de otros mods.
+
+## Prefabs
+
+Contrato inicial: mapa UDMF más manifiesto externo con ID, versión, dimensiones, origen, conectores, recursos y transformaciones autorizadas. Tras composición, reconstruir BSP y blockmap del mapa completo; no concatenar nodos de los prefabs.
+
+Remapear tags/TIDs/IDs por su significado. No desplazar todos los argumentos numéricos de especiales: muchos no son referencias. ACS compilado, portales y polyobjects requieren contratos específicos; quedan fuera del primer subconjunto. No reinterpretar arbitrariamente propiedades `user_` de un mod.
+
+## Determinismo y cooperativo
+
+Identidad de una generación: semilla + versión de algoritmo/generador + perfil normalizado + prefabs + recursos ordenados + parámetros de partida que afecten al mapa. Subflujos independientes para topología, materiales, población y recompensas.
+
+El RNG procedural no comparte ni reinicia `rngseed` o flujos de simulación. Algoritmo y derivación de subsemillas están pendientes de selección; PCG es un candidato, no un contrato ya implementado.
+
+La red existente sincroniza datos de partida y verifica recursos; se propone añadir receta, versión y hash procedural con barrera de carga. El anfitrión decide el resultado canónico. Generación local verificada y transferencia del artefacto son alternativas por evaluar. Ninguna variante autoriza distribuir activos comerciales. No habilitar procedural cooperativo hasta superar sus pruebas; el cooperativo tradicional permanece disponible.
+
+## Primera prueba de concepto propuesta
+
+### Alcance
+
+Generar desde C++ una habitación rectangular UDMF con suelo, techo, cuatro paredes, un inicio de jugador y una salida activable. El núcleo recibe materiales y destino mediante un pequeño perfil de prueba externo al algoritmo. No requiere BlooM, nuevos lumps, campaña roguelike, prefabs ni red procedural.
+
+Se recomienda inicialmente un ejecutable de prueba C++ separado, en una carpeta de compilación nueva, que invoque el módulo generador y escriba un WAD. No existe aún ese target. El artefacto se cargaría al iniciar UZDoom con `-iwad` y `-file`, evitando fingir que ya existe montaje dinámico. La posterior integración en memoria deberá reutilizar la misma generación.
+
+### Geometría y recursos
+
+- Dimensiones de ensayo propuestas: 512 × 512 unidades, suelo 0 y techo 128, cuatro vértices, cuatro líneas no degeneradas, caras orientadas hacia el sector y un sector cerrado.
+- Inicio de jugador en el interior, con espacio libre y filtros de aparición correctos.
+- Namespace UDMF `ZDoom`; materiales existentes resueltos desde el IWAD y recursos del motor. Nombres concretos se eligen en el perfil, no en el algoritmo.
+- Una pared con activación por uso y especial `Exit_Normal`. El código actual contiene `LS_Exit_Normal` y la entrada 243 en [src/playsim/p_lnspec.cpp](src/playsim/p_lnspec.cpp). Debe probarse orientación, alcance y activación, no basta con escribir el número.
+- Nombre propuesto de mapa de ensayo `BPR001`, comprobando colisiones con contenido cargado.
+- WAD con marcador, `TEXTMAP` y `ENDMAP`; sin nodos precalculados para ejercitar el constructor interno. Metadatos mínimos mediante MAPINFO original, sin parser nuevo.
+- Destino de salida explícito y existente, por ejemplo `MAP02` solo en un perfil de pruebas de Doom II. El motor universal no presupone ese nombre ni ese IWAD.
+
+### Ejecución y aceptación futura
+
+Ejemplo de invocación previsto, no ejecutado y con artefacto aún inexistente:
+
+```bat
+uzdoom.exe -iwad "..\wads\Doom2.wad" -file "generated\poc-room.wad" -noautoload +map BPR001
+```
+
+Aprobación técnica: carga sin errores estructurales ni recursos ausentes; BSP/blockmap construidos; jugador dentro del sector, movimiento y colisiones correctos; suelo, techo y paredes visibles; salida carga el destino real; mismos parámetros producen el mismo hash; WAD abre en UDB; IWAD ausente se rechaza por el flujo original; no requiere `bloom.pk3`; el modo tradicional supera regresión. Exportar una habitación por sí solo no demuestra campañas, guardados ni cooperativo procedural.

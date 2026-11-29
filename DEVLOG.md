@@ -1,0 +1,66 @@
+# Registro de desarrollo de BlooM Engine
+
+## Convenciones
+
+Registrar decisiones y evidencias, no intenciones como si fueran resultados. Las funcionalidades procedurales siguen sin implementar al cerrar la documentación de FASE 0.3. Los documentos relacionados se enlazan desde [AGENTS.md](AGENTS.md).
+
+## 2026-11-28 — FASE 0, compilación de referencia
+
+- Repositorio en `trunk`, código base `b93aef4576743643c474387dee085ad5a8ef10d8`, UZDoom `5.1.0-pre`.
+- Configuración y compilación Windows x64 `RelWithDebInfo` en `build-phase0-x64/`; ejecutable `5.1.0-pre.355+b93aef4`.
+- La primera configuración aislada falló; la configuración autorizada fuera del aislamiento terminó correctamente.
+- CMake descargó GCEM y verificó su hash previsto. No se instalaron programas.
+- Build inicial y segunda pasada incremental con código 0. Ejecutable PE32+ y CRC de cinco PK3 verificados en aquella sesión.
+- Fuentes originales intactas. No se realizó cambio de rama, commit ni push por el asistente.
+
+## 2026-11-28 — FASE 0.1, pruebas locales
+
+- Se preparó `build-runtime-phase0.1/` con el motor, PK3, DLL locales OpenAL Soft 1.23.1 y libsndfile 1.2.2, y posteriormente bancos musicales.
+- `-version` terminó con 0; `-norun` de Doom II y BlooM terminó con el código especial 1337 previsto por el código original.
+- Se registró carga de Doom II MAP01, BlooM sobre MAP01 y BlooM BLM01, con cierres 0 observados en los procesos de prueba.
+- Vulkan y OpenAL inicializados; error inicial de FluidSynth resuelto al añadir `soundfonts` y `fm_banks` al runtime.
+- Se corrigió el uso de `+logfile` en los lanzadores, sin cambiar fuentes. Quedó un aviso no fatal de `bumplight` de BlooM.
+- El usuario aportó `wads/` como biblioteca local. Se observaron 14 WAD y `bloom.pk3`; no todos los WAD son juegos autónomos.
+- El control visual fue detenido con Escape. La batería ampliada a todos los IWAD y BAT individuales no se completó antes de pasar a la auditoría; permanece pendiente.
+- Durante esa sesión se observó HEAD `e0ea0db5f07193642d761697fc257cfafa11eac0`, cuyo único cambio respecto al código compilado es añadir `/wads` a `.gitignore`. No fue un commit realizado por el asistente.
+
+## 2026-11-29 — FASE 0.2, auditoría y decisión general
+
+- El usuario confirmó haber ejecutado y jugado BlooM original.
+- Se auditó estáticamente carga de mapas, geometría, actores, recursos, transiciones, guardados, RNG y red.
+- Estrategia general aprobada por el usuario: modelo intermedio propio, generación C++, salida UDMF y reutilización del cargador original. Memoria como objetivo definitivo, disco permitido para prototipo y exportación WAD para UDB.
+- Se identificaron límites: apertura previa a `P_SetupLevel`, ausencia de API completa de montaje dinámico, UDMF `type` basado en DoomEdNum, dependencia de guardados del mapa exacto y necesidad de sincronización procedural adicional.
+
+## 2026-11-29 — FASE 0.3, documentación y aclaración de distribución
+
+Autorización: crear los diez Markdown de la raíz y contratos iniciales; no implementar generador, parsers ni cambios al código original. No cambiar de rama ni realizar commits/pushes.
+
+Aclaración vinculante incorporada:
+
+- BlooM original es un mod PK3 que requiere un IWAD compatible de Doom; no es un IWAD ni un juego independiente.
+- BlooM Eternal seguirá inicialmente el mismo modelo de distribución como mod PK3 dependiente de IWAD.
+- BlooM Engine conserva selección y carga de IWAD/PWAD/PK3; crea el catálogo tras resolver el conjunto final cargado, con prioridades y reemplazos.
+- La generación deberá funcionar con solo IWAD y recursos del motor, sin BlooM. Otros mods podrán utilizarla sin `bloom.pk3`.
+- No incorporar ni distribuir recursos comerciales de los IWAD en el repositorio. Los perfiles y la campaña de Eternal son contenido externo al núcleo.
+
+Comprobaciones realizadas durante esta fase:
+
+1. `git diff --name-status b93aef4576743643c474387dee085ad5a8ef10d8 e0ea0db5f07193642d761697fc257cfafa11eac0`: únicamente `.gitignore`.
+2. `git diff ... -- .gitignore`: una línea añadida, `/wads`.
+3. `git ls-files wads`: ninguna entrada; `git check-ignore` sobre carpeta y cada uno de sus 15 archivos confirmó exclusión.
+4. Se verificó existencia de EXE, PK3, PDB y bancos de la referencia. `Get-FileHash` del EXE de referencia y runtime produjo el mismo SHA-256: `AB66458174FAF20387F9279F5FDA312CFBFD49135E6A422C92D49E21107048C3`.
+5. Recurso de versión del EXE: `5.1.0-pre.355+b93aef4`. No se recompiló sobre esa referencia.
+6. Se revisaron en el código las limitaciones de recursos en memoria y el especial `LS_Exit_Normal`/243 para fundamentar la propuesta de habitación.
+
+Documentos preparados: `AGENTS.md`, `PROJECT_VISION.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `PROCEDURAL_SPEC.md`, `LUMP_SPEC.md`, `COMPATIBILITY.md`, `TESTING.md`, `DEVLOG.md`, `KNOWN_ISSUES.md`.
+
+Decisiones pendientes: autorización de fase 1, forma del POC, RNG/derivación, esquema de configuración, actores sin DoomEdNum, persistencia, política de red y subconjunto de prefabs. Para Eternal siguen abiertos ubicación del jefe y empaquetado de recursos. No se fijó una API pública ni se ejecutó la prueba procedural propuesta.
+
+Estos documentos expresan el contrato vigente del proyecto. Informes históricos del runtime no constituyen una especificación de distribución ni una certificación de todas las pruebas locales. La documentación upstream de UZDoom se conserva sin reescribir su historia.
+
+## 2026-11-29 — FASE 1.0, habitación procedural
+
+- Se implementó `src/procedural/` con modelo por índices, validación, escrituras UDMF/PWAD y SplitMix64 v1 separado del RNG de simulación. La integración añade el WAD a la carga inicial de UZDoom solo al usar `-procedural`.
+- Se compiló en `build-bloom-phase1` y se preparó `build-runtime-phase1` con un BAT de rutas relativas. La caché inicial de CMake se regeneró con `--fresh` para restaurar las definiciones de Windows.
+- Se verificaron reproducibilidad, inicio, texturas, movimiento, cuatro paredes, interruptor hasta MAP02, apertura UDB y regresiones MAP01/BLM01. Datos y registros en [TESTING.md](TESTING.md).
+- Se conserva la compilación de referencia y los IWAD locales siguen fuera de Git. La FASE 1.1 requiere autorización.

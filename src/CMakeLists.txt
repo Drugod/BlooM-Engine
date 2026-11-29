@@ -791,6 +791,8 @@ set (PCH_SOURCES
 	ct_chat.cpp
 	d_iwad.cpp
 	d_main.cpp
+	procedural/proc_map.cpp
+	procedural/proc_startup.cpp
 	d_defcvars.cpp
 	d_anonstats.cpp
 	d_net.cpp

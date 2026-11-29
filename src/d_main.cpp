@@ -90,6 +90,7 @@
 #include "menu.h"
 #include "p_local.h"
 #include "p_setup.h"
+#include "procedural/proc_startup.h"
 #include "po_man.h"
 #include "printf.h"
 #include "r_data/r_vanillatrans.h"
@@ -3673,6 +3674,9 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 		std::make_move_iterator(pwads.end())
 	);
 
+	auto proceduralWad = BloomProc::PrepareStartup(iwad_info->Autoname.GetChars());
+	if (!proceduralWad.empty()) allwads.emplace_back(proceduralWad, false);
+
 	bool allowduplicates = Args->CheckParm(FArg_allowduplicates);
 	if (!fileSystem.InitMultipleFiles(allwads, &lfi, FileSystemPrintf, allowduplicates))
 	{
@@ -3884,6 +3888,12 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	InitActorNumsFromMapinfo();
 	InitSpawnablesFromMapinfo();
 	PClassActor::StaticSetActorNums();
+	BloomProc::ValidateLoadedResources();
+	if (BloomProc::Enabled())
+	{
+		startmap = BloomProc::StartupMap();
+		autostart = true;
+	}
 
 	//Added by MC:
 	primaryLevel->BotInfo.getspawned.Clear();

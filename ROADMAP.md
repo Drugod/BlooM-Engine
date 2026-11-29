@@ -1,0 +1,40 @@
+# Hoja de ruta y puertas de aceptación
+
+## Estado de autorización
+
+La FASE 1.0 implementa y valida la habitación con activación dentro de UZDoom. Los resultados están en [TESTING.md](TESTING.md). La FASE 1.1 y cualquier fase posterior requieren autorización.
+
+Invariantes de todas las fases: UZDoom como base C++; selección original de IWAD y carga de mods; BlooM/BlooM Eternal como mods PK3 dependientes de IWAD; generación posible sin BlooM; catálogo final con prioridades/reemplazos; recursos comerciales fuera de Git; RNG separado; comportamiento tradicional intacto. El cooperativo procedural es objetivo fundamental aunque su habilitación llegue después del prototipo individual.
+
+## Fases iniciales
+
+| Fase | Resultado y aceptación | Estado documentado |
+|---|---|---|
+| 0 — Entorno | Compilación separada del motor original, ejecutable x64 y recursos verificados; registrar herramientas y logs | Realizada en la sesión previa; referencia conservada |
+| 0.1 — Runtime | Runtime separado, DLL, bancos, lanzadores y pruebas reales con recursos locales; registrar alcance y errores | Doom II y BlooM probados; el usuario confirma juego de BlooM. La ampliación a todos los IWAD locales queda pendiente |
+| 0.2 — Auditoría | Rutas/símbolos comprobados, riesgos y arquitectura incremental sin tocar código | Realizada; estrategia general aprobada |
+| 0.3 — Contratos | Diez documentos coherentes, comparación de commits, exclusión de `wads/`, referencia binaria y decisiones abiertas | Documentación preparada; revisión del responsable pendiente |
+
+## Implementación propuesta
+
+| Fase propuesta | Alcance | Criterios de aceptación antes de avanzar |
+|---|---|---|
+| 1.0 — Habitación UDMF (autorizada) | Módulo C++ y pruebas independientes; integración `-procedural -seed` en UZDoom; exportación WAD; perfil Doom II | Carga real, renderizado, colisiones, inicio y salida al destino configurado; hash repetible; abre en UDB; sin BlooM obligatorio; rechazo de recursos ausentes; regresión tradicional |
+| 2 — Proveedor en memoria | Identidad, vida de buffers, resolución previa a `P_CheckMapData` y exportación equivalente | Igual artefacto en disco/memoria; consultas repetidas sin regeneración; cancelación y limpieza; sin colisión con mapas existentes |
+| 3 — Catálogo y perfiles | Contenido efectivo y configuración declarativa mínima aprobada | IWAD sin mods y al menos dos conjuntos de contenido distintos; reemplazos correctos; diagnósticos de clases/materiales ausentes; orden reproducible |
+| 4 — Prefabs | Subconjunto UDMF, conectores, rotaciones limitadas, remapeo y reconstrucción BSP | Sin IDs colisionados ni costuras inválidas; accesibilidad y referencias verificadas; rechazo explícito de funciones no soportadas |
+| 5 — Campañas y persistencia | Varios mapas, nodos manuales, retorno a hub, receta y artefactos persistentes | Transición ida/vuelta; inventario y eventos correctos; cargar tras reiniciar proceso; contenido/versiones incompatibles rechazados; presupuesto de caché definido |
+| 6 — Cooperativo procedural y demos | Negociación, autoridad, hashes y barrera de carga | Dos o más procesos; mapas/actores equivalentes, ausencia de desync, rechazo de contenido distinto, reintentos/errores controlados; reproducción de demos conforme a política aprobada |
+| 7 — Funciones avanzadas y Eternal | Mayor variedad de geometría y campañas; contenido de Eternal externo | Pruebas por característica; campaña de Eternal expresable sin clases/reglas propias en el núcleo; modo tradicional conserva regresión |
+
+No introducir parsers de los ocho nombres propuestos antes de aprobar su gramática y responsabilidades. La fase 1 puede usar datos de entrada tipados de un perfil de prueba sin fijar ese formato público.
+
+## Pruebas transversales
+
+- Cada fase debe demostrar una ejecución con IWAD sin BlooM y, cuando corresponda, con mods y reemplazos.
+- Semillas, versiones y manifiestos se registran desde el primer prototipo.
+- Diseñar serialización e identidad antes de añadir campañas; diseñar determinismo para red desde el inicio, aunque aún no se permita jugar procedural en red.
+- Mantener `build-phase0-x64/` como referencia; futuras compilaciones usan otra carpeta y se comparan con ella.
+- No declarar validada una fase solo porque compila o porque `-norun` no da errores.
+
+Las decisiones que bloquean cada paso están en [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Detalle de la primera prueba de concepto en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).

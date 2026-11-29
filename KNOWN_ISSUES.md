@@ -1,0 +1,56 @@
+# Riesgos, limitaciones y decisiones pendientes
+
+## Interpretación
+
+Los riesgos de diseño no son fallos ya reproducidos. «Verificado» indica lectura de código o ejecución con evidencia; «pendiente» no implica que la función exista. La autorización actual cubre el prototipo de FASE 1.0, sin avanzar a FASE 1.1.
+
+BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Esta dependencia de contenido no debe trasladarse al núcleo de BlooM Engine. El futuro catálogo usará los recursos finales cargados y respetará reemplazos. La habitación básica con Doom II sin BlooM está implementada; el catálogo general no.
+
+## Observaciones verificadas
+
+| ID | Observación | Tratamiento y alcance |
+|---|---|---|
+| K01 | Primera configuración CMake aislada no identificó compiladores; fuera del aislamiento funcionó | No registrar MSVC como ausente ni instalarlo de nuevo por ese síntoma |
+| K02 | Primer build paralelo avisó de `gitinfo.h` ausente en pasos PK3 | Segunda pasada incremental exitosa; no se reparó el grafo CMake original |
+| K03 | Advertencias de compilación de dependencias sobre codificación, pragmas, conversiones y recursos | No corregidas; ausencia en build incremental no equivale a corregir fuentes |
+| K04 | Runtime inicial omitió bancos musicales y falló el patch set de FluidSynth | Se copiaron `soundfonts` y `fm_banks`; desapareció el aviso en la prueba posterior |
+| K05 | `+logfile` con ruta completa no creó el log esperado | Usar nombre simple; comportamiento confirmado en `execLogfile` |
+| K06 | BlooM emitió `Key already bound to "bumplight"` | Aviso no fatal observado; no se modificó el mod ni se auditó el mapa completo de controles |
+| K07 | La validación completa de cada IWAD local y un BAT por archivo no se terminó | No presentarla como hecha. Retomar esa batería cuando se autorice el trabajo correspondiente |
+| K08 | Captura automática fallida en Doom II; posteriormente hubo captura de BlooM MAP01; Escape detuvo control visual | Mantener separado lo visto, lo registrado y lo confirmado por el usuario |
+
+## Riesgos arquitectónicos
+
+| ID | Riesgo | Prioridad y mitigación propuesta |
+|---|---|---|
+| R01 | Mapas no resolubles antes de `P_CheckMapData`; nombres/`lumpnum` inválidos | Alta: proveedor de artefactos preparados con identidad estable |
+| R02 | Geometría activa alterada con punteros/BSP/blockmap obsoletos | Alta: modelo intermedio por índices y cargador original |
+| R03 | Añadir recursos a mitad de partida no recompila ni revalida todos los registros | Alta: fijar contenido de la sesión; no confundir `AddFromBuffer` con hot reload completo |
+| R04 | Actores del catálogo no aptos para aparecer o sin DoomEdNum | Alta: perfiles explícitos, filtros originales y futura resolución acotada |
+| R05 | Prefabs con tags, TIDs, argumentos o ACS que no se pueden remapear genéricamente | Alta: subconjunto admitido y contratos por característica; rechazar lo no soportado |
+| R06 | Semilla igual produce otro mapa tras cambiar contenido, orden o algoritmo | Alta: receta versionada, orden canónico y artefacto persistente |
+| R07 | Guardados/hubs referencian geometría distinta o descartada | Alta: conservar mapa exacto antes de restaurar; no omitir checksum original |
+| R08 | Clientes generan mapas/actores distintos; RNG procedural altera simulación | Alta: RNG separado, hash explícito y barrera de carga; pruebas de varios procesos |
+| R09 | Mod depende de mapas concretos o orden de eventos | Alta: preservar modo tradicional y permitir adaptación externa; no prometer compatibilidad procedural automática |
+| R10 | Campaña infinita acumula mapas y snapshots sin límite | Media/alta: presupuesto y política de retención antes de habilitarla |
+| R11 | Perfiles/prefabs causan explosión de tiempo, memoria o tamaño de mapa | Alta: límites explícitos, cancelación y reintentos deterministas |
+| R12 | Exportación o pruebas redistribuyen recursos comerciales | Alta: geometría y referencias propias; `wads/` ignorada; fixtures redistribuibles en pruebas públicas |
+
+No se ha encontrado una API de proveedor procedural terminada: `AddAdditionalFile` está vacío y `AddFromBuffer` no completa el montaje de un mapa ni sus búsquedas. Las interfaces nuevas de PROCEDURAL_SPEC.md son propuestas.
+
+## Decisiones que requieren revisión/aprobación
+
+| ID | Decisión | Recomendación actual | Momento |
+|---|---|---|---|
+| D01 | Primera implementación | Autorizada por el usuario como FASE 1.0; no incluye FASE 1.1 | Resuelta para este alcance |
+| D02 | Forma de ejecutar el POC | Integración experimental en UZDoom por petición explícita; módulo reutilizable y pruebas C++ separadas | Resuelta para este alcance |
+| D03 | Publicación de configuración | Confirmar nombres, gramática, versión, ubicación y sustitución/extensión de definiciones; evaluar fusionar PROCBOSS/PROCSKILL | Antes de parsers públicos |
+| D04 | RNG y determinismo numérico | SplitMix64 v1 local e enteros para el prototipo; subflujos/catálogo/versionado público pendientes | Prototipo resuelto; diseño general pendiente |
+| D05 | Actores sin número de editor | Limitar POC a números existentes; diseñar resolución por clase sin colisiones globales después | Antes del catálogo público |
+| D06 | Persistencia y campañas infinitas | Conservar receta y artefacto exacto; definir retención, compatibilidad y migraciones | Antes de campañas persistentes |
+| D07 | Cooperativo procedural | Anfitrión determina receta/artefacto; decidir generación verificada, transferencia o ambas; negociar capacidades | Antes de habilitar red procedural |
+| D08 | Subconjunto inicial de prefabs | Estáticos, conectores explícitos, rotaciones limitadas y especiales enumerados; excluir inicialmente ACS opaco y portales complejos | Antes de prefabs |
+| D09 | Ubicación del jefe de cada episodio de Eternal | Sin decisión: séptimo mapa o mapa adicional | Diseño de contenido; no bloquea habitación |
+| D10 | Distribución de contenido de Eternal | PK3 dependiente de IWAD; decidir cómo reutiliza los recursos de BlooM original sin convertirlos en dependencia del motor | Antes de distribuir contenido |
+
+Todas las decisiones son revisables. No resolver D09 mediante un total de mapas supuesto, ni D10 suponiendo que Eternal es autónomo. No modificar fuentes o recursos para cerrar estos puntos durante FASE 0.3.

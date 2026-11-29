@@ -1,0 +1,123 @@
+# Evidencias y procedimiento de pruebas
+
+## Alcance y referencia
+
+Las observaciones de esta sección se distinguen del plan futuro. La revisión documental del 2026-11-29 no volvió a compilar ni inició juegos.
+
+| Dato | Valor comprobado |
+|---|---|
+| Commit de código compilado | `b93aef4576743643c474387dee085ad5a8ef10d8` |
+| HEAD auditado/documentado | `e0ea0db5f07193642d761697fc257cfafa11eac0`, rama `trunk` |
+| Diferencia | Solo `.gitignore`: adición de `/wads` |
+| Versión del ejecutable | `5.1.0-pre.355+b93aef4` |
+| Referencia | `build-phase0-x64/RelWithDebInfo/uzdoom.exe` |
+| Copia runtime | `build-runtime-phase0.1/uzdoom.exe` |
+| SHA-256 de ambos ejecutables | `AB66458174FAF20387F9279F5FDA312CFBFD49135E6A422C92D49E21107048C3` |
+
+Se conservan en la referencia los cinco PK3, `soundfonts`, `fm_banks` y `uzdoom.pdb`. No recompilar cambios sobre esa carpeta: usar un nuevo directorio de build. Comprobar hashes antes/después de futuras pruebas; la identidad del ejecutable no demuestra por sí sola la integridad de todos los datos.
+
+## Herramientas registradas en FASE 0
+
+Visual Studio Community 2026 18.11.1; MSVC x64 19.51.36260, toolset 14.51.36231; MSBuild 18.11.1.51303; CMake 4.3.1-msvc1; Ninja 1.13.2; Python x64 3.14.7; Windows SDK 10.0.26100.0; Git 2.55.0.windows.5. Estas versiones son observaciones de la preparación, no mínimos universales ni una nueva comprobación de instalación.
+
+## Compilación reproducible
+
+Comandos de referencia, desde la raíz en PowerShell. Para una futura compilación modificada se propone el directorio nuevo `build-bloom-dev`; no se ha creado ni ejecutado en FASE 0.3.
+
+```powershell
+git status --short --branch
+git rev-parse HEAD
+$cmake = 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+& $cmake -S . -B build-bloom-dev -G 'Visual Studio 18 2026' -A x64 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPK3_QUIET_ZIPDIR=ON
+# Comprobar $LASTEXITCODE antes de continuar.
+& $cmake --build build-bloom-dev --config RelWithDebInfo --parallel 4
+# Comprobar $LASTEXITCODE antes de continuar.
+```
+
+MSBuild necesitó ejecución fuera del aislamiento de la herramienta durante FASE 0. No confundir ese fallo inicial con ausencia del compilador. CMake descargó GCEM en el build y verificó el SHA-256 esperado. Una primera compilación mostró avisos por `gitinfo.h` aún ausente para los PK3; una segunda pasada incremental los regeneró y terminó con código 0. Las otras advertencias de dependencias no se corrigieron en las fuentes.
+
+Conservar configuración, salida estándar, errores y códigos de salida. Evitar sobrescribir logs de referencia. El copiado del runtime debe incluir, además de EXE/PK3, `soundfonts` y `fm_banks` del build.
+
+## Biblioteca local y lanzadores
+
+`/wads` en `.gitignore` excluye la carpeta y sus descendientes. En FASE 0.3 se verificaron los 15 archivos actuales y `git ls-files wads` no devolvió entradas. Comprobar nuevamente si se añaden recursos; una regla ignore no desversiona archivos que ya estuvieran registrados.
+
+```powershell
+git check-ignore -v wads
+git ls-files wads
+Get-ChildItem wads -File -Recurse | ForEach-Object { git check-ignore -- $_.FullName }
+```
+
+Inventario local observado: `DOOM.WAD`, `Doom1.wad`, `Doom2.wad`, `DOOM2_steam_ver.WAD`, `Doom3.wad`, `freedoom.wad`, `HERETIC.WAD`, `HEXDD.WAD`, `HEXEN.WAD`, `NERVE.WAD`, `Plutonia.wad`, `SIGIL.wad`, `STRIFE1.WAD`, `Tnt.wad` y `bloom.pk3`.
+
+Los nombres no certifican versión o función. `NERVE.WAD` y `SIGIL.wad` son contenido adicional; `HEXDD.WAD` requiere Hexen. `STRIFE1.WAD` presenta cabecera PWAD en el archivo local y requiere identificación por contenido. No tratar `Doom3.wad` como el juego Doom 3 por su nombre. La batería individual completa sigue pendiente, y no hay un BAT verificado para cada archivo.
+
+Los BAT existentes del runtime son `Jugar-Doom-II.bat`, `Jugar-BlooM.bat` y `paths.local.bat`; este último apunta a `..\wads\Doom2.wad` y `..\wads\bloom.pk3` relativos al runtime. Mantener INI y partidas separados. No montar la biblioteca entera.
+
+Desde `build-runtime-phase0.1`, comandos equivalentes para reproducción manual:
+
+```bat
+uzdoom.exe -iwad "..\wads\Doom2.wad" -noautoload -config "config\doom2.ini" -savedir "saves\doom2" +logfile doom2
+uzdoom.exe -iwad "..\wads\Doom2.wad" -file "..\wads\bloom.pk3" -noautoload -config "config\bloom.ini" -savedir "saves\bloom" +logfile bloom
+```
+
+BlooM original es un mod PK3; esos comandos no lo tratan como IWAD. Eternal seguirá inicialmente el mismo modelo. El futuro ensayo procedural básico debe funcionar omitiendo BlooM y cualquier mod no requerido.
+
+En este commit `+logfile doom2` produce `log-doom2.txt` en el directorio de trabajo: `execLogfile` construye y sanea un nombre. No darle una ruta completa esperando que sea una ruta de salida literal.
+
+## Pruebas ya observadas
+
+| Prueba | Evidencia/resultado | Límite |
+|---|---|---|
+| Compilación original x64 | Configuración y compilación código 0; PE32+; PK3 con CRC correcto en FASE 0 | No demuestra compatibilidad de todos los mods |
+| `-version` | Versión correcta, código de proceso 0 | No carga una partida |
+| Doom II `-norun` | Código 1337; carga de scripts y OpenAL | 1337 es la salida especial prevista; no prueba un mapa jugable |
+| Doom II MAP01 | `Init complete`, Vulkan, MAP01, cierre 0 | No se inspeccionó visualmente esa prueba mediante captura automática |
+| BlooM con Doom II `-norun` | Código 1337; scripts cargados; aviso `bumplight` | No equivale a una partida completa |
+| BlooM con Doom II MAP01 | Carga, captura visual de la partida y cierre 0 | No es el mapa inicial de su campaña |
+| BlooM BLM01 | Log `BLM01 - Entryway To Grave`, cierre 0; el usuario confirmó que pudo jugar BlooM | No se probaron todos los mapas ni cooperativo |
+
+Logs locales: `build-runtime-phase0.1/logs/version.stdout.log`, `doom2-norun.stdout.log`, `doom2-final.stdout.log`, `bloom-norun.stdout.log`, `bloom-functional.stdout.log`, `bloom-blm01.stdout.log` y sus stderr. Las salidas de proceso se observaron en la sesión de prueba, no todas están incorporadas al texto del log. El control visual se detuvo al recibir Escape del usuario; no atribuirle inspecciones posteriores.
+
+Se cargaron `soft_oal.dll` 1.23.1 y `sndfile.dll` 1.2.2 desde el runtime, copiadas de una instalación local. OpenAL abrió el dispositivo Realtek; Vulkan identificó la RTX 5070 Laptop GPU. No se verificó por audición la calidad del audio. La ausencia inicial de `soundfonts/uzdoom.sf2` causó fallback de FluidSynth; tras copiar los bancos desapareció ese aviso.
+
+## FASE 1.0 — Prototipo verificado
+
+Compilación Windows x64 `RelWithDebInfo` en `build-bloom-phase1`, MSVC 19.51 y SDK 10.0.26100.0. El primer binario falló al iniciar ZWidget. La configuración se había reintentado sobre una caché que perdió `WIN32` y `_WINDOWS` tras fallar la detección del compilador en el entorno aislado. Se ejecutó CMake con `--fresh` fuera del aislamiento y se reutilizó la dependencia local GCEM mediante `-DGCEM_INCLUDE_DIR`. La compilación corregida terminó con código 0. Registros `build-phase1-configure-fresh.log` y `build-phase1-compile-fresh.log`. El SHA-256 de la referencia sigue siendo el indicado arriba.
+
+```powershell
+cmake --fresh -S . -B build-bloom-phase1 -G 'Visual Studio 18 2026' -A x64 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPK3_QUIET_ZIPDIR=ON
+cmake --build build-bloom-phase1 --config RelWithDebInfo --parallel 4
+cmake -S src/procedural/tests -B build-procedural-tests -G 'Visual Studio 18 2026' -A x64
+cmake --build build-procedural-tests --config Release
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+```
+
+Para reproducir la compilación sin descargar GCEM, añadir `-DGCEM_INCLUDE_DIR=<ruta al include local de GCEM>` al primer comando. El runtime `build-runtime-phase1/` contiene EXE, PK3, DLL y bancos de sonido. El usuario puede abrir `Jugar-Procedural.bat` desde la raíz o ejecutar `Jugar-Procedural.bat 12346` para elegir otra semilla. Desde el centro, acercarse a la pared que tiene el interruptor, pulsar **Usar** y avanzar la intermisión con un clic.
+
+| Verificación | Resultado |
+|---|---|
+| Pruebas C++ | CTest 1/1. Rechazo de semillas inválidas, índices rotos, vértices coincidentes, espacio insuficiente y salida inválida |
+| Exportaciones independientes | Dos procesos C++ con semilla 12345 y el motor produjeron el mismo PWAD de 1152 bytes. SHA-256 `944FEB637AA644AF81864284B9DB5093551248FB99F725D806E36D21AB4A9553`. El BAT cargó BPR001 con la semilla predeterminada 12345. Con 12346 cargó el mismo mapa de prueba y produjo un WAD con hash distinto |
+| Inicio y renderizado | UZDoom cargó BPR001 con Doom II y recursos propios. Inicio `(256,256,0)`, orientación 90°, luz 208. Captura `build-runtime-phase1/start.png` con paredes, suelo y techo texturizados |
+| Movimiento y colisión | Norte `y=495.976`, sur `y=16.024`, oeste `x=16.023`, este `x=495.977`. Continuar avanzando al norte mantuvo la misma posición. Registro `proc-collisions.stdout.log` |
+| Interruptor | `+use` junto a la pared abrió la intermisión. Un clic la avanzó y el registro `proc-map02.stdout.log` confirmó la carga de `MAP02 - Salones subterráneos` |
+| Ultimate Doom Builder R4333 | Abrió el WAD real con `UZDoom: Doom 2 (UDMF)`, suelo texturizado, inicio central, cuatro vértices, cuatro linedefs, cuatro sidedefs, un sector y un thing. El usuario completó el selector de recursos. El editor mostró un indicador de aviso cuyo detalle no se inspeccionó |
+| Doom II y BlooM original | Procedural desactivado. Doom II `MAP01` y `bloom.pk3` sobre Doom II `BLM01` registraron posición válida del jugador y cierre 0. La captura de BlooM corresponde a su introducción. Se verificó carga, con cobertura limitada a estos mapas |
+
+Los registros de ejecución están en `build-runtime-phase1/logs/`. Los WAD se guardan en `build-procedural-generated/`; Git ignora ambas carpetas. Para inspeccionar el mapa en UDB, abrir `room-v1-12345.wad`, elegir `UZDoom: Doom 2 (UDMF)` y añadir los recursos locales `wads/Doom2.wad` y `build-runtime-phase1/uzdoom.pk3`.
+
+## Plan de pruebas futuro
+
+| Grupo | Casos y aceptación |
+|---|---|
+| Tradicional | Comparar referencia/candidato con procedural desactivado: IWAD solo, mods, prioridades y reemplazos, carga/salida, guardados y cooperativo |
+| Requisitos | IWAD ausente/incompatible, material/clase faltante: diagnóstico útil; nunca sustituir IWAD por PK3 ni cargar BlooM implícitamente |
+| POC | Habitación, suelos/paredes, colisión, inicio válido y salida al destino; reconstrucción BSP y apertura en UDB |
+| Determinismo | Repeticiones de misma receta con hashes idénticos; órdenes de enumeración controlados; matriz de compiladores/plataformas antes de prometer equivalencia |
+| Robustez | Geometría degenerada, referencias inválidas, solapamientos, límites de coordenadas, presupuestos de memoria/tiempo y reintentos |
+| Prefabs | Remapeo de tags/TIDs/IDs, costuras, alturas, puertas y rechazos de ACS/portales no soportados |
+| Persistencia | Reinicio del proceso, ida/vuelta a hub, inventario, versión de generador cambiada y recursos distintos |
+| Red | Dos o más procesos, contenido desordenado o diferente, hash discrepante, barrera de carga, transición y demo |
+
+Registrar para cada ejecución: commit, versión/hash del ejecutable, configuración, receta/semilla, manifiesto ordenado de recursos, comando relativo, backend, resultado esperado/real, código de proceso, logs y acciones humanas. No versionar los IWAD de prueba; para automatización distribuida utilizar únicamente fixtures propios o contenido redistribuible autorizado.

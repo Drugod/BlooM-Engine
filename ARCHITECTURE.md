@@ -1,0 +1,111 @@
+# Arquitectura de BlooM Engine
+
+## Base auditada
+
+### Implementación FASE 1.0
+
+El prototipo existente está aislado en `src/procedural/`: `proc_map.h/.cpp` contiene el modelo por índices, `GenerateRoom`, `ValidateRoom`, `WriteUDMF`, `WriteWAD` y `ParseSeed`. `proc_startup.h/.cpp` adapta la línea de comandos y el perfil tipado de Doom II. Solo `src/d_main.cpp` y la lista de fuentes `src/CMakeLists.txt` conectan el módulo con el motor original.
+
+`PrepareStartup` se ejecuta después de la selección original de IWAD y antes de `InitMultipleFiles`: genera un WAD en disco y lo añade al final de la lista de recursos. `ValidateLoadedResources` comprueba materiales, colisiones del marcador BPR001 y destino MAP02 después de inicializar texturas/clases/números de editor. Se selecciona BPR001 mediante `startmap`/`autostart`; no se modifica `P_OpenMapData`, UDMF, BSP, colisiones, actores ni transiciones.
+
+Esta fase utiliza un perfil tipado fijo y validación posterior de recursos; **no implementa aún el catálogo general** descrito abajo ni generación en memoria. Las interfaces `Proc*` del diseño continúan siendo propuestas. La futura generación basada en catálogo tendrá que producirse después de resolver el contenido, mediante el proveedor previsto en fases posteriores.
+
+Auditoría de UZDoom `5.1.0-pre` en `e0ea0db5f07193642d761697fc257cfafa11eac0`, rama `trunk`. Respecto a `b93aef4576743643c474387dee085ad5a8ef10d8` solo cambia `.gitignore`, añadiendo `/wads`. La auditoría es estática; no demuestra que una integración procedural ya funcione.
+
+BlooM y BlooM Eternal son mods PK3 dependientes de un IWAD compatible. El motor conserva la selección y carga de recursos de UZDoom. Ni esos mods ni sus clases serán dependencias del sistema procedural. Véase [PROJECT_VISION.md](PROJECT_VISION.md).
+
+## Recorrido existente de carga
+
+| Archivo | Símbolos verificados y responsabilidad |
+|---|---|
+| [src/p_openmap.cpp](src/p_openmap.cpp) | `P_OpenMapData`, `P_CheckMapData`, `MapData::GetChecksum`; mapas tradicionales, `maps/<nombre>.wad`, `.map` y rutas `file:` |
+| [src/p_setup.h](src/p_setup.h) | `MapData`, lectores de lumps, `isText`, `HasBehavior`, `lumpnum` y propiedad de recursos |
+| [src/p_setup.cpp](src/p_setup.cpp) | `P_SetupLevel`, `P_FreeLevelData`, `FLevelLocals::ClearLevelData`; preparación, liberación y datos de referencia para guardados |
+| [src/maploader/maploader.h](src/maploader/maploader.h) y [maploader.cpp](src/maploader/maploader.cpp) | `MapLoader::LoadLevel`, `LoadVertexes`, `LoadSectors`, `LoadLineDefs`, `LoadLineDefs2`, `LoadSideDefs2`, `LoadThings`, `LoadThings2`, `SpawnThings` |
+| [src/maploader/udmf.cpp](src/maploader/udmf.cpp) | `UDMFParser::ParseTextMap`, `ParseVertex`, `ParseLinedef`, `ParseSidedef`, `ParseSector`, `ParseThing`; `MapLoader::ParseTextMap` |
+| [src/utility/nodebuilder/nodebuild.h](src/utility/nodebuilder/nodebuild.h) y [nodebuild_extract.cpp](src/utility/nodebuilder/nodebuild_extract.cpp) | `FNodeBuilder`, `FNodeBuilder::FLevel`, `FNodeBuilder::Extract` |
+| [src/g_level.cpp](src/g_level.cpp) | `G_InitNew`, `G_DoLoadLevel`, `FLevelLocals::DoLoadLevel`, `FLevelLocals::Init`, `ChangeLevel`, `G_DoCompleted`, `G_DoWorldDone` |
+
+WAD es un contenedor; UDMF es un formato de mapa textual. Un PK3 puede contener un WAD UDMF. El cargador identifica `TEXTMAP`, `ENDMAP` y auxiliares como `BEHAVIOR`, `ZNODES`, `BLOCKMAP`, `REJECT` y `DIALOGUE`.
+
+Secuencia resumida existente:
+
+```mermaid
+flowchart TD
+  A[G_InitNew o transición] --> B[G_DoLoadLevel]
+  B --> C[FLevelLocals::DoLoadLevel e Init]
+  C --> D[P_SetupLevel]
+  D --> E[P_OpenMapData]
+  E --> F[MapLoader::LoadLevel]
+  F --> G[Geometría y posprocesado]
+  G --> H[BSP, blockmap y conectividad]
+  H --> I[Pendientes, suelos 3D y actores]
+  I --> J[Especiales, renderizado y portales]
+  J --> K[Restauración, jugadores y WorldLoaded]
+```
+
+Este orden tiene dependencias reales: suelos 3D antes de actores; recursos gráficos antes de finalizar polyobjects; restauración y eventos en momentos definidos. `G_InitNew` comprueba `P_CheckMapData` antes de `P_SetupLevel`. El mapa generado debe poder resolverse antes de esa comprobación, no solo dentro del último cargador.
+
+## Representaciones existentes
+
+| Archivo | Tipos y significado |
+|---|---|
+| [src/doomdata.h](src/doomdata.h) | `mapvertex_t`, `mapsidedef_t`, `maplinedef_t`, `maplinedef2_t`, `mapsector_t`, `mapthing_t`, `mapthinghexen_t`: formatos binarios. `FMapThing`: entidad de mapa convertida |
+| [src/gamedata/r_defs.h](src/gamedata/r_defs.h) | `vertex_t`, `linebase_t`, `line_t`, `side_t`, `sector_t`, `extsector_t`, `seg_t`, `subsector_t`, `node_t`: geometría operativa |
+| [src/g_levellocals.h](src/g_levellocals.h) | `FLevelLocals`: arrays de vértices, sectores, líneas, caras y partición espacial; copias `loadsectors`, `loadlines`, `loadsides` |
+| [src/playsim/actor.h](src/playsim/actor.h) | `AActor`, derivado de `DThinker`, declarado `final` en C++ |
+| [src/gamedata/info.h](src/gamedata/info.h) | `PClassActor`, `FActorInfo`, `FDoomEdEntry`: clases dinámicas y metadatos |
+
+Los actores de los mods se representan mediante el sistema de clases y scripting. No se crea una subclase C++ convencional por cada clase ZScript. Añadir geometría a los arrays activos puede invalidar punteros, BSP, colisiones, portales, índices y recursos gráficos; no es el camino inicial propuesto.
+
+## Recursos y catálogo
+
+El catálogo propuesto se construirá después de la inicialización de recursos, texturas, clases, DeHackEd y números de editor. [src/d_main.cpp](src/d_main.cpp) contiene `D_InitGame`, `TexMan.AddTextures`, `InitActorNumsFromMapinfo`, `InitSpawnablesFromMapinfo` y `PClassActor::StaticSetActorNums`.
+
+- Texturas: `FTextureManager::NumTextures`, `GameByIndex`, `CheckForTexture`, `GetTextureID` en [texturemanager.h](src/common/textures/texturemanager.h). `FGameTexture::GetName`, `GetUseType`, `GetDisplayWidth`, `GetSourceLump` en [gametexture.h](src/common/textures/gametexture.h).
+- Actores: `PClassActor::AllActorClasses`, `GetReplacement`, `GetDefaultByType`, `IsDescendantOf`. [src/gamedata/a_weapons.cpp](src/gamedata/a_weapons.cpp) ya filtra clases `Weapon`.
+- Contenedores: `FileSystem::GetFileContainer`, `GetFileFullName`, `GetResourceFileFullName` en [fs_filesystem.h](src/common/filesystem/include/fs_filesystem.h).
+- Aparición: `FLevelLocals::SpawnMapThing` en [p_mobj.cpp](src/playsim/p_mobj.cpp), que conserva filtros de modo, dificultad, clases, reemplazos y `ShouldSpawn`.
+
+Enumerar clases no determina automáticamente dificultad, utilidad o requisitos de scripts. Los perfiles seleccionan candidatos y asignan roles. Las texturas compuestas y los reemplazos impiden equiparar cada recurso efectivo a un único archivo físico. La identidad canónica usará nombres y manifiestos, no índices de textura o direcciones de memoria.
+
+## Integración propuesta
+
+```mermaid
+flowchart LR
+  R[IWAD válido y mods opcionales] --> U[Carga original de UZDoom]
+  U --> C[Catálogo resuelto]
+  P[Perfiles y prefabs externos] --> G[Generador C++ determinista]
+  C --> G
+  G --> I[Modelo intermedio]
+  I --> V[Validador]
+  V --> W[Escritor UDMF y WAD]
+  W --> M[Proveedor de mapas generados]
+  M --> L[Cargador original]
+  W --> X[Exportación opcional para UDB]
+```
+
+Los componentes procedurales del diagrama son propuestos. El catálogo se limita a los recursos realmente cargados; `wads/` es almacenamiento local, no un paquete implícito. Un perfil para un IWAD sin mods debe funcionar sin BlooM. Los contratos están en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
+
+## Memoria y alternativas
+
+Existen `FileReader::OpenMemory` y `OpenMemoryArray` en [fs_files.h](src/common/filesystem/include/fs_files.h), y `FResourceFile::OpenResourceFileMemory` en [resourcefile.cpp](src/common/filesystem/source/resourcefile.cpp). Hay reconstrucción BSP y `MapLoader::CreateBlockMap`.
+
+No hay una API procedural completa: `MapData` tiene lectores privados; `AddAdditionalFile` está vacío; `FileSystem::AddFromBuffer` añade una entrada, no un paquete de mapa completo, y no reconstruye las tablas de búsqueda. `UDMFParser::ParseTextMap` consulta `map->lumpnum` para su nombre. El adaptador deberá resolver identidad, vida de los buffers, búsquedas repetidas y liberación.
+
+| Alternativa | Decisión de diseño |
+|---|---|
+| WAD UDMF en disco | Permitida para demostrar el generador y facilitar inspección |
+| WAD UDMF en memoria | Objetivo definitivo, mediante proveedor explícito |
+| Rellenar directamente el nivel activo | Descartada para el prototipo: duplicación de invariantes |
+| Añadir geometría durante la simulación | Fuera del alcance inicial; requiere otra auditoría |
+
+## Transiciones, guardados y red
+
+Reutilizar `ChangeLevel`, `G_DoCompleted`, `G_DoWorldDone`, `MoveTravellers` y `FinishTravel`. `level_info_t` y `FindLevelInfo` de [g_mapinfo.cpp](src/gamedata/g_mapinfo.cpp) siguen siendo referencias para metadatos. No añadir entradas a arrays globales mientras hay punteros vivos sin estudiar su estabilidad.
+
+[src/p_saveg.cpp](src/p_saveg.cpp) implementa `FLevelLocals::Serialize`, `SnapshotLevel` y `UnSnapshotLevel`; exige coincidencia de checksum y tamaños de geometría. La identidad del mapa debe persistir y poder reabrirse antes de restaurar el estado.
+
+[m_random.h](src/common/engine/m_random.h) implementa `FRandom` con PCG-XSH-RR; [m_random.cpp](src/common/engine/m_random.cpp) mezcla semilla y CRC del flujo y serializa el estado. Se propone RNG procedural independiente.
+
+[src/d_net.cpp](src/d_net.cpp) contiene `Net_SetEngineInfo`, `Net_VerifyEngine`, `Net_SetGameInfo`, `Net_ReadGameInfo`, `NetUpdate` y `TryRunTics`. Ya compara recursos y transmite la semilla de simulación. No equivale a sincronizar mapas procedurales nuevos. Hace falta una negociación adicional sin alterar el modo tradicional.
