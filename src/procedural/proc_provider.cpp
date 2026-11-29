@@ -2,6 +2,7 @@
 #include "proc_provider.h"
 #include "proc_grammar.h"
 #include "proc_shapes.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace BloomProc
@@ -23,7 +24,8 @@ size_t MapProvider::Slot(std::string_view name)
 
 void MapProvider::Reset() { maps = {}; }
 
-WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout)
+WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout,
+    const LevelOptions& options, LevelStats* stats)
 {
     const auto slot = Slot(profile.mapName);
     if (slot >= maps.size() || maps[slot])
@@ -34,6 +36,17 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     case RoomLayout::Rectangle: map = GenerateRoom(profile, seed); break;
     case RoomLayout::RootGrammar: map = GenerateGrammarRoom(profile, seed); break;
     case RoomLayout::Architectural: map = GenerateArchitecturalRoom(profile, seed).map; break;
+    case RoomLayout::Multisector:
+    {
+        auto level = GenerateLevel(profile, options, seed);
+        if (stats)
+            *stats = {level.topology.rooms, int(level.topology.links.size()), int(level.map.sectors.size()),
+                int(level.map.lines.size()), level.attempts, level.bends,
+                int(std::count(level.corridors.begin(), level.corridors.end(), -1)), level.exitApproach,
+                level.stairs, level.lifts, int(level.map.vertices.size()), level.originalVertices, level.originalLines};
+        map = std::move(level.map);
+        break;
+    }
     }
     auto bytes = std::make_shared<const WadBytes>(WriteWAD(map, profile, seed));
     maps[slot] = bytes;

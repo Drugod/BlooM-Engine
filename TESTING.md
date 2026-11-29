@@ -140,6 +140,30 @@ La prueba en UZDoom usó Doom II sin BlooM, semilla 12345 y `-procshapes`. Confi
 
 Dos procesos con la misma semilla procedural y distinto `-rngseed` produjeron los mismos hashes de exportación para ambos mapas. Los PWAD de ROOT_L1 coincidieron con los de la Fase 1.2.0. El modo rectangular completó sus transiciones. Doom II MAP01 y BlooM original BLM01 cargaron con procedural desactivado y cerraron con código 0. La compilación original de referencia conserva su SHA-256.
 
+## FASE 1.2.2 — Grafo, pasillos y mapa multisector
+
+Compilación incremental x64 `RelWithDebInfo` en `build-bloom-phase1`. Runtime local en `build-runtime-phase1.2.2`. CTest pasó 256 semillas por perfil con variación de tamaño, ancho, separación, ramas y bucles. Verificó una cadena sin ramas ni ciclos, los tres tipos de enlace, la correspondencia de portales y grafo, el rechazo de un grafo incorrecto y de anchos insuficientes, y bytes reproducibles en muestras de cada tamaño.
+
+| Habitaciones | Semillas | Media CTest por semilla | Máximo de sectores | Máximo de linedefs |
+|---|---:|---:|---:|---:|
+| 5 | 256 | 3,49 ms | 10 | 1.141 |
+| 10 | 256 | 7,38 ms | 22 | 2.566 |
+| 20 | 256 | 17,05 ms | 51 | 5.542 |
+
+Las medias incluyen validación y las repeticiones de serialización de la suite. Todas las generaciones del corpus aceptaron la primera colocación. Los límites de 12 realizaciones y 24 candidatos por ruta siguen activos.
+
+Con la semilla 12345, los tres tamaños ejecutaron BPR001 → BPR002 → MAP02 en el mismo proceso. El ensayo posicionó al jugador con `warp` antes de accionar cada interruptor. Una prueba aparte cruzó físicamente una abertura de 96 unidades del sector 5 al 13 con movimiento normal. La ejecución normal dejó el directorio de trabajo sin PWAD. Los snapshots del RNG de simulación coincidieron antes y después de la generación.
+
+| Perfil | Sectores BPR001 / BPR002 | Líneas | Enlaces | Publicación |
+|---|---:|---:|---:|---:|
+| 5 habitaciones | 8 / 8 | 575 / 650 | 4 / 4 | 3,21 / 3,37 ms |
+| 10 habitaciones | 19 / 20 | 1.608 / 1.486 | 10 / 11 | 8,13 / 7,81 ms |
+| 20 habitaciones | 40 / 41 | 3.474 / 3.138 | 21 / 22 | 17,82 / 14,95 ms |
+
+Dos exportaciones del perfil mediano con semillas de simulación distintas dieron el mismo SHA-256 para cada mapa. BPR001: `8A028F2AB8B21AC2AB13F541FEFA61E34056F72279642A1CFEF49BA2AAA0100A`. BPR002: `6D26CE82C526F0A6A27B35CEDE7DEABE88FFAC67DC8C24E38AF5A27C3A2367EB`. Se cargó el PWAD como archivo en UZDoom. Ultimate Doom Builder R4333 abrió BPR001 con el perfil UZDoom Doom II UDMF y mostró 19 sectores y 1.608 linedefs.
+
+Arrancaron y cerraron con código 0 los tres prototipos (rectángulo, ROOT_L1 y formas), Doom II MAP01 y BlooM BLM01. La referencia conserva el hash de FASE 0. Registros en `build-runtime-phase1.2.2/logs/final-suite.log` y `portal-final.stdout.log`. Los BAT y opciones se describen en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

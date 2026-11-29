@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(BlooMProceduralTests LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
-add_executable(bloom_proc_tests proc_tests.cpp ../proc_map.cpp ../proc_provider.cpp ../proc_grammar.cpp ../proc_shapes.cpp)
+add_executable(bloom_proc_tests proc_tests.cpp ../proc_map.cpp ../proc_provider.cpp ../proc_grammar.cpp ../proc_shapes.cpp ../proc_level.cpp)
 enable_testing()
 add_test(NAME procedural_contracts COMMAND bloom_proc_tests)

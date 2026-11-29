@@ -6,6 +6,19 @@ Contratos de diseño de FASE 0.3 y estado del prototipo de FASES 1.0 y 1.1. Las 
 
 ## Implementaciones existentes
 
+En FASE 1.2.2, `-procedural -proclevel -seed 12345` activa el nivel multisector. El BAT inicia diez habitaciones por defecto. Los modos `small`, `large`, `shapes`, `root` y `rectangle` se pasan como segundo argumento. Se puede añadir `-procexport` después del modo.
+
+| Opción del motor | Rango y valor predeterminado |
+|---|---|
+| `-procrooms` | 5–20 habitaciones, 10 |
+| `-procroomsize` | Perfil de escala 1–3, 2 |
+| `-procwidth` | 2–3 celdas de 48 unidades, 2 |
+| `-procspacing` | 0–16 celdas de separación adicional, 8 |
+| `-procbranches` | 0–100, 45. Con 0 se garantiza una cadena antes de añadir ciclos |
+| `-procloops` | 0–100, 35 por enlace elegible. Con 0 se conserva un árbol |
+
+`LevelOptions` agrupa la configuración tipada para un parser futuro. El límite es de 12 realizaciones por plano y 24 candidatos de ruta por enlace. Si se agotan, la petición devuelve un diagnóstico. Los recorridos de celdas y portales se comprueban antes de publicar. Cada mapa conserva un solo plano de suelo y de techo. El mapa exportado incorpora la receta en el nombre y el PWAD se puede cargar por separado con el IWAD correspondiente.
+
 En FASE 1.2.1, `-procedural -procshapes -seed 12345` selecciona la gramática arquitectónica. Compone una base ortogonal y la transforma con reglas paramétricas de anexión y recorte. Las familias son rectangular, L, T, U, cruz, escalonada y asimétrica. Las reglas prueban el estado de ocupación de las celdas antes de modificarlo. Una edición fuera de límites, duplicada, sin efecto o que deje islas, huecos o vértices ambiguos se rechaza entera.
 
 SplitMix64 elige la familia mediante pesos enteros fijos. También elige tamaños, giro, reflejo e iluminación. Cada eje usa una escala de 96, 112 o 128 unidades por celda. Se valida el contorno y la holgura de inicio y se reserva una trayectoria recta al interruptor de salida. El alcance actual es un sector plano por mapa, con espacios compuestos y candidatos a conexión.

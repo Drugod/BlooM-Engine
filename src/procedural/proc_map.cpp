@@ -5,6 +5,8 @@
 #include <charconv>
 #include <limits>
 #include <locale>
+#include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -80,7 +82,8 @@ void ValidateRoom(const Map& m)
     for (int i = 0; i < count; ++i)
     {
         const auto& l = m.lines[i];
-        Require(l.v1 == i && l.v2 == (i + 1) % count && l.front == i, "Broken room boundary or sidedef index.");
+        Require(l.v1 == i && l.v2 == (i + 1) % count && l.front == i && l.back == -1 && l.blocking,
+            "Broken room boundary or sidedef index.");
         Require(m.sides[i].sector == 0 && Identifier(m.sides[i].middle), "Invalid sidedef.");
         const auto& a = m.vertices[l.v1];
         const auto& b = m.vertices[l.v2];
@@ -109,22 +112,175 @@ void ValidateRoom(const Map& m)
     Require(exits == 1, "Room requires exactly one usable exit.");
 }
 
+void ValidateLevelMap(const Map& m)
+{
+    Require(m.sectors.size() >= 2 && m.sectors.size() <= 512 && m.things.size() == 1 &&
+        !m.vertices.empty() && m.vertices.size() <= 30000 && m.lines.size() <= 30000 &&
+        m.sides.size() <= 60000, "Multisector map exceeds format bounds.");
+    std::set<std::pair<int,int>> coordinates, edges;
+    std::set<int> tags;
+    for (const auto& v : m.vertices)
+        Require(v.x >= -24000 && v.x <= 24000 && v.y >= -24000 && v.y <= 24000 &&
+            coordinates.emplace(v.x, v.y).second, "Invalid or duplicate vertex.");
+    for (const auto& s : m.sectors)
+        Require(int64_t(s.ceiling) - s.floor >= 64 && s.floor >= -4096 && s.ceiling <= 4096 &&
+            s.light >= 0 && s.light <= 255 && Identifier(s.floorTexture) && Identifier(s.ceilingTexture) &&
+            (s.tag == 0 || (s.tag > 0 && s.tag <= 32767 && tags.insert(s.tag).second)),
+            "Invalid or uneven sector.");
+    std::vector<bool> used(m.sides.size());
+    std::map<std::pair<int,int>, int> balance;
+    int exits = 0;
+    auto side = [&](int index, int from, int to, bool open)
+    {
+        Require(index >= 0 && size_t(index) < m.sides.size() && !used[index], "Invalid sidedef reference.");
+        used[index] = true;
+        const auto& s = m.sides[index];
+        Require(s.sector >= 0 && size_t(s.sector) < m.sectors.size() &&
+            (open ? s.middle == "-" : Identifier(s.middle)) &&
+            (s.upper.empty() || Identifier(s.upper)) && (s.lower.empty() || Identifier(s.lower)),
+            "Invalid sidedef sector or material.");
+        ++balance[{s.sector, from}];
+        --balance[{s.sector, to}];
+        return s.sector;
+    };
+    for (const auto& l : m.lines)
+    {
+        Require(l.v1 >= 0 && l.v2 >= 0 && size_t(l.v1) < m.vertices.size() &&
+            size_t(l.v2) < m.vertices.size() && edges.emplace(std::minmax(l.v1, l.v2)).second,
+            "Invalid or duplicate linedef.");
+        const auto& a = m.vertices[l.v1];
+        const auto& b = m.vertices[l.v2];
+        Require((a.x == b.x) != (a.y == b.y), "Degenerate or nonorthogonal linedef.");
+        const int front = side(l.front, l.v1, l.v2, !l.blocking);
+        if (l.back >= 0)
+            Require(side(l.back, l.v2, l.v1, !l.blocking) != front, "Linedef joins a sector to itself.");
+        else Require(l.back == -1 && l.blocking, "Open exterior wall.");
+        const bool lift = l.special == 206 && l.playerUse && l.useBack && l.repeat &&
+            l.back >= 0 && !l.blocking && tags.contains(l.args[0]) && l.args[1] > 0 && l.args[2] > 0 && l.args[3] == 0;
+        Require((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
+            (l.special == 243 && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift,
+            "Invalid multisector special.");
+        exits += l.special == 243;
+    }
+    for (const auto& item : balance) Require(item.second == 0, "Unclosed sector boundary.");
+    Require(exits == 1 && std::all_of(used.begin(), used.end(), [](bool v) { return v; }),
+        "Expected one exit and no orphan sidedefs.");
+    const auto& spawn = m.things.front();
+    Require(spawn.type == 1 && spawn.angle >= 0 && spawn.angle < 360 &&
+        coordinates.size() >= 4 && spawn.x >= -24000 && spawn.x <= 24000 &&
+        spawn.y >= -24000 && spawn.y <= 24000, "Invalid player start.");
+}
+
+void SimplifyLevelWalls(Map& map)
+{
+    std::vector<std::vector<int>> incident(map.vertices.size());
+    for (int i = 0; i < int(map.lines.size()); ++i)
+    {
+        incident[map.lines[i].v1].push_back(i);
+        incident[map.lines[i].v2].push_back(i);
+    }
+    auto sideContinues = [&](int first, int second, int length)
+    {
+        if (first < 0 || second < 0) return first == second;
+        const auto& a = map.sides[first];
+        const auto& b = map.sides[second];
+        return a.sector == b.sector && a.middle == b.middle && a.upper == b.upper &&
+            a.lower == b.lower && b.offsetX == a.offsetX + length;
+    };
+    std::vector<int> next(map.lines.size(), -1), prev(map.lines.size(), -1);
+    for (const auto& atVertex : incident)
+    {
+        if (atVertex.size() != 2) continue;
+        int first = atVertex[0], second = atVertex[1];
+        if (map.lines[first].v2 != map.lines[second].v1) std::swap(first, second);
+        const auto& a = map.lines[first];
+        const auto& b = map.lines[second];
+        // Keep portals and all action-bearing lines intact, including their endpoints.
+        if (a.v2 != b.v1 || !a.blocking || !b.blocking || a.special || b.special ||
+            a.playerUse || b.playerUse || a.repeat || b.repeat || a.useBack || b.useBack ||
+            a.args != b.args) continue;
+        const auto& p = map.vertices[a.v1];
+        const auto& q = map.vertices[a.v2];
+        const auto& r = map.vertices[b.v2];
+        const int dx = q.x-p.x, dy = q.y-p.y, ex = r.x-q.x, ey = r.y-q.y;
+        if (int64_t(dx)*ey != int64_t(dy)*ex || int64_t(dx)*ex + int64_t(dy)*ey <= 0) continue;
+        if (!sideContinues(a.front,b.front,std::abs(dx)+std::abs(dy)) ||
+            !sideContinues(b.back,a.back,std::abs(ex)+std::abs(ey))) continue;
+        next[first] = second;
+        prev[second] = first;
+    }
+    std::vector<Vertex> vertices;
+    std::vector<Sidedef> sides;
+    std::vector<Linedef> lines;
+    std::vector<int> remap(map.vertices.size(),-1);
+    auto vertex = [&](int id)
+    {
+        if (remap[id] == -1)
+        {
+            remap[id] = int(vertices.size());
+            vertices.push_back(map.vertices[id]);
+        }
+        return remap[id];
+    };
+    for (int i = 0; i < int(map.lines.size()); ++i)
+    {
+        if (prev[i] != -1) continue;
+        int end = i;
+        while (next[end] != -1) end = next[end];
+        auto line = map.lines[i];
+        line.v1 = vertex(line.v1);
+        line.v2 = vertex(map.lines[end].v2);
+        line.front = int(sides.size());
+        sides.push_back(map.sides[map.lines[i].front]);
+        if (line.back >= 0)
+        {
+            line.back = int(sides.size());
+            sides.push_back(map.sides[map.lines[end].back]);
+        }
+        lines.push_back(line);
+    }
+    map.vertices = std::move(vertices);
+    map.sides = std::move(sides);
+    map.lines = std::move(lines);
+}
+
 std::string WriteUDMF(const Map& m, uint64_t seed)
 {
-    ValidateRoom(m);
+    if (m.sectors.size() == 1) ValidateRoom(m);
+    else ValidateLevelMap(m);
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << "// BlooM room v1; SplitMix64 v1; seed " << seed << "\nnamespace = \"ZDoom\";\n";
     for (const auto& v : m.vertices) out << "vertex { x = " << v.x << "; y = " << v.y << "; }\n";
     for (const auto& s : m.sectors)
+    {
         out << "sector { heightfloor = " << s.floor << "; heightceiling = " << s.ceiling
             << "; texturefloor = \"" << s.floorTexture << "\"; textureceiling = \"" << s.ceilingTexture
-            << "\"; lightlevel = " << s.light << "; }\n";
+            << "\"; lightlevel = " << s.light << "; ";
+        if (s.tag) out << "id = " << s.tag << "; ";
+        out << "}\n";
+    }
     for (const auto& s : m.sides)
-        out << "sidedef { sector = " << s.sector << "; texturemiddle = \"" << s.middle << "\"; }\n";
+    {
+        out << "sidedef { sector = " << s.sector << "; texturemiddle = \"" << s.middle << "\"; ";
+        if (!s.upper.empty()) out << "texturetop = \"" << s.upper << "\"; ";
+        if (!s.lower.empty()) out << "texturebottom = \"" << s.lower << "\"; ";
+        if (s.offsetX) out << "offsetx = " << s.offsetX << "; ";
+        out << "}\n";
+    }
     for (const auto& l : m.lines)
+    {
         out << "linedef { v1 = " << l.v1 << "; v2 = " << l.v2 << "; sidefront = " << l.front
-            << "; blocking = true; special = " << l.special << "; playeruse = " << (l.playerUse ? "true" : "false") << "; }\n";
+            << "; ";
+        if (l.back >= 0) out << "sideback = " << l.back << "; twosided = true; ";
+        out << "blocking = " << (l.blocking ? "true" : "false") << "; special = " << l.special
+            << "; playeruse = " << (l.playerUse ? "true" : "false") << "; ";
+        if (l.useBack) out << "playeruseback = true; ";
+        if (l.repeat) out << "repeatspecial = true; ";
+        for (size_t i = 0; i < l.args.size(); ++i)
+            if (l.args[i]) out << "arg" << i << " = " << l.args[i] << "; ";
+        out << "}\n";
+    }
     for (const auto& t : m.things)
         out << "thing { x = " << t.x << "; y = " << t.y << "; angle = " << t.angle << "; type = " << t.type
             << "; skill1 = true; skill2 = true; skill3 = true; skill4 = true; skill5 = true; single = true; }\n";

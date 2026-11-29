@@ -2,6 +2,12 @@
 
 ## Base auditada
 
+### Grafo y geometría multisector de FASE 1.2.2
+
+`proc_level.h/.cpp` separa `LevelTopology` (nodos de habitación, aristas y destino) de la ocupación física. El plan crece sobre posiciones ortogonales abstractas, admite un modo lineal y añade enlaces candidatos para cerrar ciclos. La realización genera plantas con las siete familias, ajusta las bandas espaciales a sus dimensiones, desplaza cada habitación y selecciona aberturas en sus bordes. Un enlace puede compartir pared o crear un sector de pasillo con tramo recto o giros.
+
+La ocupación por celdas impide solapamientos. En los nodos de grado tres y cuatro se forman cruces dentro de las habitaciones. Los cruces de corredores que introducirían conexiones ajenas al grafo se rechazan. Un recorrido por celdas verifica el acceso desde el inicio. Después, el validador de líneas comprueba que los pares de sectores transitables y el ancho continuo de las aberturas coinciden con el plan. El búfer UDMF/PWAD usa el proveedor en memoria, con el BSP y el movimiento originales de UZDoom.
+
 ### Gramáticas arquitectónicas de FASE 1.2.1
 
 `proc_shapes.h/.cpp` separa la planta en celdas, las reescrituras `CellEdit`, la composición por familias y la conversión al modelo UDMF. `RewriteFootprint` aplica cambios sobre una copia y solo los publica si el contorno sigue siendo simple y continuo. `TraceContour` elimina aristas internas y exige un solo circuito. También se reutiliza en `ROOT_L1`, con su orden de emisión original.

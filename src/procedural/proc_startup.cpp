@@ -9,6 +9,7 @@
 #include "printf.h"
 #include "m_random.h"
 #include "serializer.h"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -24,6 +25,21 @@ FARG(procgrammar, "Play", "Use the native ROOT_L1 grammar with -procedural", "",
     "Generate concave UDMF rooms from a grid rule instead of the rectangular prototype.");
 FARG(procshapes, "Play", "Compose architectural footprints with -procedural", "",
     "Use weighted rules, variable dimensions, rotations and mirroring.");
+FARG(proclevel, "Play", "Generate a native multisector level with -procedural", "", "Connect rooms and corridors in memory.");
+FARG(procrooms, "Play", "Procedural room count", "10", "5 to 20 rooms.");
+FARG(procroomsize, "Play", "Procedural room size", "2", "Scale profile from 1 to 3.");
+FARG(procwidth, "Play", "Procedural corridor width", "2", "2 to 3 cells of 48 units.");
+FARG(procspacing, "Play", "Additional spacing between rooms", "8", "0 to 16 cells.");
+FARG(procbranches, "Play", "Bias towards branching", "45", "Percent from 0 to 100.");
+FARG(procloops, "Play", "Chance per eligible extra link", "35", "Percent from 0 to 100.");
+FARG(procvertical, "Play", "Choose verticality", "0", "0 flat, 1 moderate or 2 intense.");
+FARG(procrise, "Play", "Limit height difference between rooms", "64", "16 to 96 map units.");
+FARG(procclearance, "Play", "Set standing headroom", "80", "64 to 192 map units.");
+FARG(procstairs, "Play", "Stair selection weight", "75", "0 to 100 relative to -proclifts.");
+FARG(proclifts, "Play", "Lift selection weight", "25", "0 to 100 relative to -procstairs.");
+FARG(procstep, "Play", "Limit stair riser height", "16", "12 to 24 map units.");
+FARG(proctread, "Play", "Set stair tread depth", "1", "1 or 2 cells of 48 units.");
+FARG(procliftdepth, "Play", "Set lift depth", "2", "1 or 2 cells of 48 units.");
 
 namespace BloomProc
 {
@@ -36,6 +52,17 @@ uint64_t SessionSeed = 0;
 bool Export = false;
 bool Active = false;
 RoomLayout Layout = RoomLayout::Rectangle;
+LevelOptions Options;
+
+int ReadOption(const FArg& option, const char* name, int fallback, int maximum)
+{
+    if (!Args->CheckParm(option)) return fallback;
+    const char* value = Args->CheckValue(option);
+    if (!value) throw std::runtime_error(std::string("Missing value for ") + name);
+    const auto number = ParseSeed(value);
+    if (number > unsigned(maximum)) throw std::runtime_error(std::string("Value out of range for ") + name);
+    return int(number);
+}
 
 std::string SimulationRngState()
 {
@@ -49,9 +76,18 @@ void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const std::string prefix = Layout == RoomLayout::Architectural ? "shapes-v1-" :
+    const std::string prefix = Layout == RoomLayout::Multisector ?
+        "level-v1-r" + std::to_string(Options.rooms) + "-s" + std::to_string(Options.roomSize) +
+        "-w" + std::to_string(Options.corridorWidth) + "-d" + std::to_string(Options.separation) +
+        "-b" + std::to_string(Options.branchChance) + "-l" + std::to_string(Options.loopChance) + "-" :
+        Layout == RoomLayout::Architectural ? "shapes-v1-" :
         Layout == RoomLayout::RootGrammar ? "root-l1-v1-" : "room-v2-";
-    const auto path = folder / (prefix + profile.mapName + "-" + std::to_string(seed) + ".wad");
+    const auto vertical = Layout == RoomLayout::Multisector && Options.verticality ?
+        "v" + std::to_string(Options.verticality) + "-h" + std::to_string(Options.maxRise) +
+        "-c" + std::to_string(Options.clearance) + "-st" + std::to_string(Options.stairWeight) +
+        "-lf" + std::to_string(Options.liftWeight) + "-p" + std::to_string(Options.stepHeight) +
+        "-t" + std::to_string(Options.treadCells) + "-q" + std::to_string(Options.liftCells) + "-" : "";
+    const auto path = folder / (prefix + vertical + profile.mapName + "-" + std::to_string(seed) + ".wad");
     if (std::filesystem::exists(path))
     {
         std::ifstream input(path, std::ios::binary);
@@ -75,7 +111,10 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     const auto before = SimulationRngState();
     // Commit only after verification and optional export succeed.
     auto candidate = Provider;
-    const auto bytes = candidate.Prepare(profile, seed, Layout);
+    LevelStats stats{};
+    const auto start = std::chrono::steady_clock::now();
+    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats);
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
     if (Export) ExportWad(profile, seed, *bytes);
@@ -84,6 +123,15 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
     if (Layout == RoomLayout::RootGrammar) Printf("BlooM procedural: native ROOT_L1 grammar.\n");
     if (Layout == RoomLayout::Architectural) Printf("BlooM procedural: native architectural grammar.\n");
+    if (Layout == RoomLayout::Multisector)
+    {
+        Printf("BlooM procedural: %d rooms, %d connections, %d sectors, %d linedefs, %d bends, %d direct, %d attempts, %.2f ms. Exit approach: %d %d\n",
+            stats.rooms, stats.connections, stats.sectors, stats.lines, stats.bends, stats.direct, stats.attempts,
+            ms, stats.exitApproach.x, stats.exitApproach.y);
+        if (Options.verticality)
+            Printf("BlooM procedural: %d stair routes, %d lifts, vertices %d -> %d, linedefs %d -> %d.\n",
+                stats.stairs, stats.lifts, stats.originalVertices, stats.vertices, stats.originalLines, stats.lines);
+    }
 }
 }
 
@@ -119,9 +167,30 @@ bool PrepareSession(const char* iwadAutoname)
         Export = Args->CheckParm(FArg_procexport) != 0;
         const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
-        if (rootGrammar && architecture) throw std::runtime_error("Choose either -procgrammar or -procshapes.");
-        Layout = architecture ? RoomLayout::Architectural :
+        const bool multisector = Args->CheckParm(FArg_proclevel) != 0;
+        if (int(rootGrammar) + int(architecture) + int(multisector) > 1)
+            throw std::runtime_error("Choose one procedural layout.");
+        Layout = multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
             rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
+        Options = {};
+        if (multisector)
+        {
+            Options.rooms = ReadOption(FArg_procrooms, "-procrooms", Options.rooms, 20);
+            Options.roomSize = ReadOption(FArg_procroomsize, "-procroomsize", Options.roomSize, 3);
+            Options.corridorWidth = ReadOption(FArg_procwidth, "-procwidth", Options.corridorWidth, 3);
+            Options.separation = ReadOption(FArg_procspacing, "-procspacing", Options.separation, 16);
+            Options.branchChance = ReadOption(FArg_procbranches, "-procbranches", Options.branchChance, 100);
+            Options.loopChance = ReadOption(FArg_procloops, "-procloops", Options.loopChance, 100);
+            Options.verticality = ReadOption(FArg_procvertical, "-procvertical", Options.verticality, 2);
+            Options.maxRise = ReadOption(FArg_procrise, "-procrise", Options.maxRise, 96);
+            Options.clearance = ReadOption(FArg_procclearance, "-procclearance", Options.clearance, 192);
+            Options.stairWeight = ReadOption(FArg_procstairs, "-procstairs", Options.stairWeight, 100);
+            Options.liftWeight = ReadOption(FArg_proclifts, "-proclifts", Options.liftWeight, 100);
+            Options.stepHeight = ReadOption(FArg_procstep, "-procstep", Options.stepHeight, 24);
+            Options.treadCells = ReadOption(FArg_proctread, "-proctread", Options.treadCells, 2);
+            Options.liftCells = ReadOption(FArg_procliftdepth, "-procliftdepth", Options.liftCells, 2);
+            ValidateLevelOptions(Options);
+        }
         for (const auto& material : {Profile.wall, Profile.exitSwitch})
             if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())
                 throw std::runtime_error("Missing wall texture " + material);
