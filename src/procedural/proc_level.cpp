@@ -32,39 +32,35 @@ std::pair<int,int> LinkKey(int a, int b) { return {std::min(a,b), std::max(a,b)}
 int Draw(uint64_t& rng, int bound) { return int(NextProceduralRandom(rng) % unsigned(bound)); }
 void Require(bool ok, const char* text) { if (!ok) throw std::runtime_error(text); }
 
-struct Plan
-{
-    LevelTopology topology;
-    std::vector<Point> slots;
-};
 
-Plan MakePlan(const LevelOptions& options, uint64_t& rng)
+
+LevelPlan MakePlan(const LevelOptions& options, uint64_t& rng)
 {
-    Plan plan;
+    LevelPlan plan;
     plan.topology.rooms = options.rooms;
-    plan.slots = options.branchChance == 0 ? std::vector<Point>{{0,0}, {1,0}} :
+    plan.spatial.slots = options.branchChance == 0 ? std::vector<Point>{{0,0}, {1,0}} :
         std::vector<Point>{{2,1}, {3,1}};
     plan.topology.links.emplace_back(0, 1);
     int tip = 1;
-    while (int(plan.slots.size()) < options.rooms)
+    while (int(plan.spatial.slots.size()) < options.rooms)
     {
         if (options.branchChance == 0)
         {
             // A serpentine traversal of the embedding slots guarantees a pure path
             // even when the last room would have no free neighbor in normal growth.
-            const int next = int(plan.slots.size());
+            const int next = int(plan.spatial.slots.size());
             const int row = next / Columns, column = next % Columns;
             plan.topology.links.emplace_back(next - 1, next);
-            plan.slots.emplace_back(row % 2 ? Columns - 1 - column : column, row);
+            plan.spatial.slots.emplace_back(row % 2 ? Columns - 1 - column : column, row);
             continue;
         }
         std::vector<std::pair<int,Point>> frontier, fromTip;
-        for (int i = 0; i < int(plan.slots.size()); ++i)
+        for (int i = 0; i < int(plan.spatial.slots.size()); ++i)
             for (auto direction : Directions)
             {
-                const auto [x,y] = Add(plan.slots[i], direction);
+                const auto [x,y] = Add(plan.spatial.slots[i], direction);
                 if (x < 0 || x >= Columns || y < 0 || y >= Rows ||
-                    std::find(plan.slots.begin(), plan.slots.end(), Point{x,y}) != plan.slots.end()) continue;
+                    std::find(plan.spatial.slots.begin(), plan.spatial.slots.end(), Point{x,y}) != plan.spatial.slots.end()) continue;
                 frontier.push_back({i,{x,y}});
                 if (i == tip) fromTip.push_back(frontier.back());
             }
@@ -72,15 +68,15 @@ Plan MakePlan(const LevelOptions& options, uint64_t& rng)
         const auto& candidates = !branch && !fromTip.empty() ? fromTip : frontier;
         Require(!candidates.empty(), "No free placement slot.");
         const auto [parent, slot] = candidates[Draw(rng, int(candidates.size()))];
-        tip = int(plan.slots.size());
+        tip = int(plan.spatial.slots.size());
         plan.topology.links.emplace_back(parent, tip);
-        plan.slots.push_back(slot);
+        plan.spatial.slots.push_back(slot);
     }
     for (int a = 0; a < options.rooms; ++a)
         for (int b = a + 1; b < options.rooms; ++b)
         {
-            const auto [ax,ay] = plan.slots[a];
-            const auto [bx,by] = plan.slots[b];
+            const auto [ax,ay] = plan.spatial.slots[a];
+            const auto [bx,by] = plan.spatial.slots[b];
             if (std::abs(ax-bx) + std::abs(ay-by) == 1 &&
                 std::find(plan.topology.links.begin(), plan.topology.links.end(), std::pair{a,b}) == plan.topology.links.end() &&
                 Draw(rng, 100) < options.loopChance)
@@ -224,7 +220,7 @@ std::array<Point,4> Corners(Point cell)
 }
 constexpr std::array<Point,4> Neighbors{{{-1,0},{0,1},{1,0},{0,-1}}};
 
-std::vector<int> RoomFloors(const LevelTopology& topology, const LevelOptions& options)
+std::vector<int> RoomFloors(const ProgressionPlan& topology, const LevelOptions& options)
 {
     std::vector<int> floors(topology.rooms);
     if (!options.verticality) return floors;
@@ -251,20 +247,31 @@ std::vector<int> RoomFloors(const LevelTopology& topology, const LevelOptions& o
     return floors;
 }
 
-GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, const Plan& plan, uint64_t& rng)
+GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, const LevelPlan& plan, uint64_t& rng)
 {
+    const bool independent = RecipeVersion(options) == 2;
+    auto placement = StageSeed(rng,RandomStage::Placement);
+    auto lighting = StageSeed(rng,RandomStage::Lighting);
+    auto verticality = StageSeed(rng,RandomStage::Verticality);
+    const auto realizationSeed = rng;
+    auto& place = independent ? placement : rng;
+    auto& light = independent ? lighting : rng;
+    auto& vertical = independent ? verticality : rng;
     std::array<int, Columns+1> columns{};
     std::array<int, Rows+1> rows{};
     std::array<int, Columns> widths{};
     std::array<int, Rows> heights{};
     std::vector<Footprint> rooms;
-    for (auto [column,row] : plan.slots)
+    for (auto [column,row] : plan.spatial.slots)
     {
-        const auto generated = GenerateArchitecturalRoom(profile, NextProceduralRandom(rng));
-        const int scaleX = std::max(options.corridorWidth, options.roomSize + Draw(rng, 2));
-        const int scaleY = std::max(options.corridorWidth, options.roomSize + Draw(rng, 2));
+        auto grammar = independent ? StageSeed(realizationSeed,RandomStage::Grammar,rooms.size()) :
+            NextProceduralRandom(rng);
+        ShapeFamily family;
+        const auto footprint = GenerateArchitecturalFootprint(grammar,family);
+        const int scaleX = std::max(options.corridorWidth, options.roomSize + Draw(place, 2));
+        const int scaleY = std::max(options.corridorWidth, options.roomSize + Draw(place, 2));
         Footprint cells;
-        for (auto [x,y] : generated.footprint)
+        for (auto [x,y] : footprint)
             Fill(cells, {x*scaleX, y*scaleY, (x+1)*scaleX, (y+1)*scaleY});
         const auto b = Extents(cells);
         widths[column] = std::max(widths[column], b.x2-b.x1);
@@ -274,7 +281,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     auto bands = [&](auto& positions, const auto& sizes)
     {
         for (size_t i = 0; i < sizes.size(); ++i)
-            positions[i+1] = positions[i] + sizes[i] + 12 + options.separation + Draw(rng, 13) +
+            positions[i+1] = positions[i] + sizes[i] + 12 + options.separation + Draw(place, 13) +
                 (options.verticality ? 2 + ((options.maxRise + options.stepHeight - 1) / options.stepHeight) * options.treadCells : 0);
         const int center = positions.back() / 2;
         for (auto& position : positions) position -= center;
@@ -283,68 +290,79 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     bands(rows, heights);
     for (size_t i = 0; i < rooms.size(); ++i)
     {
-        const auto [column,row] = plan.slots[i];
+        const auto [column,row] = plan.spatial.slots[i];
         const auto b = Extents(rooms[i]);
-        const int x = columns[column] + (columns[column+1] - columns[column] - (b.x2-b.x1))/2 + Draw(rng, 9)-4;
-        const int y = rows[row] + (rows[row+1] - rows[row] - (b.y2-b.y1))/2 + Draw(rng, 9)-4;
+        const int x = columns[column] + (columns[column+1] - columns[column] - (b.x2-b.x1))/2 + Draw(place, 9)-4;
+        const int y = rows[row] + (rows[row+1] - rows[row] - (b.y2-b.y1))/2 + Draw(place, 9)-4;
         rooms[i] = Translate(rooms[i], {x-b.x1,y-b.y1});
     }
 
     // Let the first adjacent pair share a wall when their matching ports fit
     // within the same row. Other edges are routed through the gaps between slots.
-    const int directPlane = columns[plan.slots[1].first];
-    const int directRow = plan.slots[0].second;
-    const auto aPorts = Ports(rooms[0], true, true, options.corridorWidth);
-    const auto bPorts = Ports(rooms[1], true, false, options.corridorWidth);
-    Require(!aPorts.empty() && !bPorts.empty(), "No valid port on the initial pair.");
-    const auto a = aPorts[aPorts.size()/2];
-    const auto b = bPorts[bPorts.size()/2];
-    const auto bBounds = Extents(rooms[1]);
-    const int deltaY = a.start - b.start;
-    if (!options.verticality && bBounds.y1 + deltaY >= rows[directRow] + 2 && bBounds.y2 + deltaY <= rows[directRow+1] - 2)
+    if (!options.verticality && plan.spatial.slots[0].second == plan.spatial.slots[1].second &&
+        plan.spatial.slots[1].first == plan.spatial.slots[0].first+1 &&
+        std::find(plan.topology.links.begin(),plan.topology.links.end(),std::pair{0,1}) != plan.topology.links.end())
     {
-        rooms[0] = Translate(rooms[0], {directPlane-a.plane,0});
-        rooms[1] = Translate(rooms[1], {directPlane-b.plane,deltaY});
+        const int directPlane = columns[plan.spatial.slots[1].first];
+        const int directRow = plan.spatial.slots[0].second;
+        const auto aPorts = Ports(rooms[0], true, true, options.corridorWidth);
+        const auto bPorts = Ports(rooms[1], true, false, options.corridorWidth);
+        Require(!aPorts.empty() && !bPorts.empty(), "No valid port on the initial pair.");
+        const auto a = aPorts[aPorts.size()/2];
+        const auto b = bPorts[bPorts.size()/2];
+        const auto bBounds = Extents(rooms[1]);
+        const int deltaY = a.start - b.start;
+        if (bBounds.y1 + deltaY >= rows[directRow] + 2 && bBounds.y2 + deltaY <= rows[directRow+1] - 2)
+        {
+            rooms[0] = Translate(rooms[0], {directPlane-a.plane,0});
+            rooms[1] = Translate(rooms[1], {directPlane-b.plane,deltaY});
+        }
     }
 
     Occupancy occupied;
     for (int room = 0; room < options.rooms; ++room)
         for (auto point : rooms[room])
             Require(occupied.emplace(point, room).second, "Room placement overlaps another room.");
+    Require(int(occupied.size()) <= options.workCells, "Working cell budget exceeded during room placement.");
 
     GeneratedLevel level;
     level.topology = plan.topology;
     auto& map = level.map;
+    map.recipeVersion = RecipeVersion(options);
+    map.actions = profile.actions;
+    map.navigation = profile.navigation;
+    map.navigation.minClearance = std::max(profile.navigation.minClearance,options.clearance);
     const auto floors = RoomFloors(plan.topology, options);
     auto addSector = [&](int floor, int ceiling, int tag = 0)
     {
         const int index = int(map.sectors.size());
-        map.sectors.push_back({floor,ceiling,160 + 8*Draw(rng, 7),profile.floor,profile.ceiling,tag});
+        map.sectors.push_back({floor,ceiling,160 + 8*Draw(light, 7),profile.floor,profile.ceiling,tag});
         return index;
     };
-    const int headroom = options.verticality ? std::max(profile.height, options.clearance) : profile.height;
+    const int headroom = std::max(profile.height,map.navigation.minClearance);
     for (int i = 0; i < options.rooms; ++i)
-        addSector(floors[i], floors[i] + headroom + (options.verticality ? 16 * Draw(rng, 4) : 0));
+        addSector(floors[i], floors[i] + headroom + (options.verticality ? 16 * Draw(vertical, 4) : 0));
     std::set<Edge> openings;
     std::map<Edge,int> liftTriggers;
     for (auto [from,to] : plan.topology.links)
     {
-        const bool horizontal = plan.slots[from].second == plan.slots[to].second;
-        if (plan.slots[to] < plan.slots[from]) std::swap(from,to);
-        const auto slot = plan.slots[to];
+        auto routing = StageSeed(realizationSeed,RandomStage::Routing,(uint64_t(from)<<32)|uint64_t(to));
+        const bool horizontal = plan.spatial.slots[from].second == plan.spatial.slots[to].second;
+        if (plan.spatial.slots[to] < plan.spatial.slots[from]) std::swap(from,to);
+        const auto slot = plan.spatial.slots[to];
         const auto fromBounds = Extents(rooms[from]), toBounds = Extents(rooms[to]);
         const bool direct = horizontal ? fromBounds.x2 == toBounds.x1 : fromBounds.y2 == toBounds.y1;
         const int delta = floors[to]-floors[from];
         const int steps = (std::abs(delta)+options.stepHeight-1)/options.stepHeight;
-        const bool lift = std::abs(delta) > 24 &&
-            Draw(rng,options.stairWeight+options.liftWeight) >= options.stairWeight;
+        const bool lift = std::abs(delta) > profile.navigation.maxStep &&
+            Draw(vertical,options.stairWeight+options.liftWeight) >= options.stairWeight;
         const int depth = delta == 0 ? 0 : lift ? options.liftCells : (steps-1)*options.treadCells;
         const int reserve = delta != 0 ? depth + 2 : 0;
         const int sector = direct ? -1 : int(map.sectors.size());
         bool bent = false;
         RouteStart route;
         Require(Route(occupied, openings, rooms[from], rooms[to], horizontal,
-            horizontal ? columns[slot.first] : rows[slot.second], options.corridorWidth, sector, rng, bent,
+            horizontal ? columns[slot.first] : rows[slot.second], options.corridorWidth, sector, independent ? routing : rng, bent,
             reserve, route),
             "Cannot route a connection without overlap.");
         level.corridors.push_back(sector);
@@ -408,10 +426,11 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             level.transitions.push_back(std::move(transition));
         }
         level.bends += bent;
+        Require(int(occupied.size()) <= options.workCells, "Working cell budget exceeded while routing.");
     }
 
     const auto [sx,sy] = *std::next(rooms.front().begin(), rooms.front().size()/2);
-    map.things.push_back({sx*Unit+Unit/2,sy*Unit+Unit/2,90,1});
+    map.things.push_back({sx*Unit+Unit/2,sy*Unit+Unit/2,90,profile.actions.playerStart});
     Edge exit;
     bool hasExit = false;
     for (auto [x,y] : rooms[level.topology.exitRoom])
@@ -425,7 +444,12 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     Require(hasExit, "Exit room has no free north wall.");
 
     const auto detail = ApplyArchitectureDetails(map,rooms,level.topology.exitRoom,level.topology.links,
-        occupied,openings,{sx,sy},exit,options.detail,rng);
+        occupied,openings,{sx,sy},exit,options.detail,options.workCells,profile.palette,
+        independent ? StageSeed(realizationSeed,RandomStage::Detail) : rng,plan.topology.roles,plan.spatial.visualLinks);
+    for (const auto& [cell,sector] : occupied)
+        for (const auto& volume : plan.spatial.reserved)
+            Require(cell.first < volume.x1 || cell.first >= volume.x2 ||
+                cell.second < volume.y1 || cell.second >= volume.y2, "Geometry intersects a reserved volume.");
     level.detailCounts = detail.counts;
     level.sealedDetails = detail.sealed;
     level.detailPassages = detail.passages;
@@ -474,7 +498,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             const bool visual = detail.windows.contains(key);
             const bool isExit = key == exit;
             Require(!passable || neighbor >= 0, "Portal faces the void.");
-            Linedef line{vertex(a),vertex(b),int(map.sides.size()),isExit ? 243 : 0,isExit,-1,!passable};
+            Linedef line{vertex(a),vertex(b),int(map.sides.size()),isExit ? profile.actions.exit : 0,isExit,-1,!passable};
             line.visual = visual;
             const std::string material = passable || visual ? "-" : isExit ? profile.exitSwitch :
                 detail.solidFacing.contains(adjacent) ? detail.solidFacing.at(adjacent) :
@@ -482,9 +506,9 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             const auto liftTrigger = liftTriggers.find(key);
             if (liftTrigger != liftTriggers.end())
             {
-                line.special = 206;
+                line.special = profile.actions.lift;
                 line.playerUse = line.useBack = line.repeat = true;
-                line.args = {liftTrigger->second,32,105,0,0};
+                line.args = {liftTrigger->second,profile.actions.liftSpeed,profile.actions.liftWait,0,0};
             }
             const int textureOffset = (b.first-a.first)*a.first*Unit + (b.second-a.second)*a.second*Unit;
             auto makeSide = [&](int id, int offset)
@@ -498,7 +522,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
                         const int otherId = id == sector ? neighbor : sector;
                         side.upper = side.lower = detail.trim.contains(otherId) ? detail.trim.at(otherId) :
                             options.detail.profile && otherId >= level.topology.rooms &&
-                            map.sectors[otherId].floor != map.sectors[id].floor ? DetailWalls[3] : profile.wall;
+                            map.sectors[otherId].floor != map.sectors[id].floor ? profile.palette.step : profile.wall;
                     }
                 }
                 map.sides.push_back(std::move(side));
@@ -515,12 +539,9 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     level.originalVertices = int(map.vertices.size());
     level.originalLines = int(map.lines.size());
     if (options.verticality || options.detail.profile) SimplifyLevelWalls(map);
-    if (options.detail.profile)
-    {
-        map.sky = DetailSky;
-        Require(int(map.sectors.size()) <= options.detail.sectors && int(map.vertices.size()) <= options.detail.vertices &&
-            int(map.lines.size()) <= options.detail.lines, "Map exceeds architectural detail budget.");
-    }
+    if (options.detail.profile || independent) map.sky = profile.palette.sky;
+    Require(int(map.sectors.size()) <= options.detail.sectors && int(map.vertices.size()) <= options.detail.vertices &&
+        int(map.lines.size()) <= options.detail.lines, "Map exceeds final geometry budget.");
     ValidateLevelTopology(level, options.corridorWidth * Unit);
     return level;
 }
@@ -529,6 +550,8 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
 void ValidateLevelOptions(const LevelOptions& o)
 {
     ValidateDetailOptions(o.detail);
+    Require(o.recipeVersion >= 0 && o.recipeVersion <= 2 && (o.recipeVersion != 1 || !o.detail.profile) &&
+        o.workCells >= 1 && o.workCells <= 100000, "Invalid procedural recipe or working cell budget.");
     Require(o.rooms >= 5 && o.rooms <= 20 && o.roomSize >= 1 && o.roomSize <= 3 &&
         o.corridorWidth >= 2 && o.corridorWidth <= 3 && o.separation >= 0 && o.separation <= 16 &&
         o.branchChance >= 0 && o.branchChance <= 100 && o.loopChance >= 0 && o.loopChance <= 100 &&
@@ -600,7 +623,7 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
     for (const auto& line : map.lines)
     {
         const int front = map.sides[line.front].sector;
-        if (line.special == 243) Require(front == topology.exitRoom, "Exit is outside the planned room.");
+        if (line.special == map.actions.exit) Require(front == topology.exitRoom, "Exit is outside the planned room.");
         if (line.back < 0) continue;
         const int back = map.sides[line.back].sector;
         const auto key = LinkKey(front,back);
@@ -614,16 +637,15 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
         if (line.blocking) continue;
         const auto& aSector = map.sectors[front];
         const auto& bSector = map.sectors[back];
-        // Conservative Doom II envelope: 16 radius, 56 standing height, 24 step.
-        Require(std::min(aSector.ceiling,bSector.ceiling)-std::max(aSector.floor,bSector.floor) >= 64,
+        Require(std::min(aSector.ceiling,bSector.ceiling)-std::max(aSector.floor,bSector.floor) >= map.navigation.minClearance,
             "Insufficient standing headroom at a portal.");
         if (lift >= 0)
         {
-            Require(line.special == 206 && line.args[0] == map.sectors[lift].tag &&
+            Require(line.special == map.actions.lift && line.args[0] == map.sectors[lift].tag &&
                 map.sectors[lift].tag > 0, "A lift cannot be called from this landing.");
             liftCalls[lift].insert(lift == front ? back : front);
         }
-        else Require(std::abs(aSector.floor-bSector.floor) <= 24 && line.special == 0,
+        else Require(std::abs(aSector.floor-bSector.floor) <= map.navigation.maxStep && line.special == 0,
             "Portal would require jumping or a one-way drop.");
         actual.insert(key);
         const auto& a = map.vertices[line.v1];
@@ -666,21 +688,67 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
     Require(reached.size() + level.sealedDetails.size() == map.sectors.size(), "Unreachable sector.");
 }
 
-GeneratedLevel GenerateLevel(const RoomProfile& profile, const LevelOptions& options, uint64_t seed)
+static GeneratedLevel GenerateLevelImpl(const RoomProfile& profile, const LevelOptions& options, uint64_t seed,
+    const LevelPlan* requested)
 {
     ValidateLevelOptions(options);
-    const auto plan = MakePlan(options, seed);
+    Require(profile.navigation.radius > 0 && profile.navigation.radius < Unit/2 &&
+        profile.navigation.height > 0 && profile.navigation.height <= profile.navigation.minClearance &&
+        options.stepHeight <= profile.navigation.maxStep, "Player profile is incompatible with the spatial grid.");
+    auto planning = StageSeed(seed,RandomStage::Planning);
+    const bool independent = RecipeVersion(options) == 2;
+    const auto plan = requested ? *requested : MakePlan(options,independent ? planning : seed);
     std::string reason;
     for (int attempt = 1; attempt <= 12; ++attempt)
     {
         try
         {
-            auto level = Realize(profile, options, plan, seed);
+            auto attemptSeed = StageSeed(seed,RandomStage::Attempt,attempt);
+            auto level = Realize(profile, options, plan, independent ? attemptSeed : seed);
             level.attempts = attempt;
             return level;
         }
         catch (const std::runtime_error& error) { reason = error.what(); }
     }
     throw std::runtime_error("Multisector generation exhausted 12 placement attempts: " + reason);
+}
+
+LevelPlan CreateLevelPlan(const LevelOptions& options, uint64_t seed)
+{
+    ValidateLevelOptions(options);
+    if (RecipeVersion(options) == 2) seed = StageSeed(seed,RandomStage::Planning);
+    return MakePlan(options,seed);
+}
+
+GeneratedLevel GenerateLevel(const RoomProfile& profile, const LevelOptions& options, uint64_t seed)
+{
+    return GenerateLevelImpl(profile,options,seed,nullptr);
+}
+
+GeneratedLevel RealizeLevelPlan(const RoomProfile& profile, const LevelOptions& options, uint64_t seed, const LevelPlan& plan)
+{
+    const auto& [rooms,exit,links,roles] = plan.topology;
+    const auto& [slots,visual,reserved] = plan.spatial;
+    Require(RecipeVersion(options) == 2 && rooms == options.rooms && exit > 0 && exit < rooms &&
+        int(slots.size()) == rooms && (roles.empty() || int(roles.size()) == rooms) &&
+        std::set<Point>(slots.begin(),slots.end()).size() == slots.size(), "Invalid requested level plan.");
+    for (auto [x,y] : slots)
+        Require(x >= 0 && x < Columns && y >= 0 && y < Rows, "Requested slot outside the spatial grid.");
+    for (auto [a,b] : links)
+        Require(a >= 0 && a < b && b < rooms && std::abs(slots[a].first-slots[b].first) +
+            std::abs(slots[a].second-slots[b].second) == 1, "Requested route requires adjacent spatial slots.");
+    for (auto [a,b] : visual)
+        Require(options.detail.profile && a >= 0 && a < b && b < rooms, "Invalid requested visual connection.");
+    for (auto role : roles)
+        Require(role == RoomRole::Automatic || role == RoomRole::Interior ||
+            (role == RoomRole::Courtyard && options.detail.profile), "Invalid requested room role.");
+    for (auto [x1,y1,x2,y2] : reserved)
+        Require(x1 < x2 && y1 < y2, "Degenerate reserved volume.");
+    return GenerateLevelImpl(profile,options,seed,&plan);
+}
+
+uint64_t ProceduralRecipe::MapSeed(unsigned ordinal) const
+{
+    return version == 2 ? StageSeed(seed,RandomStage::Map,ordinal) : seed + ordinal;
 }
 }

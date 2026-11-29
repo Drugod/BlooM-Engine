@@ -11,8 +11,7 @@
 #include "serializer.h"
 #include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <set>
 #include <stdexcept>
 
 FARG(procedural, "Play", "Generate the experimental BlooM rooms (Doom II)", "",
@@ -45,18 +44,23 @@ FARG(procdetailfreq, "Play", "Scale architectural feature frequency", "100", "Pe
 FARG(procdetaillight, "Play", "Scale architectural lighting contrast", "100", "Percent from 0 to 100.");
 FARG(procoutdoors, "Play", "Scale outdoor room frequency", "100", "Percent from 0 to 100.");
 FARG(procdensity, "Play", "Scale architectural density", "100", "Percent from 0 to 100.");
-FARG(procsectorbudget, "Play", "Limit detailed map sectors", "512", "Maximum 1024.");
-FARG(procvertexbudget, "Play", "Limit detailed map vertices", "16000", "Maximum 32768.");
-FARG(proclinebudget, "Play", "Limit detailed map linedefs", "16000", "Maximum 32768.");
+FARG(procsectorbudget, "Play", "Limit final map sectors", "512", "Maximum 512.");
+FARG(procvertexbudget, "Play", "Limit final map vertices", "16000", "Maximum 30000.");
+FARG(proclinebudget, "Play", "Limit final map linedefs", "16000", "Maximum 30000.");
+FARG(procworkcells, "Play", "Limit working geometry cells", "100000", "1 to 100000 cells.");
+FARG(procrecipe, "Play", "Select procedural recipe version", "0", "0 automatic, 1 historical without detail, 2 independent streams.");
 
 namespace BloomProc
 {
 namespace
 {
 const char* FinalMap = "MAP02";
-const RoomProfile Profile = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", MapProvider::First, MapProvider::Second};
+const RoomProfile Profile = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM",
+    MapProvider::First, MapProvider::Second,
+    {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1"},
+    {16,56,24,64}, {1,243,206,32,105}, "doom2"};
 MapProvider Provider;
-uint64_t SessionSeed = 0;
+ProceduralRecipe Recipe;
 bool Export = false;
 bool Active = false;
 RoomLayout Layout = RoomLayout::Rectangle;
@@ -80,12 +84,12 @@ std::string SimulationRngState()
     return archive.GetOutput();
 }
 
-void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
+void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
     const std::string prefix = Layout == RoomLayout::Multisector ?
-        "level-v1-r" + std::to_string(Options.rooms) + "-s" + std::to_string(Options.roomSize) +
+        "level-v" + std::to_string(descriptor.recipeVersion) + "-r" + std::to_string(Options.rooms) + "-s" + std::to_string(Options.roomSize) +
         "-w" + std::to_string(Options.corridorWidth) + "-d" + std::to_string(Options.separation) +
         "-b" + std::to_string(Options.branchChance) + "-l" + std::to_string(Options.loopChance) + "-" :
         Layout == RoomLayout::Architectural ? "shapes-v1-" :
@@ -97,25 +101,43 @@ void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
         "-t" + std::to_string(Options.treadCells) + "-q" + std::to_string(Options.liftCells) + "-" : "";
     const auto& d = Options.detail;
     const auto detail = d.profile ?
-        "detail-v1-p" + std::to_string(d.profile) + "-f" + std::to_string(d.frequency) +
+        "detail-v2-p" + std::to_string(d.profile) + "-f" + std::to_string(d.frequency) +
         "-i" + std::to_string(d.lighting) + "-o" + std::to_string(d.outdoors) + "-g" + std::to_string(d.density) +
         "-s" + std::to_string(d.sectors) + "-x" + std::to_string(d.vertices) + "-e" + std::to_string(d.lines) + "-" : "";
-    const auto path = folder / (prefix + vertical + detail + profile.mapName + "-" + std::to_string(seed) + ".wad");
-    if (std::filesystem::exists(path))
-    {
-        std::ifstream input(path, std::ios::binary);
-        const WadBytes existing((std::istreambuf_iterator<char>(input)), {});
-        if (!input || existing != bytes)
-            throw std::runtime_error("Existing export differs. Move it aside before retrying.");
-    }
-    else
-    {
-        std::ofstream output(path, std::ios::binary);
-        output.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-        output.close();
-        if (!output) throw std::runtime_error("Cannot write generated WAD.");
-    }
+    const LevelOptions defaults;
+    const auto flatClearance = !Options.verticality && Options.clearance != defaults.clearance ?
+        "c" + std::to_string(Options.clearance) + "-" : "";
+    const auto work = Options.workCells != defaults.workCells ? "work" + std::to_string(Options.workCells) + "-" : "";
+    const auto final = !d.profile && (d.sectors != defaults.detail.sectors || d.vertices != defaults.detail.vertices ||
+        d.lines != defaults.detail.lines) ? "final" + std::to_string(d.sectors) + "-" +
+        std::to_string(d.vertices) + "-" + std::to_string(d.lines) + "-" : "";
+    const auto path = folder / (prefix + vertical + flatClearance + detail + work + final +
+        descriptor.name + "-" + std::to_string(descriptor.seed) + ".wad");
+    ExportArtifact(path,bytes);
     Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
+}
+
+void ResolveMapResources(const Map& map, const MapDescriptor& descriptor)
+{
+    std::set<std::string> walls, flats;
+    walls.insert(descriptor.sky.empty() ? Profile.palette.sky : descriptor.sky);
+    for (const auto& sector : map.sectors)
+    {
+        flats.insert(sector.floorTexture);
+        flats.insert(sector.ceilingTexture);
+    }
+    for (const auto& side : map.sides)
+    {
+        walls.insert(side.middle);
+        walls.insert(side.upper);
+        walls.insert(side.lower);
+    }
+    for (const auto& [names,type] : {std::pair{&walls,ETextureType::Wall},std::pair{&flats,ETextureType::Flat}})
+        for (const auto& name : *names)
+            if (!name.empty() && name != "-" && !TexMan.CheckForTexture(name.c_str(),type).isValid())
+                throw std::runtime_error("Missing loaded map material " + name);
+    if (descriptor.destination != MapProvider::Second && !P_CheckMapData(descriptor.destination.c_str()))
+        throw std::runtime_error("Missing procedural destination " + descriptor.destination);
 }
 
 void Publish(const RoomProfile& profile, uint64_t seed)
@@ -126,11 +148,11 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     auto candidate = Provider;
     LevelStats stats{};
     const auto start = std::chrono::steady_clock::now();
-    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats);
+    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
-    if (Export) ExportWad(profile, seed, *bytes);
+    if (Export) ExportWad(*candidate.Describe(profile.mapName),*bytes);
     Provider = std::move(candidate);
     Printf("BlooM procedural: published %s in memory, seed %s, %zu bytes; simulation RNG unchanged.\n",
         profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
@@ -146,8 +168,6 @@ void Publish(const RoomProfile& profile, uint64_t seed)
                 stats.stairs, stats.lifts, stats.originalVertices, stats.vertices, stats.originalLines, stats.lines);
         if (Options.detail.profile)
         {
-            if (!TexMan.CheckForTexture(DetailSky, ETextureType::Wall).isValid())
-                throw std::runtime_error("Missing detail sky texture SKY1.");
             const auto& n = stats.detailCounts;
             Printf("BlooM procedural detail: %d columns, %d pilasters, %d niches, %d frames, %d windows, "
                 "%d beams, %d stepped ceilings, %d platforms, %d moldings, %d alcoves, %d courtyards, %d exterior platforms.\n",
@@ -185,7 +205,7 @@ bool PrepareSession(const char* iwadAutoname)
         }
         const char* value = Args->CheckValue(FArg_seed);
         if (Args->CheckParm(FArg_seed) && !value) throw std::runtime_error("-seed requires a value.");
-        SessionSeed = ParseSeed(value ? value : "12345");
+        Recipe.seed = ParseSeed(value ? value : "12345");
         Export = Args->CheckParm(FArg_procexport) != 0;
         const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
@@ -217,28 +237,15 @@ bool PrepareSession(const char* iwadAutoname)
             d.lighting = ReadOption(FArg_procdetaillight, "-procdetaillight", d.lighting, 100);
             d.outdoors = ReadOption(FArg_procoutdoors, "-procoutdoors", d.outdoors, 100);
             d.density = ReadOption(FArg_procdensity, "-procdensity", d.density, 100);
-            d.sectors = ReadOption(FArg_procsectorbudget, "-procsectorbudget", d.sectors, 1024);
-            d.vertices = ReadOption(FArg_procvertexbudget, "-procvertexbudget", d.vertices, 32768);
-            d.lines = ReadOption(FArg_proclinebudget, "-proclinebudget", d.lines, 32768);
+            d.sectors = ReadOption(FArg_procsectorbudget, "-procsectorbudget", d.sectors, GeometryLimits::sectors);
+            d.vertices = ReadOption(FArg_procvertexbudget, "-procvertexbudget", d.vertices, GeometryLimits::vertices);
+            d.lines = ReadOption(FArg_proclinebudget, "-proclinebudget", d.lines, GeometryLimits::lines);
+            Options.recipeVersion = ReadOption(FArg_procrecipe, "-procrecipe", Options.recipeVersion, 2);
+            Options.workCells = ReadOption(FArg_procworkcells, "-procworkcells", Options.workCells, 100000);
             ValidateLevelOptions(Options);
         }
         else if (Args->CheckParm(FArg_procdetail))
             throw std::runtime_error("-procdetail requires -proclevel.");
-        if (Options.detail.profile)
-        {
-            for (const auto* material : DetailWalls)
-                if (!TexMan.CheckForTexture(material, ETextureType::Wall).isValid())
-                    throw std::runtime_error(std::string("Missing detail wall texture ") + material);
-            for (const auto* material : DetailFlats)
-                if (!TexMan.CheckForTexture(material, ETextureType::Flat).isValid())
-                    throw std::runtime_error(std::string("Missing detail flat ") + material);
-        }
-        for (const auto& material : {Profile.wall, Profile.exitSwitch})
-            if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())
-                throw std::runtime_error("Missing wall texture " + material);
-        for (const auto& material : {Profile.floor, Profile.ceiling})
-            if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Flat).isValid())
-                throw std::runtime_error("Missing flat " + material);
         for (const auto* name : {MapProvider::First, MapProvider::Second})
         {
             const auto path = std::string("maps/") + name;
@@ -249,7 +256,8 @@ bool PrepareSession(const char* iwadAutoname)
                 throw std::runtime_error(std::string("Map identity already used by loaded content: ") + name);
         }
         if (!P_CheckMapData(FinalMap)) throw std::runtime_error("Missing exit destination MAP02.");
-        Publish(Profile, SessionSeed);
+        Recipe.version = RecipeVersion(Options);
+        Publish(Profile, Recipe.MapSeed(0));
         Active = true;
         return true;
     }
@@ -261,10 +269,9 @@ bool PrepareSession(const char* iwadAutoname)
     return false;
 }
 
-const char* PreparedDestination(const char* name)
+const MapDescriptor* PreparedDescriptor(const char* name)
 {
-    if (!FindPreparedMap(name)) return nullptr;
-    return stricmp(name, MapProvider::First) == 0 ? MapProvider::Second : FinalMap;
+    return Active ? Provider.Describe(name) : nullptr;
 }
 
 bool PrepareTransition(const char* from, const char* to)
@@ -276,7 +283,7 @@ bool PrepareTransition(const char* from, const char* to)
         auto profile = Profile;
         profile.mapName = MapProvider::Second;
         profile.nextMap = FinalMap;
-        Publish(profile, SessionSeed + uint64_t{1});
+        Publish(profile, Recipe.MapSeed(1));
         return true;
     }
     catch (const std::exception& error)

@@ -8,6 +8,7 @@
 
 namespace BloomProc
 {
+enum class RoomRole;
 using DetailCell = std::pair<int,int>;
 using DetailEdge = std::pair<DetailCell,DetailCell>;
 
@@ -25,24 +26,21 @@ enum class DetailKind
 };
 using DetailCounts = std::array<int,static_cast<size_t>(DetailKind::Count)>;
 
-// Doom II adapter palette. Every entry is checked against the loaded resources.
-inline constexpr std::array DetailWalls{"METAL", "SUPPORT3", "STONE2", "STEP1", "BROWN1"};
-inline constexpr std::array DetailFlats{"FLOOR4_8", "FLAT5_4", "F_SKY1"};
-inline constexpr char DetailSky[] = "SKY1";
-
 struct ArchitectureDetails
 {
     DetailCounts counts{};
     std::set<DetailEdge> windows;
     std::set<int> sealed;
     std::set<std::pair<int,int>> passages;
-    std::map<DetailCell,const char*> solidFacing;
-    std::map<int,const char*> trim;
+    std::map<DetailCell,std::string> solidFacing;
+    std::map<int,std::string> trim;
     std::vector<bool> courtyardRooms;
 };
 
 void ValidateDetailOptions(const DetailOptions& options);
 ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::set<DetailCell>>& rooms,
     int exitRoom, const std::vector<std::pair<int,int>>& routes, std::map<DetailCell,int>& occupied,
-    std::set<DetailEdge>& openings, DetailCell spawn, DetailEdge exit, const DetailOptions& options, uint64_t seed);
+    std::set<DetailEdge>& openings, DetailCell spawn, DetailEdge exit, const DetailOptions& options, int workCells,
+    const RoomProfile::Palette& palette, uint64_t seed, const std::vector<RoomRole>& roles,
+    const std::vector<std::pair<int,int>>& visualLinks);
 }

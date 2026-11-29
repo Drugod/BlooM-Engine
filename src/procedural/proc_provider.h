@@ -3,6 +3,8 @@
 
 #include "proc_level.h"
 #include <array>
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -29,11 +31,20 @@ public:
 
     void Reset();
     WadHandle Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout = RoomLayout::Rectangle,
-        const LevelOptions& options = {}, LevelStats* stats = nullptr);
+        const LevelOptions& options = {}, LevelStats* stats = nullptr,
+        const std::function<void(const Map&,const MapDescriptor&)>& resolve = {});
     WadHandle Find(std::string_view name) const;
+    const MapDescriptor* Describe(std::string_view name) const;
 
 private:
     static size_t Slot(std::string_view name);
-    std::array<WadHandle, 2> maps;
+    struct Entry
+    {
+        WadHandle bytes;
+        MapDescriptor descriptor;
+    };
+    std::array<Entry, 2> maps;
 };
+
+void ExportArtifact(const std::filesystem::path& path, const WadBytes& bytes);
 }

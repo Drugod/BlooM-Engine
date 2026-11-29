@@ -2,6 +2,14 @@
 
 ## Base auditada
 
+### Consolidación de FASE 1.2.4a
+
+`ProgressionPlan` describe habitaciones identificadas por índices estables, roles, destino y enlaces transitables. `SpatialPlan` aporta ranuras, relaciones visuales y volúmenes reservados. `GeneratedLevel` conserva la realización UDMF y su grafo físico. `CreateLevelPlan` produce la planificación actual y `RealizeLevelPlan` admite un plan explícito con receta v2. Los errores identifican restricciones como falta de muro común, imposibilidad de encajar un patio, invasión de una reserva o imposibilidad de enrutado. Las reservas usan coordenadas de rejilla y abarcan toda la altura.
+
+`GenerateArchitecturalFootprint` sirve a la colocación multisector sin construir previamente un mapa individual. Planificación, gramática, colocación, rutas, cotas, detalle y serialización se ejecutan antes de abrir el mapa con UZDoom. `ValidatePlanarGeometry` usa un barrido ortogonal por franjas. Cada arista debe separar los propietarios declarados por sus caras. Verifica cruces, soldaduras, área de los sectores y el volumen real del jugador al aparecer. El escritor vuelve a validar el modelo antes de producir bytes.
+
+El adaptador experimental proporciona un `RoomProfile` con la paleta por función, acciones y `Navigation`. `MapDescriptor` conserva identidad, destino, título, cielo, intermisión, perfil, versión y semilla efectiva. El proveedor conserva el descriptor junto a la referencia a bytes inmutables. El adaptador verifica los recursos contra la carga de UZDoom antes de exportar o cambiar el proveedor activo. El escritor y `FLevelLocals::Init` reciben los mismos metadatos de nivel.
+
 ### Detalle arquitectónico de FASE 1.2.4
 
 `proc_detail.cpp` aplica reglas sobre la ocupación después del enrutado. Reserva el inicio, la salida, las aberturas y su margen de una celda. Las columnas dejan un anillo transitable. Las pilastras requieren una franja interior continua que permita rodearlas. Los anexos requieren una pared recta y espacio libre en su perímetro. Las vigas, plataformas, molduras y cambios de techo subdividen una franja interior de una sala. Cada regla comprueba sus condiciones y presupuesto antes de editar celdas o sectores.

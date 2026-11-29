@@ -22,6 +22,19 @@ struct Linedef
 struct Sidedef { int sector; std::string middle, upper, lower; int offsetX = 0; };
 struct Sector { int floor, ceiling, light; std::string floorTexture, ceilingTexture; int tag = 0; };
 struct Thing { int x, y, angle, type; };
+struct Navigation
+{
+    int radius = 16, height = 56, maxStep = 24;
+    int minClearance = 64;
+};
+struct MapActions
+{
+    int playerStart = 1, exit = 243, lift = 206, liftSpeed = 32, liftWait = 105;
+};
+struct GeometryLimits
+{
+    static constexpr int sectors = 512, vertices = 30000, lines = 30000;
+};
 struct Map
 {
     std::vector<Vertex> vertices;
@@ -30,6 +43,18 @@ struct Map
     std::vector<Sector> sectors;
     std::vector<Thing> things;
     std::string sky;
+    Navigation navigation;
+    MapActions actions;
+    int recipeVersion = 1;
+};
+struct MapDescriptor
+{
+    std::string name, destination, sky;
+    std::string title = "BlooM Engine - Procedural Room";
+    std::string profileId;
+    uint64_t seed = 0;
+    int recipeVersion = 1;
+    bool noIntermission = false;
 };
 // Typed prototype profile; game-specific names belong in the adapter, not the generator.
 struct RoomProfile
@@ -37,12 +62,21 @@ struct RoomProfile
     int width = 512, depth = 512, height = 128;
     std::string wall, floor, ceiling, exitSwitch;
     std::string mapName, nextMap;
+    struct Palette
+    {
+        std::string column, frame, exteriorWall, step, platform, exteriorFloor, skyFlat, sky;
+    } palette;
+    Navigation navigation;
+    MapActions actions;
+    std::string id = "experimental";
 };
 uint64_t ParseSeed(const std::string& text);
 Map GenerateRoom(const RoomProfile& profile, uint64_t seed);
 void ValidateRoom(const Map& map);
 void ValidateLevelMap(const Map& map);
 void SimplifyLevelWalls(Map& map);
-std::string WriteUDMF(const Map& map, uint64_t seed);
+std::string WriteUDMF(const Map& map, uint64_t seed, int version = 1);
 std::vector<uint8_t> WriteWAD(const Map& map, const RoomProfile& profile, uint64_t seed);
+std::vector<uint8_t> WriteWAD(const Map& map, const MapDescriptor& descriptor);
+MapDescriptor DescribeMap(const Map& map, const RoomProfile& profile, uint64_t seed, int version);
 }

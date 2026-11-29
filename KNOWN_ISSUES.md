@@ -2,7 +2,7 @@
 
 ## Interpretación
 
-Los riesgos de diseño no son fallos ya reproducidos. «Verificado» indica lectura de código o ejecución con evidencia; «pendiente» no implica que la función exista. La autorización actual cubre el prototipo de FASE 1.0, sin avanzar a FASE 1.1.
+Los riesgos de diseño se registran aparte de los fallos reproducidos. «Verificado» indica lectura de código o ejecución con evidencia. La autorización actual cubre la FASE 1.2.4a.
 
 BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Esta dependencia de contenido no debe trasladarse al núcleo de BlooM Engine. El futuro catálogo usará los recursos finales cargados y respetará reemplazos. La habitación básica con Doom II sin BlooM está implementada; el catálogo general no.
 
@@ -16,10 +16,16 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
 | K04 | Runtime inicial omitió bancos musicales y falló el patch set de FluidSynth | Se copiaron `soundfonts` y `fm_banks`; desapareció el aviso en la prueba posterior |
 | K05 | `+logfile` con ruta completa no creó el log esperado | Usar nombre simple; comportamiento confirmado en `execLogfile` |
 | K06 | BlooM emitió `Key already bound to "bumplight"` | Aviso no fatal observado; no se modificó el mod ni se auditó el mapa completo de controles |
-| K07 | La validación completa de cada IWAD local y un BAT por archivo no se terminó | No presentarla como hecha. Retomar esa batería cuando se autorice el trabajo correspondiente |
+| K07 | La FASE 1.2.4a verificó el arranque de los IWAD locales y Deathkings sobre Hexen | La prueba automatizada registra carga y posición inicial. El inventario y sus resultados figuran en TESTING.md |
 | K08 | Captura automática fallida en Doom II; posteriormente hubo captura de BlooM MAP01; Escape detuvo control visual | Mantener separado lo visto, lo registrado y lo confirmado por el usuario |
 
 ## Riesgos arquitectónicos
+
+La auditoría de FASE 1.2.4a reprodujo siete defectos visibles en el escritor o la altura de los portales. La regresión los cubre desde el modelo hasta el PWAD. El validador actual cubre geometría ortogonal y un volumen de suelo a techo por coordenada XY. El perfil experimental declara la envolvente del jugador de Doom II y comprueba materiales cargados. La resolución de capacidades de clases reemplazadas por otros mods queda pendiente.
+
+Los planes explícitos usan la rejilla actual y exigen ranuras adyacentes para rutas. Una relación visual requiere un muro común seguro. Los volúmenes reservados excluyen la columna completa y el sistema puede agotar sus reintentos con una incompatibilidad. El Director todavía debe producir planes viables fuera de estas restricciones.
+
+La exportación requiere enlaces duros dentro del directorio de salida. En caso de interrupción del proceso puede quedar un directorio `.lock` que deberá revisarse antes de repetir esa exportación.
 
 | ID | Riesgo | Prioridad y mitigación propuesta |
 |---|---|---|

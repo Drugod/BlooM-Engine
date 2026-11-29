@@ -70,3 +70,9 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - Se reutilizan los escritores UDMF/PWAD para publicar BPR001 y BPR002 como bytes inmutables. El segundo mapa se genera al tomar la primera salida. El lector original abre esos bytes y mantiene su referencia hasta finalizar.
 - La exportación requiere `-procexport`. El lanzador usa el runtime separado de FASE 1.1. Se bloquean guardados, demos y red durante la sesión experimental.
 - Las comprobaciones automatizadas cubren transición, ausencia de WAD, reproducibilidad, duración de referencias, aislamiento de RNG y arranque tradicional con Doom II y BlooM. Véase [TESTING.md](TESTING.md).
+
+## 2026-11-29 — FASE 1.2.4a, consolidación tras auditoría
+
+- Base auditada `bdcb2487f9d23a8b63d4b3757e396588616da08a`. El caso de 192 unidades de altura libre medía 160. El escritor admitía seis variantes de geometría o aparición inválida. Se añadió la prueba de regresión antes de corregir el barrido y la altura de los portales.
+- Se añadieron el descriptor compartido, la exportación concurrente sin sobrescritura, el perfil de reglas y materiales del juego, los flujos de semilla v2 y el contrato entre plan de progresión, plan espacial y mapa. El generador multisector usa la planta de la gramática directamente.
+- Se incorporó un trabajo de CI para el núcleo C++ con datos sintéticos. Véase [TESTING.md](TESTING.md) para los hashes y resultados locales de compilación y ejecución.

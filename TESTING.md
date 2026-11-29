@@ -222,6 +222,44 @@ Dos procesos con `-rngseed 7654` y `-rngseed 9999` exportaron los mismos bytes c
 
 Ultimate Doom Builder R4345 abrió BPR001 moderado como UZDoom Doom 2 (UDMF) con 84 sectores, 502 vértices y 571 líneas. La primera exportación produjo un aviso de cielo ausente en MAPINFO. La exportación final declara `sky1 = "SKY1"` y el editor mostró cero avisos.
 
+## FASE 1.2.4a — Consolidación tras auditoría
+
+Base `bdcb2487f9d23a8b63d4b3757e396588616da08a`. La ejecución inicial de `bloom_proc_tests.exe --audit` registró 160 unidades en el portal con mínimo solicitado 192. También reprodujo comienzo fuera de cobertura, sobre pared o con falta de radio, solapamiento anidado, cruce de aristas y costura sin soldar. La batería original ya rechazaba referencias inválidas y degeneraciones básicas. La ejecución corregida registró un mínimo de 192 y rechazó todos los casos antes de serializar.
+
+CTest ejecuta 4.352 combinaciones multisector (768 planas, 1.536 verticales y 2.048 distribuidas entre los cuatro perfiles de detalle), además de las gramáticas y los casos dirigidos. Compara bytes en semillas muestreadas, fuerza una publicación rechazada, comprueba el perfil sintético, las restricciones de planificación, la independencia de iluminación y densidad, y enfrenta dos escritores concurrentes a un mismo destino. El flujo de CI `.github/workflows/procedural_tests.yml` compila con datos sintéticos y sin IWAD. Su ejecución remota queda pendiente.
+
+Compilación completa Windows x64 en el directorio nuevo `build-bloom-phase124a`, con CMake 4.3.1-msvc1, MSVC 19.51.36260.0, SDK 10.0.26100.0 y configuración `RelWithDebInfo`. La configuración reutiliza las cabeceras locales de GCEM mediante la caché de la compilación anterior:
+
+```powershell
+$gcem = (Select-String '^GCEM_INCLUDE_DIR:PATH=' build-bloom-phase1/CMakeCache.txt).Line.Split('=',2)[1]
+cmake -S . -B build-bloom-phase124a -G 'Visual Studio 18 2026' -A x64 "-DGCEM_INCLUDE_DIR=$gcem"
+cmake --build build-bloom-phase124a --config RelWithDebInfo --parallel 10
+cmake -S src/procedural/tests -B build-procedural-tests -G 'Visual Studio 18 2026' -A x64
+cmake --build build-procedural-tests --config Release --parallel 4
+ctest --test-dir build-procedural-tests -C Release -V
+.\src\procedural\tests\smoke_detail.ps1 -SkipClassic
+.\src\procedural\tests\smoke_detail.ps1 -ClassicOnly
+```
+
+La integración usa `build-runtime-phase1.2.4a`, con EXE, PK3 y bancos de la compilación nueva y las DLL locales de la fase anterior. Los logs de auditoría, configuración, compilación y CTest se guardan en `build-phase124a-*.log`. Los de integración se guardan en `build-runtime-phase1.2.4a/logs/`.
+
+CTest final aprobó 1/1 en 50,47 s. El promedio de la generación con detalle ligero, moderado e intenso fue de 11,55, 12,48 y 13,59 ms por semilla para ese corpus. El ejecutable final es PE x64 (máquina `8664`) y su SHA-256 es `EA53EEAE5154951DB982E5227AA1A7C0D729C9DC2467900BCE21EB3C7BA8521F`. El ejecutable de referencia conserva `AB66458174FAF20387F9279F5FDA312CFBFD49135E6A422C92D49E21107048C3`.
+
+La primera pasada de compilación alcanzó fuentes cuyos contratos seguían en edición. La pasada siguiente en el mismo directorio completó todos los objetivos. Una prueba de exportación reveló que el directorio temporal prolongaba una ruta por encima de 260 caracteres en Windows. El ejecutable final usa rutas extendidas para la publicación y CTest incluye una prueba con ese caso.
+
+La receta v2 cambia deliberadamente los hashes del detalle de 1.2.4. Con la raíz 12345, diez habitaciones, verticalidad y detalle moderados, los procesos con `-rngseed 7654` y `-rngseed 9999` obtuvieron los mismos artefactos:
+
+| Mapa | Semilla efectiva | SHA-256 |
+|---|---:|---|
+| BPR001 | 6176694782970956236 | `AACD6C45B1E7291172B56A1DC7C031CB4CE189BDB7E4F1D99E238BC56828729E` |
+| BPR002 | 2454886589211414944 | `52E55CE88CEE253C0BC54EFE61B5732B09555D3C42EEC946F537DBCEB482E728` |
+
+El inventario clásico incluyó `DOOM.WAD`, `Doom1.wad`, `Doom2.wad`, `DOOM2_steam_ver.WAD`, `Doom3.wad`, `freedoom.wad`, `HERETIC.WAD`, `HEXEN.WAD`, `STRIFE1.WAD`, `Plutonia.wad` y `Tnt.wad`. El motor reconoció Strife pese a la firma PWAD de ese archivo. `HEXDD.WAD` cargó MAP33 junto a `HEXEN.WAD`. NERVE y SIGIL quedaron fuera de la matriz de IWAD por ser PWAD.
+
+La batería de integración completó BPR001 → BPR002 → MAP02 en los tres tamaños desde memoria y en el ejemplo moderado abriendo los dos PWAD exportados como recursos externos. Las publicaciones conservaron el RNG de simulación y la carpeta de ejecución normal quedó sin WAD. Una ventana detuvo al jugador a 16,023 unidades, el patio fue transitable y la plataforma se subió de 0 a 16. La escalera registró −64 → 0 → −64 y el ascensor −64 → 0 → 0 → −64 → −64. Las muestras se encuentran en `build-runtime-phase1.2.4a/examples/build-procedural-generated/`.
+
+La última compilación volvió a ejecutar la transición moderada en memoria y con exportación, los cinco prototipos históricos y Doom II MAP01 y BlooM BLM01. Los cinco hashes históricos coincidieron y ambos arranques clásicos cerraron con código 0. El registro es `build-runtime-phase1.2.4a/logs/final-suite.log`. La automatización conserva una sola definición de `Check-Floors`.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

@@ -40,5 +40,6 @@ struct ArchitecturalRoom
 std::vector<CellPoint> TraceContour(const Footprint& footprint);
 // Apply the entire rewrite or leave the input intact.
 bool RewriteFootprint(Footprint& footprint, std::span<const CellEdit> edits);
+Footprint GenerateArchitecturalFootprint(uint64_t& state, ShapeFamily& family);
 ArchitecturalRoom GenerateArchitecturalRoom(const RoomProfile& profile, uint64_t seed);
 }

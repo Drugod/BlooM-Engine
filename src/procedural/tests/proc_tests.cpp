@@ -8,6 +8,7 @@
 #include <chrono>
 #include <iostream>
 #include <fstream>
+#include <future>
 #include <stdexcept>
 
 static void Check(bool ok, const char* message)
@@ -167,13 +168,14 @@ static void TestVertical(const BloomProc::RoomProfile& profile)
 static void TestDetails(const BloomProc::RoomProfile& profile)
 {
     using namespace BloomProc;
+    constexpr int seeds = 512;
     int previousCount = 0;
     for (int detail = 0; detail <= 3; ++detail)
     {
         DetailCounts counts{};
         int sectors = 0, vertices = 0, lines = 0, linesBefore = 0, sharedWindows = 0;
         const auto start = std::chrono::steady_clock::now();
-        for (uint64_t seed = 0; seed < 256; ++seed)
+        for (uint64_t seed = 0; seed < seeds; ++seed)
         {
             LevelOptions options;
             options.rooms = std::array{5,10,20}[seed%3];
@@ -212,6 +214,7 @@ static void TestDetails(const BloomProc::RoomProfile& profile)
                     "Detailed level is not reproducible.");
                 if (!detail) continue;
                 auto baseOptions = options;
+                baseOptions.recipeVersion = RecipeVersion(options);
                 baseOptions.detail.profile = 0;
                 const auto base = GenerateLevel(profile,baseOptions,seed);
                 Check(level.topology.links == base.topology.links && level.stairs == base.stairs &&
@@ -234,13 +237,14 @@ static void TestDetails(const BloomProc::RoomProfile& profile)
         if (detail) Check(sharedWindows > 0, "Missing windows between rooms.");
         previousCount = total;
         const auto ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-        std::cout << "Detail " << detail << ": 256 seeds, " << ms/256 << " ms/seed, means sectors/vertices/lines "
-            << sectors/256 << '/' << vertices/256 << '/' << lines/256 << " (lines before " << linesBefore/256
+        std::cout << "Detail " << detail << ": " << seeds << " seeds, " << ms/seeds << " ms/seed, means sectors/vertices/lines "
+            << sectors/seeds << '/' << vertices/seeds << '/' << lines/seeds << " (lines before " << linesBefore/seeds
             << "), rule counts";
         for (int n : counts) std::cout << ' ' << n;
         std::cout << ", inter-room windows " << sharedWindows << '\n';
     }
     LevelOptions limited;
+    limited.recipeVersion = 2;
     const auto base = GenerateLevel(profile,limited,14);
     auto stripped = limited;
     stripped.detail.profile = 3;
@@ -269,7 +273,7 @@ static bool PrintProbe(const BloomProc::RoomProfile& profile, bool lift, int det
     options.liftWeight = lift ? 100 : 0;
     for (uint64_t seed = 12345; seed < 12400; ++seed)
     {
-        const auto level = GenerateLevel(profile,options,seed);
+        const auto level = GenerateLevel(profile,options,ProceduralRecipe{seed,RecipeVersion(options)}.MapSeed(0));
         auto portal = [&](int from, int to, int& x, int& y)
         {
             int lo = 24001, hi = -24001;
@@ -317,7 +321,7 @@ static bool PrintDetailProbe(const BloomProc::RoomProfile& profile)
     options.detail.profile = 3;
     for (uint64_t seed = 12345; seed < 12450; ++seed)
     {
-        const auto level = GenerateLevel(profile,options,seed);
+        const auto level = GenerateLevel(profile,options,ProceduralRecipe{seed,RecipeVersion(options)}.MapSeed(0));
         const auto& m = level.map;
         const Linedef* window = nullptr;
         const Linedef* outdoor = nullptr;
@@ -420,12 +424,195 @@ static void TestArchitecture(const BloomProc::RoomProfile& profile)
     std::cout << "Architectural grammar: 256 seeds, " << footprints.size() << " normalized footprints, seven families\n";
 }
 
+static void TestAudit(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    int accepted = 0;
+    auto verify = [&](bool ok, const char* message)
+    {
+        if (!ok) { std::cerr << "Audit failure: " << message << '\n'; ++accepted; }
+    };
+    auto rejected = [&](const Map& map, const char* message)
+    {
+        try { WriteWAD(map,profile,12345); }
+        catch (const std::runtime_error&) { return; }
+        verify(false,message);
+    };
+    LevelOptions options;
+    options.verticality = 1;
+    options.detail.profile = 3;
+    options.clearance = 192;
+    const auto level = GenerateLevel(profile,options,ProceduralRecipe{12345,2}.MapSeed(0));
+    int clearance = 4096;
+    for (const auto& l : level.map.lines)
+        if (!l.blocking)
+        {
+            const auto& a = level.map.sectors.at(level.map.sides.at(l.front).sector);
+            const auto& b = level.map.sectors.at(level.map.sides.at(l.back).sector);
+            clearance = std::min(clearance,std::min(a.ceiling,b.ceiling)-std::max(a.floor,b.floor));
+        }
+    std::cout << "Audit: minimum portal clearance " << clearance << '\n';
+    verify(clearance >= 192,"portal violates requested clearance");
+    auto map = level.map;
+    map.things[0].x = 23999;
+    rejected(map,"spawn outside coverage");
+    const auto& wall = *std::find_if(map.lines.begin(),map.lines.end(),
+        [](const Linedef& line) { return line.back == -1 && line.blocking; });
+    const auto v = map.vertices[wall.v1], w = map.vertices[wall.v2];
+    map.things[0].x = (v.x+w.x)/2;
+    map.things[0].y = (v.y+w.y)/2;
+    rejected(map,"spawn on wall");
+
+    auto fixture = GenerateRoom(profile,12345);
+    auto appendBox = [&](int x, int y, int width, int height)
+    {
+        const int first = int(fixture.vertices.size()), room = int(fixture.sectors.size());
+        auto sector = fixture.sectors.front();
+        fixture.sectors.push_back(sector);
+        fixture.vertices.insert(fixture.vertices.end(),{{x,y},{x,y+height},{x+width,y+height},{x+width,y}});
+        for (int i = 0; i < 4; ++i)
+        {
+            fixture.lines.push_back({first+i,first+(i+1)%4,int(fixture.sides.size())});
+            fixture.sides.push_back({room,profile.wall});
+        }
+    };
+    appendBox(128,128,64,64);
+    rejected(fixture,"nested sector overlap");
+    for (int i = 4; i < 8; ++i) fixture.vertices[i].x += 350;
+    rejected(fixture,"crossed sector edges");
+    fixture.vertices[4] = {512,128}; fixture.vertices[5] = {512,192};
+    fixture.vertices[6] = {576,192}; fixture.vertices[7] = {576,128};
+    rejected(fixture,"unwelded seam");
+    for (int i = 4; i < 8; ++i) fixture.vertices[i].x += 200;
+    fixture.things[0].x = 5;
+    rejected(fixture,"insufficient spawn radius");
+    fixture.things[0].x = 256;
+    fixture.lines.back().front = 500;
+    rejected(fixture,"invalid sidedef reference");
+    fixture.lines.back().front = 7;
+    fixture.lines.back().v2 = fixture.lines.back().v1;
+    rejected(fixture,"degenerate boundary");
+    auto room = GenerateRoom(profile,12345);
+    room.vertices[3] = room.vertices[0];
+    rejected(room,"duplicate room vertex");
+    Check(accepted == 0,"Audit regressions failed");
+}
+
+static void TestPublicationAndPlans(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    LevelOptions options;
+    options.detail.profile = 3;
+    const ProceduralRecipe recipe{12345,2};
+    const auto seed = recipe.MapSeed(0);
+    Check(seed != recipe.MapSeed(1) && seed == ProceduralRecipe{12345,2}.MapSeed(0), "Invalid map seed derivation.");
+    MapProvider provider;
+    Reject([&] { provider.Prepare(profile,seed,RoomLayout::Multisector,options,nullptr,
+        [](const Map&,const MapDescriptor&) { throw std::runtime_error("Missing texture"); }); });
+    Check(!provider.Find(profile.mapName) && !provider.Describe(profile.mapName), "Rejected map was published.");
+    const auto bytes = provider.Prepare(profile,seed,RoomLayout::Multisector,options);
+    const auto* descriptor = provider.Describe(profile.mapName);
+    Check(descriptor && descriptor->seed == seed && descriptor->sky == profile.palette.sky &&
+        descriptor->destination == profile.nextMap && descriptor->noIntermission, "Incomplete published metadata.");
+    const std::string_view contents(reinterpret_cast<const char*>(bytes->data()),bytes->size());
+    Check(contents.find(" nointermission\n") != std::string_view::npos &&
+        contents.find(descriptor->title) != std::string_view::npos, "MAPINFO differs from level descriptor.");
+    auto badDescriptor = *descriptor;
+    badDescriptor.destination = badDescriptor.name;
+    Reject([&] { WriteWAD(GenerateLevel(profile,options,seed).map,badDescriptor); });
+
+    const auto plan = CreateLevelPlan(options,seed);
+    Check(WriteWAD(RealizeLevelPlan(profile,options,seed,plan).map,profile,seed) == *bytes,
+        "Public plan and automatic plan realization differ.");
+    auto interior = plan;
+    interior.topology.roles.assign(options.rooms,RoomRole::Interior);
+    const auto inside = RealizeLevelPlan(profile,options,seed,interior);
+    Check(inside.detailCounts[size_t(DetailKind::Courtyard)] == 0, "Explicit interior role ignored.");
+    interior.spatial.reserved.push_back({-500,-500,500,500});
+    Reject([&] { RealizeLevelPlan(profile,options,seed,interior); });
+    auto restrained = options;
+    restrained.workCells = 1;
+    Reject([&] { GenerateLevel(profile,restrained,seed); });
+    restrained = options;
+    restrained.detail.sectors = GeometryLimits::sectors+1;
+    Reject([&] { ValidateLevelOptions(restrained); });
+    auto impossibleView = plan;
+    impossibleView.spatial.visualLinks = {{0,1}};
+    auto vertical = options;
+    vertical.verticality = 1;
+    Reject([&] { RealizeLevelPlan(profile,vertical,seed,impossibleView); });
+
+    auto synthetic = profile;
+    synthetic.wall = "WALL";
+    synthetic.floor = "FLOOR";
+    synthetic.ceiling = "CEILING";
+    synthetic.exitSwitch = "EXIT";
+    synthetic.palette = {"COLUMN","FRAME","EXTERIOR","STEP","PLATFORM","YARD","SKYFLAT","SKY"};
+    synthetic.actions = {7,10,50,32,105};
+    synthetic.navigation = {18,60,20,72};
+    const auto syntheticMap = GenerateLevel(synthetic,vertical,seed).map;
+    Check(syntheticMap.navigation.radius == 18 && syntheticMap.things.front().type == 7 &&
+        syntheticMap.sky == "SKY" && std::any_of(syntheticMap.lines.begin(),syntheticMap.lines.end(),
+            [](const Linedef& line) { return line.special == 10; }),
+        "Core ignored the supplied player, action or material profile.");
+    WriteWAD(syntheticMap,synthetic,seed);
+
+    const auto detailed = GenerateLevel(profile,options,seed);
+    auto dim = options;
+    dim.detail.lighting = 0;
+    const auto dimmed = GenerateLevel(profile,dim,seed);
+    Check(dimmed.map.lines.size() == detailed.map.lines.size() && dimmed.detailCounts == detailed.detailCounts &&
+        dimmed.topology.links == detailed.topology.links, "Lighting changed architectural decisions.");
+    for (size_t i = 0; i < detailed.map.lines.size(); ++i)
+        Check(detailed.map.lines[i].v1 == dimmed.map.lines[i].v1 && detailed.map.lines[i].v2 == dimmed.map.lines[i].v2,
+            "Lighting changed wall placement.");
+    dim.detail.density = 0;
+    const auto sparse = GenerateLevel(profile,dim,seed);
+    Check(sparse.detailCounts[size_t(DetailKind::Courtyard)] > 0 &&
+        sparse.detailCounts[size_t(DetailKind::Courtyard)] == detailed.detailCounts[size_t(DetailKind::Courtyard)],
+        "Density changed courtyard decisions.");
+
+    namespace fs = std::filesystem;
+    const auto directory = fs::temp_directory_path() / ("bloom-proc-audit-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Check(fs::create_directory(directory),"Cannot create export test folder.");
+    struct Cleanup
+    {
+        fs::path directory;
+        ~Cleanup() { std::error_code error; fs::remove_all(directory,error); }
+    } cleanup{directory};
+    const auto target = directory/"export.wad";
+    const WadBytes a{1,2,3}, b{4,5,6};
+    auto publish = [&](const WadBytes& candidate)
+    {
+        try { ExportArtifact(target,candidate); return true; }
+        catch (const std::runtime_error&) { return false; }
+    };
+    auto other = std::async(std::launch::async,[&]{ return publish(b); });
+    const bool first = publish(a), second = other.get();
+    Check(first != second,"Concurrent exports did not select one writer.");
+    ExportArtifact(target,first ? a : b);
+    Reject([&] { ExportArtifact(target,first ? b : a); });
+    {
+        std::ofstream file(target,std::ios::binary|std::ios::app);
+        const std::array<char,4096> extra{};
+        file.write(extra.data(),extra.size());
+    }
+    Reject([&] { ExportArtifact(target,a); });
+    Check(fs::file_size(target) == 4099 && !fs::exists(directory/"export.wad.lock"),
+        "Rejected export changed existing bytes or left its lock.");
+    const auto longPath = directory/(std::string(220,'a') + ".wad");
+    ExportArtifact(longPath,a);
+    ExportArtifact(longPath,a);
+}
+
 int main(int argc, char** argv)
 {
     using namespace BloomProc;
     try
     {
-        const RoomProfile p = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", "BPR001", "MAP02"};
+        const RoomProfile p = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", "BPR001", "MAP02",
+            {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1"}};
         if (argc == 3 && std::string_view(argv[1]) == "--exits")
         {
             LevelOptions options;
@@ -438,15 +625,16 @@ int main(int argc, char** argv)
             return 0;
         }
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        if (command == "--audit") { TestAudit(p); return 0; }
         if ((argc == 4 && command == "--vertical-exits") || (argc == 5 && command == "--detail-exits"))
         {
             LevelOptions options;
             options.rooms = int(ParseSeed(argv[2]));
             options.verticality = int(ParseSeed(argv[3]));
             if (argc == 5) options.detail.profile = int(ParseSeed(argv[4]));
-            for (uint64_t seed : {12345, 12346})
+            for (unsigned ordinal : {0,1})
             {
-                const auto exit = GenerateLevel(p,options,seed).exitApproach;
+                const auto exit = GenerateLevel(p,options,ProceduralRecipe{12345,RecipeVersion(options)}.MapSeed(ordinal)).exitApproach;
                 std::cout << exit.x << ' ' << exit.y << '\n';
             }
             return 0;
@@ -459,6 +647,8 @@ int main(int argc, char** argv)
         TestMultisector(p);
         TestVertical(p);
         TestDetails(p);
+        TestAudit(p);
+        TestPublicationAndPlans(p);
         auto m = GenerateRoom(p, 12345);
         const auto a = WriteWAD(m, p, 12345);
         Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");

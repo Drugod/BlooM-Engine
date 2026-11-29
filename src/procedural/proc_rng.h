@@ -13,4 +13,18 @@ inline uint64_t NextProceduralRandom(uint64_t& state)
     z = (z ^ (z >> 27)) * UINT64_C(0x94d049bb133111eb);
     return z ^ (z >> 31);
 }
+
+// Explicit numeric domains are part of recipe v2. Keep their values stable.
+enum class RandomStage : uint64_t
+{
+    Map = 1, Planning = 2, Grammar = 3, Placement = 4, Routing = 5,
+    Verticality = 6, Detail = 7, Materials = 8, Lighting = 9, Attempt = 10
+};
+inline uint64_t StageSeed(uint64_t seed, RandomStage stage, uint64_t id = 0)
+{
+    uint64_t key = static_cast<uint64_t>(stage);
+    key = NextProceduralRandom(key) ^ seed;
+    id = NextProceduralRandom(id) ^ key;
+    return NextProceduralRandom(id);
+}
 }

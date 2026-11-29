@@ -29,6 +29,134 @@ void U32(std::vector<uint8_t>& out, uint32_t value)
 {
     for (int i = 0; i < 4; ++i) out.push_back(uint8_t(value >> (8 * i)));
 }
+
+// Sweep horizontal strips. Vertical walls must transition between exactly the
+// owners named by their sides, including the void. This also handles holes.
+void ValidatePlanarGeometry(const Map& map)
+{
+    struct Row
+    {
+        std::vector<int> start, end, horizontal;
+    };
+    std::map<int,Row> rows;
+    std::vector<bool> referenced(map.vertices.size()), area(map.sectors.size());
+    const auto& spawn = map.things.front();
+    const auto nav = map.navigation;
+    std::map<int,int> active;
+    auto owners = [&](int id)
+    {
+        const auto& line = map.lines[id];
+        const int front = map.sides[line.front].sector;
+        const int back = line.back < 0 ? -1 : map.sides[line.back].sector;
+        const auto& a = map.vertices[line.v1];
+        const auto& b = map.vertices[line.v2];
+        return (a.x == b.x ? a.y < b.y : a.x < b.x) ? std::pair{back,front} : std::pair{front,back};
+    };
+    int spawnSector = -1;
+    std::set<int> footprint;
+    int covered = 0;
+    for (int i = 0; i < int(map.lines.size()); ++i)
+    {
+        const auto& line = map.lines[i];
+        referenced[line.v1] = referenced[line.v2] = true;
+        const auto& a = map.vertices[line.v1];
+        const auto& b = map.vertices[line.v2];
+        const auto [loX,hiX] = std::minmax(a.x,b.x);
+        const auto [loY,hiY] = std::minmax(a.y,b.y);
+        if (line.blocking)
+            Require(loX >= spawn.x+nav.radius || hiX <= spawn.x-nav.radius ||
+                loY >= spawn.y+nav.radius || hiY <= spawn.y-nav.radius, "Player start intersects a wall.");
+        if (a.y == b.y) rows[a.y].horizontal.push_back(i);
+        else { rows[loY].start.push_back(i); rows[hiY].end.push_back(i); }
+    }
+    for (auto row = rows.begin(); row != rows.end(); ++row)
+    {
+        const int y = row->first;
+        auto& [start,end,horizontal] = row->second;
+        auto xSpan = [&](int id)
+        {
+            const auto& l = map.lines[id];
+            return std::minmax(map.vertices[l.v1].x,map.vertices[l.v2].x);
+        };
+        auto ownerAt = [&](int twiceX)
+        {
+            const auto it = active.upper_bound(twiceX/2 - (twiceX < 0 && twiceX%2));
+            return it == active.begin() ? -1 : owners(std::prev(it)->second).second;
+        };
+        std::sort(horizontal.begin(),horizontal.end(),[&](int a,int b) { return xSpan(a) < xSpan(b); });
+        int right = -24001;
+        for (int id : horizontal)
+        {
+            const auto [lo,hi] = xSpan(id);
+            Require(lo >= right, "Overlapping horizontal linedefs.");
+            right = hi;
+            const auto cross = active.upper_bound(lo);
+            Require(cross == active.end() || cross->first >= hi, "Crossing linedefs or unwelded seam.");
+            for (int x : {lo,hi})
+                if (const auto at = active.find(x); at != active.end())
+                {
+                    const auto& vertical = map.lines[at->second];
+                    Require(std::max(map.vertices[vertical.v1].y,map.vertices[vertical.v2].y) == y,
+                        "Unsplit T-junction.");
+                }
+            Require(ownerAt(lo+hi) == owners(id).second, "Invalid sector ownership below seam.");
+        }
+        for (int id : end) active.erase(map.vertices[map.lines[id].v1].x);
+        for (int id : start)
+            Require(active.emplace(map.vertices[map.lines[id].v1].x,id).second, "Overlapping vertical linedefs.");
+        for (int id : horizontal)
+        {
+            const auto [lo,hi] = xSpan(id);
+            const auto cross = active.upper_bound(lo);
+            Require(cross == active.end() || cross->first >= hi, "Crossing linedefs or unwelded seam.");
+            for (int x : {lo,hi})
+                if (const auto at = active.find(x); at != active.end())
+                {
+                    const auto& vertical = map.lines[at->second];
+                    Require(std::min(map.vertices[vertical.v1].y,map.vertices[vertical.v2].y) == y,
+                        "Unsplit T-junction.");
+                }
+            Require(ownerAt(lo+hi) == owners(id).first, "Invalid sector ownership above seam.");
+        }
+        const auto next = std::next(row);
+        if (next == rows.end()) break;
+        const int upper = next->first;
+        const int overlap = std::min(spawn.y+nav.radius,upper)-std::max(spawn.y-nav.radius,y);
+        if (overlap > 0) covered += overlap;
+        int owner = -1, left = -24001;
+        for (const auto& [x,id] : active)
+        {
+            const auto [west,east] = owners(id);
+            Require(owner == west, "Sector interiors overlap or have an open boundary.");
+            if (owner >= 0) area[owner] = true;
+            if (overlap > 0 && left < spawn.x+nav.radius && x > spawn.x-nav.radius) footprint.insert(owner);
+            if (y <= spawn.y && spawn.y < upper && left <= spawn.x && spawn.x < x) spawnSector = owner;
+            left = x;
+            owner = east;
+        }
+        Require(owner == -1, "Sector has an unbounded interior.");
+        if (overlap > 0 && left < spawn.x+nav.radius) footprint.insert(-1);
+    }
+    Require(active.empty() && std::all_of(area.begin(),area.end(),[](bool present) { return present; }) &&
+        std::all_of(referenced.begin(),referenced.end(),[](bool present) { return present; }),
+        "Empty sector or orphaned vertex.");
+    Require(spawnSector >= 0 && covered == 2*nav.radius && !footprint.contains(-1),
+        "Player start lies outside the map.");
+    const int floor = map.sectors[spawnSector].floor;
+    for (int id : footprint)
+        Require(map.sectors[id].floor <= floor && map.sectors[id].ceiling-floor >= nav.height,
+            "Player start lacks vertical clearance.");
+}
+
+void ValidatePolicies(const Map& map)
+{
+    const auto& n = map.navigation;
+    const auto& a = map.actions;
+    Require(n.radius >= 1 && n.radius <= 96 && n.height >= 1 && n.height <= n.minClearance &&
+        n.minClearance <= 4096 && n.maxStep >= 1 && n.maxStep <= 192 &&
+        a.playerStart > 0 && a.exit > 0 && a.lift > 0 && a.exit != a.lift,
+        "Invalid player or action profile.");
+}
 }
 
 uint64_t ParseSeed(const std::string& text)
@@ -45,40 +173,43 @@ Map GenerateRoom(const RoomProfile& p, uint64_t seed)
     Require(p.width >= 128 && p.width <= 4096 && p.depth >= 128 && p.depth <= 4096 &&
         p.height >= 64 && p.height <= 4096, "Room dimensions outside prototype limits.");
     Map m;
+    m.navigation = p.navigation;
+    m.actions = p.actions;
     // Clockwise: the sector is on the right (front) of every linedef.
     m.vertices = {{0, 0}, {0, p.depth}, {p.width, p.depth}, {p.width, 0}};
     m.sectors.push_back({0, p.height, 176 + int(NextProceduralRandom(seed) % 5) * 8, p.floor, p.ceiling});
     for (int i = 0; i < 4; ++i)
     {
-        m.lines.push_back({i, (i + 1) % 4, i, i == 1 ? 243 : 0, i == 1});
+        m.lines.push_back({i, (i + 1) % 4, i, i == 1 ? p.actions.exit : 0, i == 1});
         m.sides.push_back({0, i == 1 ? p.exitSwitch : p.wall});
     }
-    m.things.push_back({p.width / 2, p.depth / 2, 90, 1});
+    m.things.push_back({p.width / 2, p.depth / 2, 90, p.actions.playerStart});
     ValidateRoom(m);
     return m;
 }
 
 void ValidateRoom(const Map& m)
 {
+    ValidatePolicies(m);
     // Validate a single, simple orthogonal boundary with one sector and one spawn.
     Require(m.vertices.size() >= 4 && m.vertices.size() <= 256 && m.lines.size() == m.vertices.size() &&
         m.sides.size() == m.vertices.size() && m.sectors.size() == 1 && m.things.size() == 1,
         "Expected a single bounded room.");
     const int count = int(m.vertices.size());
     const auto& sector = m.sectors[0];
-    Require(sector.floor >= -4096 && sector.ceiling <= 4096 && int64_t(sector.ceiling) - sector.floor >= 64,
+    Require(sector.floor >= -4096 && sector.ceiling <= 4096 && int64_t(sector.ceiling) - sector.floor >= m.navigation.height,
         "Invalid sector headroom.");
     Require(sector.light >= 0 && sector.light <= 255, "Invalid sector light level.");
     Require(Identifier(sector.floorTexture) && Identifier(sector.ceilingTexture), "Invalid flat name.");
+    std::set<std::pair<int,int>> coordinates;
     for (const auto& v : m.vertices)
-        Require(v.x >= -4096 && v.x <= 4096 && v.y >= -4096 && v.y <= 4096, "Vertex outside bounds.");
+        Require(v.x >= -4096 && v.x <= 4096 && v.y >= -4096 && v.y <= 4096 &&
+            coordinates.emplace(v.x,v.y).second, "Invalid or duplicate room vertex.");
     const auto& spawn = m.things[0];
-    Require(spawn.type == 1 && spawn.angle >= 0 && spawn.angle < 360 &&
+    Require(spawn.type == m.actions.playerStart && spawn.angle >= 0 && spawn.angle < 360 &&
         spawn.x >= -4096 && spawn.x <= 4096 && spawn.y >= -4096 && spawn.y <= 4096,
         "Invalid player start.");
     int exits = 0;
-    int64_t signedArea = 0;
-    bool inside = false;
     for (int i = 0; i < count; ++i)
     {
         const auto& l = m.lines[i];
@@ -87,43 +218,27 @@ void ValidateRoom(const Map& m)
         Require(m.sides[i].sector == 0 && Identifier(m.sides[i].middle), "Invalid sidedef.");
         const auto& a = m.vertices[l.v1];
         const auto& b = m.vertices[l.v2];
-        const auto& c = m.vertices[(i + 2) % count];
         Require((a.x == b.x) != (a.y == b.y), "Room walls must be nonzero and orthogonal.");
-        Require((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) >= 0, "Room boundary doubles back.");
-        signedArea += int64_t(a.x) * b.y - int64_t(a.y) * b.x;
-        if (a.x == b.x && a.x > spawn.x && (a.y > spawn.y) != (b.y > spawn.y)) inside = !inside;
-        const int minX = std::min(a.x, b.x), maxX = std::max(a.x, b.x);
-        const int minY = std::min(a.y, b.y), maxY = std::max(a.y, b.y);
-        const int dx = spawn.x - std::clamp(spawn.x, minX, maxX);
-        const int dy = spawn.y - std::clamp(spawn.y, minY, maxY);
-        Require(dx * dx + dy * dy >= 32 * 32, "Player start lacks wall clearance.");
-        for (int j = i + 2; j < count && !(i == 0 && j == count - 1); ++j)
-        {
-            const auto& d = m.vertices[j];
-            const auto& e = m.vertices[(j + 1) % count];
-            // Bounding boxes intersect exactly when these orthogonal segments intersect.
-            Require(maxX < std::min(d.x, e.x) || minX > std::max(d.x, e.x) ||
-                maxY < std::min(d.y, e.y) || minY > std::max(d.y, e.y), "Room walls overlap or cross.");
-        }
-        Require((l.special == 0 && !l.playerUse) || (l.special == 243 && l.playerUse), "Unsupported line special.");
-        if (l.special == 243) ++exits;
+        Require((l.special == 0 && !l.playerUse) || (l.special == m.actions.exit && l.playerUse), "Unsupported line special.");
+        if (l.special == m.actions.exit) ++exits;
     }
-    Require(inside && signedArea < 0, "Expected an interior player start and clockwise boundary.");
     Require(exits == 1, "Room requires exactly one usable exit.");
+    ValidatePlanarGeometry(m);
 }
 
 void ValidateLevelMap(const Map& m)
 {
-    Require(m.sectors.size() >= 2 && m.sectors.size() <= 512 && m.things.size() == 1 &&
-        !m.vertices.empty() && m.vertices.size() <= 30000 && m.lines.size() <= 30000 &&
-        m.sides.size() <= 60000, "Multisector map exceeds format bounds.");
+    ValidatePolicies(m);
+    Require(m.sectors.size() >= 2 && m.sectors.size() <= GeometryLimits::sectors && m.things.size() == 1 &&
+        !m.vertices.empty() && m.vertices.size() <= GeometryLimits::vertices && m.lines.size() <= GeometryLimits::lines &&
+        m.sides.size() <= 2*GeometryLimits::lines, "Multisector map exceeds format bounds.");
     std::set<std::pair<int,int>> coordinates, edges;
     std::set<int> tags;
     for (const auto& v : m.vertices)
         Require(v.x >= -24000 && v.x <= 24000 && v.y >= -24000 && v.y <= 24000 &&
             coordinates.emplace(v.x, v.y).second, "Invalid or duplicate vertex.");
     for (const auto& s : m.sectors)
-        Require(int64_t(s.ceiling) - s.floor >= 64 && s.floor >= -4096 && s.ceiling <= 4096 &&
+        Require(int64_t(s.ceiling) - s.floor >= m.navigation.height && s.floor >= -4096 && s.ceiling <= 4096 &&
             s.light >= 0 && s.light <= 255 && Identifier(s.floorTexture) && Identifier(s.ceilingTexture) &&
             (s.tag == 0 || (s.tag > 0 && s.tag <= 32767 && tags.insert(s.tag).second)),
             "Invalid or uneven sector.");
@@ -156,27 +271,33 @@ void ValidateLevelMap(const Map& m)
         {
             const int back = side(l.back, l.v2, l.v1, !l.blocking || l.visual);
             Require(back != front, "Linedef joins a sector to itself.");
+            const auto& aSector = m.sectors[front];
+            const auto& bSector = m.sectors[back];
+            const int opening = std::min(aSector.ceiling,bSector.ceiling)-std::max(aSector.floor,bSector.floor);
             if (l.visual)
-                Require(l.blocking && l.special == 0 &&
-                    std::min(m.sectors[front].ceiling,m.sectors[back].ceiling) -
-                    std::max(m.sectors[front].floor,m.sectors[back].floor) >= 32,
+                Require(l.blocking && l.special == 0 && opening >= 32,
                     "Invalid visual opening.");
+            if (!l.blocking)
+                Require(opening >= m.navigation.minClearance &&
+                    (l.special == m.actions.lift || std::abs(aSector.floor-bSector.floor) <= m.navigation.maxStep),
+                    "Final navigation clearance or step height is invalid.");
         }
         else Require(l.back == -1 && l.blocking && !l.visual, "Open exterior wall.");
-        const bool lift = l.special == 206 && l.playerUse && l.useBack && l.repeat &&
+        const bool lift = l.special == m.actions.lift && l.playerUse && l.useBack && l.repeat &&
             l.back >= 0 && !l.blocking && tags.contains(l.args[0]) && l.args[1] > 0 && l.args[2] > 0 && l.args[3] == 0;
         Require((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
-            (l.special == 243 && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift,
+            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift,
             "Invalid multisector special.");
-        exits += l.special == 243;
+        exits += l.special == m.actions.exit;
     }
     for (const auto& item : balance) Require(item.second == 0, "Unclosed sector boundary.");
     Require(exits == 1 && std::all_of(used.begin(), used.end(), [](bool v) { return v; }),
         "Expected one exit and no orphan sidedefs.");
     const auto& spawn = m.things.front();
-    Require(spawn.type == 1 && spawn.angle >= 0 && spawn.angle < 360 &&
+    Require(spawn.type == m.actions.playerStart && spawn.angle >= 0 && spawn.angle < 360 &&
         coordinates.size() >= 4 && spawn.x >= -24000 && spawn.x <= 24000 &&
         spawn.y >= -24000 && spawn.y <= 24000, "Invalid player start.");
+    ValidatePlanarGeometry(m);
 }
 
 void SimplifyLevelWalls(Map& map)
@@ -252,13 +373,13 @@ void SimplifyLevelWalls(Map& map)
     map.lines = std::move(lines);
 }
 
-std::string WriteUDMF(const Map& m, uint64_t seed)
+std::string WriteUDMF(const Map& m, uint64_t seed, int version)
 {
     if (m.sectors.size() == 1) ValidateRoom(m);
     else ValidateLevelMap(m);
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << "// BlooM room v1; SplitMix64 v1; seed " << seed << "\nnamespace = \"ZDoom\";\n";
+    out << "// BlooM room v" << version << "; SplitMix64 v1; seed " << seed << "\nnamespace = \"ZDoom\";\n";
     for (const auto& v : m.vertices) out << "vertex { x = " << v.x << "; y = " << v.y << "; }\n";
     for (const auto& s : m.sectors)
     {
@@ -297,12 +418,31 @@ std::string WriteUDMF(const Map& m, uint64_t seed)
 
 std::vector<uint8_t> WriteWAD(const Map& m, const RoomProfile& p, uint64_t seed)
 {
-    Require(Identifier(p.mapName) && Identifier(p.nextMap) && p.mapName != p.nextMap, "Invalid map identity or exit destination.");
-    Require(m.sky.empty() || Identifier(m.sky), "Invalid sky texture name.");
-    const auto sky = m.sky.empty() ? std::string{} : " sky1 = \"" + m.sky + "\"\n";
-    const std::vector<std::string> names = {p.mapName, "TEXTMAP", "ENDMAP", "MAPINFO"};
-    const std::vector<std::string> data = {"", WriteUDMF(m, seed), "",
-        "map " + p.mapName + " \"BlooM Engine - Procedural Room\"\n{\n next = \"" + p.nextMap + "\"\n" + sky + "}\n"};
+    return WriteWAD(m,DescribeMap(m,p,seed,m.recipeVersion));
+}
+
+MapDescriptor DescribeMap(const Map& map, const RoomProfile& profile, uint64_t seed, int version)
+{
+    MapDescriptor result{profile.mapName,profile.nextMap,map.sky};
+    result.seed = seed;
+    result.profileId = profile.id;
+    result.recipeVersion = version;
+    result.noIntermission = version >= 2;
+    return result;
+}
+
+std::vector<uint8_t> WriteWAD(const Map& m, const MapDescriptor& d)
+{
+    Require(Identifier(d.name) && Identifier(d.destination) && d.name != d.destination, "Invalid map identity or exit destination.");
+    Require((d.sky.empty() || Identifier(d.sky)) && d.sky == m.sky, "Invalid sky texture name.");
+    Require((d.recipeVersion == 1 || d.recipeVersion == 2) && d.recipeVersion == m.recipeVersion &&
+        !d.title.empty() && d.title.size() <= 80 &&
+        d.title.find_first_of("\"\\\r\n") == std::string::npos, "Invalid procedural map metadata.");
+    const auto sky = d.sky.empty() ? std::string{} : " sky1 = \"" + d.sky + "\"\n";
+    const std::vector<std::string> names = {d.name, "TEXTMAP", "ENDMAP", "MAPINFO"};
+    const std::vector<std::string> data = {"", WriteUDMF(m, d.seed,d.recipeVersion), "",
+        "map " + d.name + " \"" + d.title + "\"\n{\n next = \"" + d.destination + "\"\n" + sky +
+        (d.noIntermission ? " nointermission\n" : "") + "}\n"};
     uint64_t end = 12;
     for (const auto& lump : data) end += lump.size();
     Require(end + names.size() * 16 < uint64_t(std::numeric_limits<int32_t>::max()), "WAD exceeds format limits.");

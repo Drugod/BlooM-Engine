@@ -177,11 +177,11 @@ bool RewriteFootprint(Footprint& footprint, std::span<const CellEdit> edits)
     return true;
 }
 
-ArchitecturalRoom GenerateArchitecturalRoom(const RoomProfile& profile, uint64_t seed)
+Footprint GenerateArchitecturalFootprint(uint64_t& seed, ShapeFamily& family)
 {
-    ArchitecturalRoom result;
-    result.family = PickFamily(seed);
-    const auto original = Compose(result.family, seed);
+    Footprint footprint;
+    family = PickFamily(seed);
+    const auto original = Compose(family, seed);
     const int turns = int(NextProceduralRandom(seed) % 4);
     const bool mirror = (NextProceduralRandom(seed) & 1) != 0;
     for (auto [x, y] : original)
@@ -193,14 +193,22 @@ ArchitecturalRoom GenerateArchitecturalRoom(const RoomProfile& profile, uint64_t
             y = x;
             x = nextX;
         }
-        result.footprint.emplace(x, y);
+        footprint.emplace(x, y);
     }
+    return footprint;
+}
 
+ArchitecturalRoom GenerateArchitecturalRoom(const RoomProfile& profile, uint64_t seed)
+{
+    ArchitecturalRoom result;
+    result.footprint = GenerateArchitecturalFootprint(seed,result.family);
     // Independent XY scales vary proportions while each cell remains wider than a player diameter.
     const int cellX = 96 + int(NextProceduralRandom(seed) % 3) * 16;
     const int cellY = 96 + int(NextProceduralRandom(seed) % 3) * 16;
     const auto contour = TraceContour(result.footprint);
     auto& map = result.map;
+    map.navigation = profile.navigation;
+    map.actions = profile.actions;
     map.sectors.push_back({0, profile.height, 176 + int(NextProceduralRandom(seed) % 5) * 8,
         profile.floor, profile.ceiling});
 
@@ -208,7 +216,7 @@ ArchitecturalRoom GenerateArchitecturalRoom(const RoomProfile& profile, uint64_t
     const auto [sx, sy] = *std::next(result.footprint.begin(), result.footprint.size() / 2);
     int exitY = sy + 1;
     while (result.footprint.contains({sx, exitY})) ++exitY;
-    map.things.push_back({sx * cellX + cellX / 2, sy * cellY + cellY / 2, 90, 1});
+    map.things.push_back({sx * cellX + cellX / 2, sy * cellY + cellY / 2, 90, profile.actions.playerStart});
 
     const int count = int(contour.size());
     for (int i = 0; i < count; ++i)
@@ -218,7 +226,7 @@ ArchitecturalRoom GenerateArchitecturalRoom(const RoomProfile& profile, uint64_t
         const bool exit = x == sx && y == exitY && nx == x + 1 && ny == y;
         map.vertices.push_back({x * cellX, y * cellY});
         map.sides.push_back({0, exit ? profile.exitSwitch : profile.wall});
-        map.lines.push_back({i, (i + 1) % count, i, exit ? 243 : 0, exit});
+        map.lines.push_back({i, (i + 1) % count, i, exit ? profile.actions.exit : 0, exit});
         if (!exit)
             result.connections.push_back({{(x + nx) * cellX / 2, (y + ny) * cellY / 2},
                 {y - ny, nx - x}, x == nx ? cellY : cellX, i});

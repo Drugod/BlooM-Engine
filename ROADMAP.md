@@ -2,7 +2,7 @@
 
 ## Estado de autorización
 
-La FASE 1.1 incorpora el proveedor en memoria y fue validada por el usuario. La FASE 1.2.0 adaptó ROOT_L1 a C++ nativo. La FASE 1.2.1 añadió composición arquitectónica paramétrica. La FASE 1.2.2 añadió grafo, pasillos y sectores planos. La FASE 1.2.3 incorpora alturas, escaleras y plataformas. La FASE 1.2.4 incorpora detalles arquitectónicos, ventanas bloqueadas y patios. La FASE 1.2.5 requiere autorización.
+La FASE 1.1 incorpora el proveedor en memoria y fue validada por el usuario. Las fases 1.2.0–1.2.4 añadieron gramáticas, niveles multisector, verticalidad, detalle y patios. La FASE 1.2.4a consolida los contratos de geometría, metadatos, determinismo y planificación tras la auditoría independiente. La FASE 1.2.4b requiere autorización.
 
 Invariantes de todas las fases: UZDoom como base C++; selección original de IWAD y carga de mods; BlooM/BlooM Eternal como mods PK3 dependientes de IWAD; generación posible sin BlooM; catálogo final con prioridades/reemplazos; recursos comerciales fuera de Git; RNG separado; comportamiento tradicional intacto. El cooperativo procedural es objetivo fundamental aunque su habilitación llegue después del prototipo individual.
 
@@ -26,6 +26,7 @@ Invariantes de todas las fases: UZDoom como base C++; selección original de IWA
 | 1.2.2 — Niveles multisector | Grafo, colocación, portales, pasillos y validación física | 256 semillas por tamaño, rutas y ciclos, carga en memoria, transiciones, exportación y regresiones |
 | 1.2.3 — Verticalidad | Cotas por grafo, escaleras y plataformas nativas, compactación de paredes | 256 semillas por tamaño y perfil, ascenso y descenso físicos, rutas reversibles, exportación y hashes anteriores |
 | 1.2.4 — Detalle y exteriores | Reglas geométricas, luz por función, texturas de Doom II, ventanas y patios con cielo | 256 semillas por perfil, rutas conservadas, presupuestos, pruebas físicas, exportación y regresiones |
+| 1.2.4a — Consolidación | Barrido geométrico, altura libre final, descriptor común, perfil del juego, receta v2 y planes explícitos | Réplicas de la auditoría, CI sin IWAD, compilación completa y regresiones de los prototipos y del modo clásico |
 | 3 — Catálogo y perfiles | Contenido efectivo y configuración declarativa mínima aprobada | IWAD sin mods y al menos dos conjuntos de contenido distintos; reemplazos correctos; diagnósticos de clases/materiales ausentes; orden reproducible |
 | 4 — Prefabs | Subconjunto UDMF, conectores, rotaciones limitadas, remapeo y reconstrucción BSP | Sin IDs colisionados ni costuras inválidas; accesibilidad y referencias verificadas; rechazo explícito de funciones no soportadas |
 | 5 — Campañas y persistencia | Varios mapas, nodos manuales, retorno a hub, receta y artefactos persistentes | Transición ida/vuelta; inventario y eventos correctos; cargar tras reiniciar proceso; contenido/versiones incompatibles rechazados; presupuesto de caché definido |

@@ -6,7 +6,7 @@ namespace BloomProc
 bool PrepareSession(const char* iwadAutoname);
 void ResetSession();
 WadHandle FindPreparedMap(const char* name);
-const char* PreparedDestination(const char* name);
+const MapDescriptor* PreparedDescriptor(const char* name);
 bool PrepareTransition(const char* from, const char* to);
 bool RejectUnsupported(const char* operation);
 bool Enabled();

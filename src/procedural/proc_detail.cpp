@@ -3,9 +3,12 @@
 // of uninterrupted wall runs and explicit sight lines. The rules below
 // operate on BlooM's own occupancy and navigation constraints.
 #include "proc_detail.h"
+#include "proc_level.h"
 #include "proc_rng.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <iterator>
 #include <stdexcept>
 
 namespace BloomProc
@@ -43,15 +46,7 @@ struct Rule
 {
     DetailKind kind;
     int floor, ceiling, light, length;
-    const char* trim;
-};
-
-constexpr Rule Inside[] = {
-    {DetailKind::Frame,0,-32,12,2,DetailWalls[1]},
-    {DetailKind::Beam,0,-24,-16,3,DetailWalls[0]},
-    {DetailKind::SteppedCeiling,0,-16,-10,2,DetailWalls[2]},
-    {DetailKind::Platform,16,0,8,2,DetailWalls[3]},
-    {DetailKind::Molding,8,-8,-6,2,DetailWalls[1]},
+    const std::string& trim;
 };
 
 struct WallSite { Cell cell, outward; };
@@ -61,14 +56,16 @@ void ValidateDetailOptions(const DetailOptions& o)
 {
     auto percent = [](int v) { return v >= 0 && v <= 100; };
     if (o.profile < 0 || o.profile > 3 || !percent(o.frequency) || !percent(o.lighting) ||
-        !percent(o.outdoors) || !percent(o.density) || o.sectors < 1 || o.sectors > 1024 ||
-        o.vertices < 4 || o.vertices > 32768 || o.lines < 4 || o.lines > 32768)
+        !percent(o.outdoors) || !percent(o.density) || o.sectors < 1 || o.sectors > GeometryLimits::sectors ||
+        o.vertices < 4 || o.vertices > GeometryLimits::vertices || o.lines < 4 || o.lines > GeometryLimits::lines)
         throw std::runtime_error("Invalid architectural detail configuration.");
 }
 
 ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::set<Cell>>& rooms,
     int exitRoom, const std::vector<std::pair<int,int>>& routes, Grid& occupied,
-    std::set<Edge>& openings, Cell spawn, Edge exit, const DetailOptions& o, uint64_t seed)
+    std::set<Edge>& openings, Cell spawn, Edge exit, const DetailOptions& o, int workCells,
+    const RoomProfile::Palette& palette, uint64_t seed, const std::vector<RoomRole>& roles,
+    const std::vector<std::pair<int,int>>& visualLinks)
 {
     ArchitectureDetails result;
     if (!o.profile) return result;
@@ -76,6 +73,14 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
     auto count = [&](DetailKind kind) { ++result.counts[size_t(kind)]; };
     uint64_t rng = seed ^ 0x144F03EA2177B91CULL;
     auto draw = [&](int bound) { return int(NextProceduralRandom(rng) % unsigned(bound)); };
+    auto materialRng = StageSeed(seed,RandomStage::Materials);
+    const Rule inside[] = {
+        {DetailKind::Frame,0,-32,12,2,palette.frame},
+        {DetailKind::Beam,0,-24,-16,3,palette.column},
+        {DetailKind::SteppedCeiling,0,-16,-10,2,palette.exteriorWall},
+        {DetailKind::Platform,16,0,8,2,palette.step},
+        {DetailKind::Molding,8,-8,-6,2,palette.frame},
+    };
     std::set<Cell> protectedCells{spawn};
     for (const auto& [p,id] : occupied)
         for (const auto d : Directions)
@@ -90,25 +95,12 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
                 if (protectedCells.contains(Move(p,{dx,dy}))) return true;
         return false;
     };
-    // Conservative accounting over emitted grid edges and their endpoints.
-    std::set<Edge> edges;
-    std::set<Cell> vertices;
-    for (auto [cell,id] : occupied)
-        for (const auto d : Directions)
-            if (Owner(occupied,Move(cell,d)) != id)
-            {
-                const auto edge = Boundary(cell,d);
-                edges.insert(edge);
-                vertices.insert(edge.first);
-                vertices.insert(edge.second);
-            }
-    int lineBudget = o.lines-int(edges.size()), vertexBudget = o.vertices-int(vertices.size());
+    int remainingWork = workCells-int(occupied.size());
     int sectorBudget = o.sectors-int(map.sectors.size());
     auto budget = [&](int cells, int sectors)
     {
-        if (lineBudget < 4*cells || vertexBudget < 4*cells || sectorBudget < sectors) return false;
-        lineBudget -= 4*cells;
-        vertexBudget -= 4*cells;
+        if (remainingWork < cells || sectorBudget < sectors) return false;
+        remainingWork -= cells;
         sectorBudget -= sectors;
         return true;
     };
@@ -121,21 +113,25 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
         const auto& room = rooms[id];
         const bool anchor = id == 0 || id == exitRoom;
         auto& base = map.sectors[id];
-        const bool outside = !anchor && room.size() >= 65 &&
-            draw(100) < (8 + 10*o.profile)*o.outdoors/100 &&
+        const auto role = roles.empty() ? RoomRole::Automatic : roles[id];
+        auto outdoorRng = StageSeed(seed,RandomStage::Detail,uint64_t(id));
+        const bool outside = role != RoomRole::Interior && !anchor && room.size() >= 65 &&
+            (role == RoomRole::Courtyard || int(NextProceduralRandom(outdoorRng)%100) < (8 + 10*o.profile)*o.outdoors/100) &&
             std::none_of(routes.begin(),routes.end(),[&](auto link)
             {
                 return (link.first == id && result.courtyardRooms[link.second]) ||
                     (link.second == id && result.courtyardRooms[link.first]);
             });
+        if (!outside && role == RoomRole::Courtyard)
+            throw std::runtime_error("Requested courtyard does not fit this room or its neighbors.");
         if (outside)
         {
             result.courtyardRooms[id] = true;
             base.ceiling += 64 + 16*(id%5);
-            base.ceilingTexture = "F_SKY1";
-            base.floorTexture = "FLAT5_4";
+            base.ceilingTexture = palette.skyFlat;
+            base.floorTexture = palette.exteriorFloor;
             base.light = lighting(base.light,64);
-            result.trim.emplace(id,DetailWalls[2]);
+            result.trim.emplace(id,palette.exteriorWall);
             count(DetailKind::Courtyard);
         }
         else base.light = lighting(base.light, anchor ? 16 : degrees[id] >= 3 ? 4 : -16);
@@ -154,9 +150,13 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
             auto sector = map.sectors[id];
             sector.floor += rule.floor;
             sector.ceiling += rule.ceiling;
-            if (sector.ceiling-sector.floor < (window ? 32 : 64) || !budget(int(patch.size()),1)) return false;
+            const auto& parent = map.sectors[id];
+            const int opening = std::min(sector.ceiling,parent.ceiling)-std::max(sector.floor,parent.floor);
+            if (sector.ceiling-sector.floor < map.navigation.height ||
+                opening < (window ? 32 : map.navigation.minClearance) ||
+                (!window && std::abs(rule.floor) > map.navigation.maxStep) || !budget(int(patch.size()),1)) return false;
             sector.light = lighting(sector.light,rule.light);
-            if (rule.floor > 0) sector.floorTexture = "FLOOR4_8";
+            if (rule.floor > 0) sector.floorTexture = palette.platform;
             const int newId = int(map.sectors.size());
             map.sectors.push_back(std::move(sector));
             result.trim.emplace(newId,rule.trim);
@@ -171,8 +171,9 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
                         if (window) result.windows.insert(edge);
                         else openings.insert(edge);
                     }
-            if (!outside && window && o.outdoors > 0 && draw(100) < o.outdoors/2)
-                map.sectors[newId].ceilingTexture = "F_SKY1";
+            if (!outside && window && o.outdoors > 0 &&
+                int(NextProceduralRandom(materialRng)%100) < o.outdoors/2)
+                map.sectors[newId].ceilingTexture = palette.skyFlat;
             count(rule.kind);
             return true;
         };
@@ -191,7 +192,7 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
                     for (auto cell : {p,other})
                     {
                         occupied.erase(cell);
-                        result.solidFacing.emplace(cell,DetailWalls[0]);
+                        result.solidFacing.emplace(cell,palette.column);
                         count(DetailKind::Column);
                     }
                     --remaining;
@@ -200,14 +201,11 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
             }
         }
 
-        const auto firstRule = size_t(draw(int(std::size(Inside))));
-        for (size_t i = 0; i < std::size(Inside) && roll(); ++i)
+        const auto firstRule = size_t(draw(int(std::size(inside))));
+        for (size_t i = 0; i < std::size(inside) && roll(); ++i)
         {
-            Rule rule = Inside[(firstRule+i)%std::size(Inside)];
-            if (outside)
-            {
-                rule = {DetailKind::ExteriorPlatform,16,0,0,3,DetailWalls[3]};
-            }
+            const Rule rule = outside ? Rule{DetailKind::ExteriorPlatform,16,0,0,3,palette.step} :
+                inside[(firstRule+i)%std::size(inside)];
             const Cell direction = Directions[draw(2)];
             for (Cell p : room)
             {
@@ -245,15 +243,15 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
             {
                 if (!budget(1,0)) continue;
                 occupied.erase(p);
-                result.solidFacing.emplace(p,DetailWalls[1]);
+                result.solidFacing.emplace(p,palette.frame);
                 count(DetailKind::Pilaster);
             }
             else
             {
-                constexpr Rule recesses[] = {
-                    {DetailKind::Niche,8,-24,32,1,DetailWalls[1]},
-                    {DetailKind::Alcove,0,-16,-20,2,DetailWalls[2]},
-                    {DetailKind::Window,40,-24,28,1,DetailWalls[1]},
+                const Rule recesses[] = {
+                    {DetailKind::Niche,8,-24,32,1,palette.frame},
+                    {DetailKind::Alcove,0,-16,-20,2,palette.exteriorWall},
+                    {DetailKind::Window,40,-24,28,1,palette.frame},
                 };
                 // Initializers are kept in wall-role order. An alcove extends
                 // away from the wall, leaving the original route intact.
@@ -278,27 +276,34 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
     // Adjacent room volumes can share a visual opening where they already
     // meet. Narrow, blocked windows are never inserted into the route graph.
     const int sightChance = o.profile*o.frequency*o.density/500;
+    std::set<std::pair<int,int>> outstanding(visualLinks.begin(),visualLinks.end());
     for (auto [cell,id] : occupied)
     {
-        if (id >= int(rooms.size()) || reserved(cell) || draw(100) >= sightChance) continue;
+        if (id >= int(rooms.size()) || reserved(cell)) continue;
+        const bool incidental = draw(100) < sightChance;
+        if (!incidental && outstanding.empty()) continue;
         for (const auto d : Directions)
         {
             const auto neighbor = Move(cell,d);
             const int other = Owner(occupied,neighbor);
             if (other <= id || other >= int(rooms.size()) || reserved(neighbor)) continue;
+            if (!incidental && !outstanding.contains({id,other})) continue;
             const auto& a = map.sectors[id];
             const auto& b = map.sectors[other];
-            if (std::abs(a.floor-b.floor) > 24 ||
+            if (std::abs(a.floor-b.floor) > map.navigation.maxStep ||
                 std::min(a.ceiling,b.ceiling)-std::max(a.floor,b.floor) < 48) continue;
             if (result.windows.insert(Boundary(cell,d)).second)
             {
                 protectedCells.insert(cell);
                 protectedCells.insert(neighbor);
+                outstanding.erase({id,other});
                 count(DetailKind::Window);
             }
             break;
         }
     }
+    if (!outstanding.empty())
+        throw std::runtime_error("Requested visual connection has no safe shared wall.");
     return result;
 }
 }

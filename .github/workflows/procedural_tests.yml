@@ -1,0 +1,21 @@
+name: Procedural core
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  procedural:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Configure without engine dependencies or IWADs
+        run: cmake -S src/procedural/tests -B build-procedural-tests -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-procedural-tests --parallel 2
+      - name: Test
+        run: ctest --test-dir build-procedural-tests --output-on-failure

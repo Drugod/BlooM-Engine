@@ -3,6 +3,7 @@
 #include "proc_grammar.h"
 #include "proc_shapes.h"
 #include <algorithm>
+#include <fstream>
 #include <stdexcept>
 
 namespace BloomProc
@@ -25,10 +26,10 @@ size_t MapProvider::Slot(std::string_view name)
 void MapProvider::Reset() { maps = {}; }
 
 WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout,
-    const LevelOptions& options, LevelStats* stats)
+    const LevelOptions& options, LevelStats* stats, const std::function<void(const Map&,const MapDescriptor&)>& resolve)
 {
     const auto slot = Slot(profile.mapName);
-    if (slot >= maps.size() || maps[slot])
+    if (slot >= maps.size() || maps[slot].bytes)
         throw std::logic_error("Invalid or already published procedural map identity.");
     Map map;
     switch (layout)
@@ -49,14 +50,78 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
         break;
     }
     }
-    auto bytes = std::make_shared<const WadBytes>(WriteWAD(map, profile, seed));
-    maps[slot] = bytes;
+    auto descriptor = DescribeMap(map,profile,seed,layout == RoomLayout::Multisector ? RecipeVersion(options) : 1);
+    if (resolve) resolve(map,descriptor);
+    auto bytes = std::make_shared<const WadBytes>(WriteWAD(map,descriptor));
+    maps[slot] = {bytes,std::move(descriptor)};
     return bytes;
 }
 
 WadHandle MapProvider::Find(std::string_view name) const
 {
     const auto slot = Slot(name);
-    return slot < maps.size() ? maps[slot] : nullptr;
+    return slot < maps.size() ? maps[slot].bytes : nullptr;
+}
+
+const MapDescriptor* MapProvider::Describe(std::string_view name) const
+{
+    const auto slot = Slot(name);
+    return slot < maps.size() && maps[slot].bytes ? &maps[slot].descriptor : nullptr;
+}
+
+void ExportArtifact(const std::filesystem::path& filename, const WadBytes& bytes)
+{
+    namespace fs = std::filesystem;
+    auto path = fs::absolute(filename).lexically_normal().make_preferred();
+#ifdef _WIN32
+    // Keep the staging suffix usable when a versioned filename sits in a deep workspace.
+    const auto& native = path.native();
+    if (!native.starts_with(L"\\\\?\\"))
+        path = native.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + native.substr(2) : L"\\\\?\\" + native;
+#endif
+    const auto verifyExisting = [&]()
+    {
+        if (fs::symlink_status(path).type() == fs::file_type::not_found) return false;
+        if (fs::symlink_status(path).type() != fs::file_type::regular || fs::file_size(path) != bytes.size())
+            throw std::runtime_error("Existing export is not a matching regular file.");
+        std::ifstream input(path,std::ios::binary);
+        std::array<char,4096> block{};
+        for (size_t offset = 0; offset < bytes.size();)
+        {
+            const auto count = std::min(block.size(),bytes.size()-offset);
+            if (!input.read(block.data(),std::streamsize(count)) ||
+                !std::equal(block.begin(),block.begin()+count,bytes.begin()+offset,
+                    [](char a,uint8_t b) { return uint8_t(a) == b; }))
+                throw std::runtime_error("Existing export differs.");
+            offset += count;
+        }
+        if (input.peek() != std::char_traits<char>::eof() || input.bad())
+            throw std::runtime_error("Existing export changed during verification.");
+        return true;
+    };
+    if (verifyExisting()) return;
+    auto lock = path;
+    lock += ".lock";
+    if (!fs::create_directory(lock))
+        throw std::runtime_error("Export is in progress or a previous export left a lock directory.");
+    struct Cleanup
+    {
+        fs::path directory, temp;
+        ~Cleanup()
+        {
+            std::error_code error;
+            fs::remove(temp,error);
+            fs::remove(directory,error);
+        }
+    } cleanup{lock,lock/"artifact"};
+    if (verifyExisting()) return;
+    std::ofstream output(cleanup.temp,std::ios::binary | std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+    output.close();
+    if (!output) throw std::runtime_error("Cannot write generated WAD.");
+    // A hard link exposes complete bytes in one step and never replaces a target.
+    std::error_code error;
+    fs::create_hard_link(cleanup.temp,path,error);
+    if (error && !verifyExisting()) throw std::system_error(error,"Cannot publish WAD without replacing existing data");
 }
 }

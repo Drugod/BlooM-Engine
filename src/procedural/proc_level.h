@@ -22,19 +22,54 @@ struct LevelOptions
     int stepHeight = 16;
     int treadCells = 1, liftCells = 2;
     DetailOptions detail;
+    int recipeVersion = 0; // Automatic: legacy without detail, v2 with detail.
+    int workCells = 100000;
 };
 
-struct LevelTopology
+inline int RecipeVersion(const LevelOptions& options)
+{
+    return options.recipeVersion ? options.recipeVersion : options.detail.profile ? 2 : 1;
+}
+struct ProceduralRecipe
+{
+    uint64_t seed = 0;
+    int version = 1;
+    uint64_t MapSeed(unsigned ordinal) const;
+};
+
+enum class RoomRole { Automatic, Interior, Courtyard };
+
+struct ProgressionPlan
 {
     int rooms = 0;
     int exitRoom = 0;
     std::vector<std::pair<int,int>> links;
+    // Room IDs are stable indices. An empty vector delegates room roles.
+    std::vector<RoomRole> roles;
+};
+
+struct ReservedVolume
+{
+    int x1, y1, x2, y2; // Grid cells, half-open. Reserved through the full vertical span.
+};
+
+struct SpatialPlan
+{
+    std::vector<std::pair<int,int>> slots;
+    std::vector<std::pair<int,int>> visualLinks;
+    std::vector<ReservedVolume> reserved;
+};
+
+struct LevelPlan
+{
+    ProgressionPlan topology;
+    SpatialPlan spatial;
 };
 
 struct GeneratedLevel
 {
     Map map;
-    LevelTopology topology;
+    ProgressionPlan topology;
     // Each graph edge is realized by a portal or by two portals and this corridor sector.
     std::vector<int> corridors;
     int bends = 0;
@@ -54,5 +89,7 @@ struct GeneratedLevel
 
 void ValidateLevelOptions(const LevelOptions& options);
 GeneratedLevel GenerateLevel(const RoomProfile& profile, const LevelOptions& options, uint64_t seed);
+LevelPlan CreateLevelPlan(const LevelOptions& options, uint64_t seed);
+GeneratedLevel RealizeLevelPlan(const RoomProfile& profile, const LevelOptions& options, uint64_t seed, const LevelPlan& plan);
 void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth);
 }

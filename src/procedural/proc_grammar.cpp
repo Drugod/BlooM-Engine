@@ -64,6 +64,8 @@ Map GenerateGrammarRoom(const RoomProfile& profile, uint64_t seed)
 
     const int turns = int(NextProceduralRandom(seed) % 4);
     Map map;
+    map.navigation = profile.navigation;
+    map.actions = profile.actions;
     map.sectors.push_back({0, profile.height, 176 + int(NextProceduralRandom(seed) % 5) * 8,
         profile.floor, profile.ceiling});
 
@@ -74,7 +76,7 @@ Map GenerateGrammarRoom(const RoomProfile& profile, uint64_t seed)
     while (IsRoom(grid, spawnX, exitY)) ++exitY;
     const Point exitEdge{spawnX, exitY};
     const auto [px, py] = Rotate({spawnX * CellSize + CellSize / 2, spawnY * CellSize + CellSize / 2}, turns);
-    map.things.push_back({px, py, (90 + 90 * turns) % 360, 1});
+    map.things.push_back({px, py, (90 + 90 * turns) % 360, profile.actions.playerStart});
 
     const int count = int(contour.size());
     for (int index = 0; index < count; ++index)
@@ -85,7 +87,7 @@ Map GenerateGrammarRoom(const RoomProfile& profile, uint64_t seed)
         const bool exit = current == exitEdge && contour[next] == Point{spawnX + 1, exitY};
         map.vertices.push_back({x, y});
         map.sides.push_back({0, exit ? profile.exitSwitch : profile.wall});
-        map.lines.push_back({index, next, index, exit ? 243 : 0, exit});
+        map.lines.push_back({index, next, index, exit ? profile.actions.exit : 0, exit});
     }
     ValidateRoom(map);
     return map;

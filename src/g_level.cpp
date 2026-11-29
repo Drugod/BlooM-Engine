@@ -1945,6 +1945,7 @@ void FLevelLocals::Init()
 	frozenstate = 0;
 
 	info = FindLevelInfo (MapName.GetChars());
+	const auto* procedural = BloomProc::PreparedDescriptor(MapName.GetChars());
 
 	skyspeed1 = info->skyspeed1;
 	skyspeed2 = info->skyspeed2;
@@ -1952,6 +1953,8 @@ void FLevelLocals::Init()
 	skymistyscale = info->skymistyscale;
 	skytexture1 = TexMan.GetTextureID(info->SkyPic1.GetChars(), ETextureType::Wall, FTextureManager::TEXMAN_Overridable | FTextureManager::TEXMAN_ReturnFirst);
 	skytexture2 = TexMan.GetTextureID(info->SkyPic2.GetChars(), ETextureType::Wall, FTextureManager::TEXMAN_Overridable | FTextureManager::TEXMAN_ReturnFirst);
+	if (procedural && !procedural->sky.empty())
+		skytexture2 = skytexture1 = TexMan.GetTextureID(procedural->sky.c_str(), ETextureType::Wall, FTextureManager::TEXMAN_Overridable | FTextureManager::TEXMAN_ReturnFirst);
 	skymisttexture = TexMan.GetTextureID(info->SkyMistPic.GetChars(), ETextureType::Wall, FTextureManager::TEXMAN_Overridable | FTextureManager::TEXMAN_ReturnFirst);
 	fadeto = info->fadeto;
 	cdtrack = info->cdtrack;
@@ -2006,12 +2009,13 @@ void FLevelLocals::Init()
 	LevelName = info->LookupLevelName();
 	NextMap = info->NextMap;
 	NextSecretMap = info->NextSecretMap;
-	if (const char* destination = BloomProc::PreparedDestination(MapName.GetChars()))
+	if (procedural)
 	{
-		LevelName = "BlooM Engine - Procedural Room";
-		NextMap = destination;
+		LevelName = procedural->title.c_str();
+		NextMap = procedural->destination.c_str();
 		NextSecretMap = "";
-		flags |= LEVEL_NOINTERMISSION;
+		if (procedural->noIntermission) flags |= LEVEL_NOINTERMISSION;
+		else flags &= ~LEVEL_NOINTERMISSION;
 	}
 	F1Pic = info->F1Pic;
 	AuthorName = info->AuthorName;

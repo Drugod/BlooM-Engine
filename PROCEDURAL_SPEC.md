@@ -2,20 +2,28 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.4. El prototipo usa el namespace `BloomProc`.
+Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.4a. El prototipo usa el namespace `BloomProc`.
 
 ## Implementaciones existentes
 
-En FASE 1.2.4, `Jugar-Procedural.bat` inicia diez habitaciones, verticalidad moderada y detalle moderado. Usa `12345 light`, `12345 detail-intense` o `12345 none` para cambiar el perfil de detalle. `flat`, `intense`, `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus recetas anteriores. `-procexport` tras la semilla o tras el modo escribe ambos mapas a medida que se generan en `build-procedural-generated/`.
+En FASE 1.2.4a, `-procclearance` exige la altura común final de cada portal transitable. Se calcula restando el suelo más alto del techo más bajo. Los detalles que incumplan el valor solicitado se descartan. El caso de auditoría con semilla 12345, diez habitaciones, verticalidad 1, detalle 3 y 192 unidades ahora cumple el mínimo. Las ventanas bloqueadas tienen su propia holgura visual.
+
+`-procrecipe 0` selecciona automáticamente v2 con detalle y v1 para los prototipos históricos. `-procrecipe 2` habilita los flujos separados en el modo multisector plano o vertical. `ProceduralRecipe::MapSeed` deriva las semillas de BPR001 y BPR002 por ordinal en v2. La v1 conserva la semilla original y su incremento. `RandomStage` fija dominios estables para mapa, planificación, gramática, colocación, enrutado, verticalidad, detalle, materiales, iluminación e intentos. Las exportaciones v2 se distinguen por `level-v2` y, si hay detalle, `detail-v2`. La reproducibilidad exige repetir versión, perfil, opciones y semillas.
+
+`-procworkcells` limita la ocupación de trabajo a 100.000 celdas por defecto. Los presupuestos de sectores, vértices y líneas se aplican al mapa final, después de la simplificación que corresponda. Sus máximos comunes con el validador son 512, 30.000 y 30.000. Con un perfil de detalle activo, `-procdensity 0` desactiva el detalle geométrico de las salas y permite patios según `-procoutdoors`. El ajuste de iluminación solo cambia los niveles de luz.
+
+La exportación compara archivos preexistentes de tamaño exacto por bloques acotados. Una ruta nueva obtiene un bloqueo exclusivo y publica los bytes completos por un enlace duro que aborta si el destino ya existe. La ejecución en memoria conserva únicamente los bytes y metadatos publicados. La receta v2 comparte cielo e intermisión con el PWAD. Las recetas históricas adoptan en memoria el valor de intermisión de sus PWAD originales, conservando el formato de exportación y sus hashes.
+
+`Jugar-Procedural.bat` usa el runtime de FASE 1.2.4a e inicia diez habitaciones, verticalidad moderada y detalle moderado. Usa `12345 light`, `12345 detail-intense` o `12345 none` para cambiar el perfil de detalle. `flat`, `intense`, `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus recetas anteriores. `-procexport` tras la semilla o tras el modo escribe ambos mapas a medida que se generan en `build-procedural-generated/`.
 
 | Opción de detalle con `-proclevel` | Rango y valor predeterminado |
 |---|---|
 | `-procdetail` | 0 desactivado (predeterminado en CLI), 1 ligero, 2 moderado, 3 intenso |
 | `-procdetailfreq`, `-procdensity` | 0–100, ambos 100. Escalan probabilidad de selección y cantidad de detalles por sala |
 | `-procdetaillight`, `-procoutdoors` | 0–100, ambos 100. Escalan contraste y probabilidad de sectores de cielo |
-| `-procsectorbudget`, `-procvertexbudget`, `-proclinebudget` | Sectores 1–1024 (512), vértices y líneas 4–32768 (16.000 cada uno) con detalle activo |
+| `-procsectorbudget`, `-procvertexbudget`, `-proclinebudget` | Sectores 1–512 (512), vértices y líneas 4–30.000 (16.000 cada uno) |
 
-`DetailOptions` define estos datos tipados. El recuento previo reserva hasta cuatro aristas y vértices por celda editada. Los detalles que excedan esa reserva se omiten. El presupuesto final se comprueba sobre la geometría simplificada. Si ni el mapa base cabe tras los reintentos disponibles, la generación falla con diagnóstico.
+`DetailOptions` define los presupuestos finales tipados. La edición de detalles descuenta celdas del presupuesto de trabajo y sectores del presupuesto de salida. Si la geometría final supera sus límites tras los reintentos disponibles, la generación falla con diagnóstico.
 
 Las paredes de pilares y pilastras ocupan el espacio de celdas retiradas. Los vanos transitables de nichos y zonas laterales requieren 48 unidades de ancho y 64 de altura libre. Las ventanas son líneas de dos caras con hueco visible y bloqueo para el jugador. Pueden abrirse entre salas con muro común o hacia un hueco decorativo, incluso con cielo. Los patios usan `F_SKY1` y cambian de cota de muro y luz según su función. El prototipo comprueba la paleta provisional contra los recursos cargados de Doom II. Las pruebas y exportaciones están en [TESTING.md](TESTING.md).
 
@@ -25,7 +33,7 @@ Los ascensores se llaman con **Usar** frente a la plataforma y completan su cicl
 |---|---|
 | `-procvertical` | 0 plano (predeterminado en CLI), 1 moderado, 2 intenso |
 | `-procrise` | 16–96 unidades de diferencia máxima entre habitaciones conectadas, 64 |
-| `-procclearance` | 64–192 unidades de altura libre mínima, 80. Se respeta además la altura del perfil base |
+| `-procclearance` | 64–192 unidades de altura libre mínima en todo portal transitable, 80. Se respeta además la altura del perfil base |
 | `-procstairs`, `-proclifts` | Pesos relativos de 0–100, 75 y 25. Los desniveles de hasta 24 unidades se resuelven como peldaños |
 | `-procstep` | Altura máxima de peldaño de 12–24 unidades, 16 |
 | `-proctread`, `-procliftdepth` | Profundidad en celdas de 48 unidades, 1–2. Predeterminados 1 y 2 |
@@ -147,7 +155,7 @@ Remapear tags/TIDs/IDs por su significado. No desplazar todos los argumentos num
 
 Identidad de una generación: semilla + versión de algoritmo/generador + perfil normalizado + prefabs + recursos ordenados + parámetros de partida que afecten al mapa. Subflujos independientes para topología, materiales, población y recompensas.
 
-El RNG procedural no comparte ni reinicia `rngseed` o flujos de simulación. Algoritmo y derivación de subsemillas están pendientes de selección; PCG es un candidato, no un contrato ya implementado.
+El RNG procedural usa SplitMix64. La receta v2 deriva las subsemillas mediante dominios e identificadores estables. La simulación conserva su propio `rngseed` y sus flujos.
 
 La red existente sincroniza datos de partida y verifica recursos; se propone añadir receta, versión y hash procedural con barrera de carga. El anfitrión decide el resultado canónico. Generación local verificada y transferencia del artefacto son alternativas por evaluar. Ninguna variante autoriza distribuir activos comerciales. No habilitar procedural cooperativo hasta superar sus pruebas; el cooperativo tradicional permanece disponible.
 
