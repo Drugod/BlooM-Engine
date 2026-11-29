@@ -2,6 +2,12 @@
 
 ## Base auditada
 
+### Núcleo procedural nativo de FASE 1.2.0
+
+`proc_grammar.cpp` aplica la regla raíz `ROOT_L1` sobre una rejilla ortogonal de 5 × 5. Distingue celdas libres, reservadas y de habitación. La unión discreta de celdas elimina las aristas compartidas. El contorno horario resultante admite concavidad, usa un solo sector y exige un circuito cerrado. La semilla selecciona un giro de 90° y la iluminación mediante `proc_rng.h`. La posición, el ángulo de inicio y la línea de salida se transforman juntos.
+
+`proc_map.cpp` valida índices, orientación, intersecciones, altura y posición del jugador antes de escribir UDMF. `MapProvider::Prepare` selecciona la gramática o el rectángulo y entrega el PWAD por el canal de memoria existente. El cargador UDMF y el constructor BSP de UZDoom conservan sus funciones. La siguiente ampliación separará reglas de extensión, ocupación, grafo de transitabilidad y composición multisector según sus necesidades. El prototipo actual no requiere la CSG general. [OBSIDIAN_AUDIT.md](OBSIDIAN_AUDIT.md).
+
 ### Proveedor en memoria de FASE 1.1
 
 `src/procedural/proc_provider.cpp` conserva dos artefactos PWAD inmutables bajo `BPR001` y `BPR002`. `PrepareSession` comprueba colisiones con los recursos y metadatos originales antes de publicar BPR001. `FLevelLocals::ChangeLevel` solicita BPR002 al preparar la salida desde BPR001. Las comprobaciones en `P_CheckMapData` consultan el registro y la apertura en `P_OpenMapData` usa el lector original de WAD anidado con `OpenResourceFileMemory`. La búsqueda nunca publica artefactos.

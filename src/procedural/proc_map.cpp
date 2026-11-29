@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_map.h"
+#include "proc_rng.h"
+#include <algorithm>
 #include <charconv>
 #include <limits>
 #include <locale>
@@ -20,14 +22,6 @@ bool Identifier(const std::string& name)
     for (char c : name)
         if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
     return true;
-}
-// SplitMix64, prototype version 1. Unsigned overflow is intentional and specified.
-uint64_t Next(uint64_t& state)
-{
-    uint64_t z = (state += UINT64_C(0x9e3779b97f4a7c15));
-    z = (z ^ (z >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 27)) * UINT64_C(0x94d049bb133111eb);
-    return z ^ (z >> 31);
 }
 void U32(std::vector<uint8_t>& out, uint32_t value)
 {
@@ -51,7 +45,7 @@ Map GenerateRoom(const RoomProfile& p, uint64_t seed)
     Map m;
     // Clockwise: the sector is on the right (front) of every linedef.
     m.vertices = {{0, 0}, {0, p.depth}, {p.width, p.depth}, {p.width, 0}};
-    m.sectors.push_back({0, p.height, 176 + int(Next(seed) % 5) * 8, p.floor, p.ceiling});
+    m.sectors.push_back({0, p.height, 176 + int(NextProceduralRandom(seed) % 5) * 8, p.floor, p.ceiling});
     for (int i = 0; i < 4; ++i)
     {
         m.lines.push_back({i, (i + 1) % 4, i, i == 1 ? 243 : 0, i == 1});
@@ -64,11 +58,13 @@ Map GenerateRoom(const RoomProfile& p, uint64_t seed)
 
 void ValidateRoom(const Map& m)
 {
-    // Deliberately restricted to the convex single-sector prototype, not a general map validator.
-    Require(m.vertices.size() == 4 && m.lines.size() == 4 && m.sides.size() == 4 &&
-        m.sectors.size() == 1 && m.things.size() == 1, "Expected a four-sided single-sector room.");
+    // Validate a single, simple orthogonal boundary with one sector and one spawn.
+    Require(m.vertices.size() >= 4 && m.vertices.size() <= 256 && m.lines.size() == m.vertices.size() &&
+        m.sides.size() == m.vertices.size() && m.sectors.size() == 1 && m.things.size() == 1,
+        "Expected a single bounded room.");
+    const int count = int(m.vertices.size());
     const auto& sector = m.sectors[0];
-    Require(sector.floor >= -4096 && sector.ceiling <= 4096 && sector.ceiling - sector.floor >= 64,
+    Require(sector.floor >= -4096 && sector.ceiling <= 4096 && int64_t(sector.ceiling) - sector.floor >= 64,
         "Invalid sector headroom.");
     Require(sector.light >= 0 && sector.light <= 255, "Invalid sector light level.");
     Require(Identifier(sector.floorTexture) && Identifier(sector.ceilingTexture), "Invalid flat name.");
@@ -79,21 +75,37 @@ void ValidateRoom(const Map& m)
         spawn.x >= -4096 && spawn.x <= 4096 && spawn.y >= -4096 && spawn.y <= 4096,
         "Invalid player start.");
     int exits = 0;
-    for (int i = 0; i < 4; ++i)
+    int64_t signedArea = 0;
+    bool inside = false;
+    for (int i = 0; i < count; ++i)
     {
         const auto& l = m.lines[i];
-        Require(l.v1 == i && l.v2 == (i + 1) % 4 && l.front == i, "Broken room boundary or sidedef index.");
+        Require(l.v1 == i && l.v2 == (i + 1) % count && l.front == i, "Broken room boundary or sidedef index.");
         Require(m.sides[i].sector == 0 && Identifier(m.sides[i].middle), "Invalid sidedef.");
         const auto& a = m.vertices[l.v1];
         const auto& b = m.vertices[l.v2];
-        const auto& c = m.vertices[(i + 2) % 4];
-        const int64_t dx = b.x - a.x, dy = b.y - a.y;
-        Require(dx * (c.y - b.y) - dy * (c.x - b.x) < 0, "Boundary must be strictly convex and clockwise.");
-        const int64_t cross = dx * (spawn.y - a.y) - dy * (spawn.x - a.x);
-        Require(cross < 0 && cross * cross >= 32 * 32 * (dx * dx + dy * dy), "Player start lacks wall clearance.");
+        const auto& c = m.vertices[(i + 2) % count];
+        Require((a.x == b.x) != (a.y == b.y), "Room walls must be nonzero and orthogonal.");
+        Require((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) >= 0, "Room boundary doubles back.");
+        signedArea += int64_t(a.x) * b.y - int64_t(a.y) * b.x;
+        if (a.x == b.x && a.x > spawn.x && (a.y > spawn.y) != (b.y > spawn.y)) inside = !inside;
+        const int minX = std::min(a.x, b.x), maxX = std::max(a.x, b.x);
+        const int minY = std::min(a.y, b.y), maxY = std::max(a.y, b.y);
+        const int dx = spawn.x - std::clamp(spawn.x, minX, maxX);
+        const int dy = spawn.y - std::clamp(spawn.y, minY, maxY);
+        Require(dx * dx + dy * dy >= 32 * 32, "Player start lacks wall clearance.");
+        for (int j = i + 2; j < count && !(i == 0 && j == count - 1); ++j)
+        {
+            const auto& d = m.vertices[j];
+            const auto& e = m.vertices[(j + 1) % count];
+            // Bounding boxes intersect exactly when these orthogonal segments intersect.
+            Require(maxX < std::min(d.x, e.x) || minX > std::max(d.x, e.x) ||
+                maxY < std::min(d.y, e.y) || minY > std::max(d.y, e.y), "Room walls overlap or cross.");
+        }
         Require((l.special == 0 && !l.playerUse) || (l.special == 243 && l.playerUse), "Unsupported line special.");
         if (l.special == 243) ++exits;
     }
+    Require(inside && signedArea < 0, "Expected an interior player start and clockwise boundary.");
     Require(exits == 1, "Room requires exactly one usable exit.");
 }
 

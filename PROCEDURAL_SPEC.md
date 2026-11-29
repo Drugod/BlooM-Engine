@@ -6,6 +6,16 @@ Contratos de diseño de FASE 0.3 y estado del prototipo de FASES 1.0 y 1.1. Las 
 
 ## Implementación existente de FASE 1.0
 
+En FASE 1.2.0, `-procedural -procgrammar -seed 12345` activa `ROOT_L1` en BPR001 y BPR002. El patrón reserva 12 celdas de habitación de 128 × 128 unidades. Genera un sector ortogonal cóncavo con suelo y techo planos, inicio orientado a la salida y contorno sólido. SplitMix64 elige giro e iluminación con la semilla de cada mapa. El generador predeterminado conserva la habitación rectangular. `-procexport` escribe solo por petición explícita y usa el prefijo `root-l1-v1-` para esta geometría. [OBSIDIAN_AUDIT.md](OBSIDIAN_AUDIT.md).
+
+Desde la raíz del repositorio, con el runtime local de esta fase:
+
+```powershell
+.\build-runtime-phase1.2\uzdoom.exe -iwad wads\Doom2.wad -noautoload -noautoexec -config build-runtime-phase1.2\config\procedural.ini -procedural -procgrammar -seed 12345
+```
+
+La suite C++ valida 64 semillas, los cuatro giros, el área y la concavidad del patrón, la publicación repetible y el rechazo de un contorno que se cruza. La prueba de motor recorrió BPR001 → BPR002 → MAP02 con la gramática. El modo en memoria no produjo WAD en el directorio de prueba. Dos ejecuciones con la misma semilla procedural y distinto `-rngseed` produjeron exportaciones con el mismo SHA-256 por mapa. Los registros locales están en `build-runtime-phase1.2/logs/`.
+
 La FASE 1.1 reutiliza este modelo y los escritores. El lanzamiento actual genera BPR001 en memoria y publica BPR002 al activar la primera salida. BPR002 usa `semilla + 1` con aritmética modular de 64 bits. El segundo interruptor lleva a MAP02. `-procexport` escribe `build-procedural-generated/room-v2-<mapa>-<semilla>.wad`; por defecto no se escribe ningún WAD. Véase [ARCHITECTURE.md](ARCHITECTURE.md) para el recorrido y la propiedad de los lectores.
 
 - `Vertex`, `Linedef`, `Sidedef`, `Sector`, `Thing`, `Map` y `RoomProfile` en `src/procedural/proc_map.h`; modelo sin punteros al nivel activo.

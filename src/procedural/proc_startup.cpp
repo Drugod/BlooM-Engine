@@ -20,6 +20,8 @@ FARG(seed, "Play", "Seed for -procedural only (default 12345)", "12345",
     "Unsigned decimal 64-bit seed. Independent of the simulation option -rngseed.");
 FARG(procexport, "Play", "Export each generated map as a PWAD", "",
     "Opt in to WAD export in build-procedural-generated. Maps still load from memory.");
+FARG(procgrammar, "Play", "Use the native ROOT_L1 grammar with -procedural", "",
+    "Generate concave UDMF rooms from a grid rule instead of the rectangular prototype.");
 
 namespace BloomProc
 {
@@ -31,6 +33,7 @@ MapProvider Provider;
 uint64_t SessionSeed = 0;
 bool Export = false;
 bool Active = false;
+RoomLayout Layout = RoomLayout::Rectangle;
 
 std::string SimulationRngState()
 {
@@ -44,7 +47,8 @@ void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const auto path = folder / ("room-v2-" + profile.mapName + "-" + std::to_string(seed) + ".wad");
+    const std::string prefix = Layout == RoomLayout::RootGrammar ? "root-l1-v1-" : "room-v2-";
+    const auto path = folder / (prefix + profile.mapName + "-" + std::to_string(seed) + ".wad");
     if (std::filesystem::exists(path))
     {
         std::ifstream input(path, std::ios::binary);
@@ -68,13 +72,14 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     const auto before = SimulationRngState();
     // Commit only after verification and optional export succeed.
     auto candidate = Provider;
-    const auto bytes = candidate.Prepare(profile, seed);
+    const auto bytes = candidate.Prepare(profile, seed, Layout);
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
     if (Export) ExportWad(profile, seed, *bytes);
     Provider = std::move(candidate);
     Printf("BlooM procedural: published %s in memory, seed %s, %zu bytes; simulation RNG unchanged.\n",
         profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
+    if (Layout == RoomLayout::RootGrammar) Printf("BlooM procedural: native ROOT_L1 grammar.\n");
 }
 }
 
@@ -108,6 +113,7 @@ bool PrepareSession(const char* iwadAutoname)
         if (Args->CheckParm(FArg_seed) && !value) throw std::runtime_error("-seed requires a value.");
         SessionSeed = ParseSeed(value ? value : "12345");
         Export = Args->CheckParm(FArg_procexport) != 0;
+        Layout = Args->CheckParm(FArg_procgrammar) ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         for (const auto& material : {Profile.wall, Profile.exitSwitch})
             if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())
                 throw std::runtime_error("Missing wall texture " + material);
