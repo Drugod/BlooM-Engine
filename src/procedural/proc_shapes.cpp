@@ -177,10 +177,11 @@ bool RewriteFootprint(Footprint& footprint, std::span<const CellEdit> edits)
     return true;
 }
 
-Footprint GenerateArchitecturalFootprint(uint64_t& seed, ShapeFamily& family)
+Footprint GenerateArchitecturalFootprint(uint64_t& seed, ShapeFamily& family, ShapeFamily preferred)
 {
     Footprint footprint;
     family = PickFamily(seed);
+    if (preferred != ShapeFamily::Count) family = preferred;
     const auto original = Compose(family, seed);
     const int turns = int(NextProceduralRandom(seed) % 4);
     const bool mirror = (NextProceduralRandom(seed) & 1) != 0;

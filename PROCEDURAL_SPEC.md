@@ -2,9 +2,22 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.4a. El prototipo usa el namespace `BloomProc`.
+Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.4b. El prototipo usa el namespace `BloomProc`.
 
 ## Implementaciones existentes
+
+En FASE 1.2.4b, `-procedural -procdirector -seed 12345` activa el Director con diez salas, verticalidad moderada, detalle ligero y receta v2. En el BAT se elige con `12345 director`. `-procrooms` admite de 6 a 20. `-procexport` escribe los PWAD con prefijo `director-v1`, una huella de las opciones y la semilla efectiva. Los modos anteriores siguen disponibles.
+
+| Opción del Director | Valores predeterminados |
+|---|---|
+| `-procpatterns` | `20,16,24,12,16,12` para circuito, hub, ramificación, interconexión, atajo y arena |
+| `-procpreferences` | `3,3,2,1,4,3,2` para umbrales, luz, exteriores, reservas de secretos, retorno, hitos y vistas |
+| `-procdesignlinks` | `45` por ciento para enlaces adicionales y propuestas de vista |
+| `-procdesigncandidates` | `3` candidatos de planificación. Rango 1–8 |
+
+Los pesos son enteros de 0 a 100. Los patrones amplían la progresión base según las relaciones que admite el plano. La validación exige que el inicio alcance el objetivo antes de abrir las puertas, que la salida esté bloqueada y visible desde el hub, y que el atajo reduzca el retorno al mismo hub por otro acceso. El ahorro se mide en unidades de mapa sobre rutas entre centros de celdas. El perfil de Doom II usa `Door_Open` para abrir de forma persistente los dos umbrales desde el interruptor del objetivo y `Exit_Normal` para salir. Las dos puertas tienen materiales diferentes.
+
+Los roles abarcan inicio, salida, distribuidor, hub, hito, exploración, objetivo, transición, arena, descanso, recompensa, secreto, patio exterior y atajo. Las arenas y los espacios de descanso o transición mantienen su superficie libre de detalles invasivos. Las reservas de ritmo y secretos son arquitectónicas. El sistema de encuentros, recompensas jugables y secretos activables pertenece al alcance posterior.
 
 En FASE 1.2.4a, `-procclearance` exige la altura común final de cada portal transitable. Se calcula restando el suelo más alto del techo más bajo. Los detalles que incumplan el valor solicitado se descartan. El caso de auditoría con semilla 12345, diez habitaciones, verticalidad 1, detalle 3 y 192 unidades ahora cumple el mínimo. Las ventanas bloqueadas tienen su propia holgura visual.
 
@@ -14,7 +27,7 @@ En FASE 1.2.4a, `-procclearance` exige la altura común final de cada portal tra
 
 La exportación compara archivos preexistentes de tamaño exacto por bloques acotados. Una ruta nueva obtiene un bloqueo exclusivo y publica los bytes completos por un enlace duro que aborta si el destino ya existe. La ejecución en memoria conserva únicamente los bytes y metadatos publicados. La receta v2 comparte cielo e intermisión con el PWAD. Las recetas históricas adoptan en memoria el valor de intermisión de sus PWAD originales, conservando el formato de exportación y sus hashes.
 
-`Jugar-Procedural.bat` usa el runtime de FASE 1.2.4a e inicia diez habitaciones, verticalidad moderada y detalle moderado. Usa `12345 light`, `12345 detail-intense` o `12345 none` para cambiar el perfil de detalle. `flat`, `intense`, `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus recetas anteriores. `-procexport` tras la semilla o tras el modo escribe ambos mapas a medida que se generan en `build-procedural-generated/`.
+`Jugar-Procedural.bat` inicia diez habitaciones, verticalidad moderada y detalle moderado. Usa `12345 light`, `12345 detail-intense` o `12345 none` para cambiar el perfil de detalle. `flat`, `intense`, `small`, `large`, `shapes`, `root` y `rectangle` mantienen sus recetas anteriores. `-procexport` tras la semilla o tras el modo escribe ambos mapas a medida que se generan en `build-procedural-generated/`.
 
 | Opción de detalle con `-proclevel` | Rango y valor predeterminado |
 |---|---|

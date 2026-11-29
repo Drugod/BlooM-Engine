@@ -498,6 +498,94 @@ static void TestAudit(const BloomProc::RoomProfile& profile)
     Check(accepted == 0,"Audit regressions failed");
 }
 
+static void TestDirector(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    LevelOptions options;
+    options.detail.profile = 1;
+    options.verticality = 1;
+    DirectorOptions settings;
+    std::set<std::vector<uint8_t>> examples;
+    int viewSectors = 0;
+    for (int rooms : {6,10,20})
+        for (uint64_t seed = 0; seed < 16; ++seed)
+        {
+            options.rooms = rooms;
+            DesignReport report;
+            GeneratedLevel level;
+            try { level = GenerateDirectedLevel(profile,options,settings,seed,&report); }
+            catch (const std::runtime_error& error)
+            {
+                throw std::runtime_error("Director corpus "+std::to_string(rooms)+" rooms; seed "+
+                    std::to_string(seed)+": "+error.what());
+            }
+            Check(report.detour > report.shortcut && report.candidates >= 1 &&
+                report.candidates <= settings.candidates && level.topology.rooms == rooms,
+                "Director failed the realized progression.");
+            Check(level.topology.roles[1] == RoomRole::Hub && level.topology.roles[2] == RoomRole::Objective &&
+                level.topology.roles[5] == RoomRole::Arena && level.map.sectors[1].ceiling > level.map.sectors[0].ceiling,
+                "Director failed to realize the room roles.");
+            viewSectors += report.sightlines;
+            const auto wad = WriteWAD(level.map,profile,12345);
+            Check(examples.insert(wad).second,"Director produced identical geometry for distinct corpus entries.");
+            if (seed%5 == 0)
+                Check(wad == WriteWAD(GenerateDirectedLevel(profile,options,settings,seed).map,profile,12345),
+                    "Director output is not deterministic.");
+        }
+    // A public explicit plan permits validating mutations to geometry and actions.
+    options.rooms = 6;
+    options.recipeVersion = 2;
+    settings.extraLinkChance = 0;
+    const auto plan = PlanDesign(options,settings,12345);
+    const auto level = RealizeLevelPlan(profile,options,12345,plan);
+    const auto report = ValidateDesign(plan,level);
+    auto missing = level;
+    for (auto& line : missing.map.lines)
+        if (line.special == missing.map.actions.openDoor) line.special = 0;
+    Reject([&] { ValidateDesign(plan,missing); });
+    auto unreserved = level;
+    const auto occupied = unreserved.designCells.begin()->first;
+    unreserved.reserved.push_back({occupied.first,occupied.second,occupied.first+1,occupied.second+1});
+    Reject([&] { ValidateDesign(plan,unreserved); });
+    auto wrongPlan = plan;
+    wrongPlan.topology.links.pop_back();
+    Reject([&] { ValidateDesign(wrongPlan,level); });
+    settings.preferences.fill(0);
+    Check(EvaluateDesign(plan,level,report,settings) == 0,"Disabled preferences still affect quality.");
+    settings.weights.fill(0);
+    Reject([&] { PlanDesign(options,settings,12345); });
+    Check(viewSectors > 0,"No independent sightline survived the Director corpus.");
+    auto unobstructed = options;
+    unobstructed.verticality = 0;
+    unobstructed.detail.profile = 0;
+    DesignReport flat;
+    GenerateDirectedLevel(profile,unobstructed,{},12345,&flat);
+    Check(flat.shortcut < flat.detour,"Flat Director without detail did not preserve progression.");
+    std::cout << "Director: " << examples.size() << " distinct realized levels; locked objective and exit audit; "
+        << viewSectors << " candidates with extra sealed views.\n";
+}
+
+static void PrintGateProbes(const BloomProc::GeneratedLevel& level)
+{
+    const auto& map = level.map;
+    std::cout << level.objectiveApproach.x << ' ' << level.objectiveApproach.y << '\n';
+    std::set<int> printed;
+    for (const auto& line : map.lines)
+    {
+        if (line.back < 0) continue;
+        const int a = map.sides[line.front].sector, b = map.sides[line.back].sector;
+        const int door = a == 1 && map.sectors[b].closedDoor ? b : b == 1 && map.sectors[a].closedDoor ? a : -1;
+        if (door < 0 || !printed.insert(door).second) continue;
+        const auto p = map.vertices[line.v1], q = map.vertices[line.v2];
+        const bool horizontal = p.y == q.y;
+        const int direction = ((horizontal ? p.x < q.x : p.y > q.y) == (a == 1)) ? 1 : -1;
+        std::cout << (horizontal ? (p.x+q.x)/2 : p.x-direction*24) << ' '
+            << (horizontal ? p.y-direction*24 : (p.y+q.y)/2) << ' ' << (horizontal ? p.y : p.x) << ' '
+            << direction << ' ' << (horizontal ? 'Y' : 'X') << '\n';
+    }
+    Check(printed.size() == 2,"Expected two separate door faces on the hub.");
+}
+
 static void TestPublicationAndPlans(const BloomProc::RoomProfile& profile)
 {
     using namespace BloomProc;
@@ -612,7 +700,7 @@ int main(int argc, char** argv)
     try
     {
         const RoomProfile p = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", "BPR001", "MAP02",
-            {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1"}};
+            {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1","BIGDOOR2","BIGDOOR7"}};
         if (argc == 3 && std::string_view(argv[1]) == "--exits")
         {
             LevelOptions options;
@@ -625,6 +713,24 @@ int main(int argc, char** argv)
             return 0;
         }
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        if (command == "--director-tests") { TestDirector(p); return 0; }
+        if (command == "--director" || command == "--director-probe")
+        {
+            LevelOptions options;
+            options.detail.profile = 1;
+            options.verticality = 1;
+            if (argc > 3) options.rooms = int(ParseSeed(argv[3]));
+            const uint64_t seed = argc > 2 ? ParseSeed(argv[2]) : 12345;
+            for (unsigned ordinal : {0,1})
+            {
+                DesignReport design;
+                const auto level = GenerateDirectedLevel(p,options,{},ProceduralRecipe{seed,2}.MapSeed(ordinal),&design);
+                if (command == "--director-probe") { PrintGateProbes(level); return 0; }
+                std::cout << design.objective.x << ' ' << design.objective.y << ' ' << level.exitApproach.x << ' '
+                    << level.exitApproach.y << ' ' << design.detour << ' ' << design.shortcut << '\n';
+            }
+            return 0;
+        }
         if (command == "--audit") { TestAudit(p); return 0; }
         if ((argc == 4 && command == "--vertical-exits") || (argc == 5 && command == "--detail-exits"))
         {
@@ -649,6 +755,7 @@ int main(int argc, char** argv)
         TestDetails(p);
         TestAudit(p);
         TestPublicationAndPlans(p);
+        TestDirector(p);
         auto m = GenerateRoom(p, 12345);
         const auto a = WriteWAD(m, p, 12345);
         Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");

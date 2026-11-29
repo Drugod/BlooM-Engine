@@ -2,7 +2,7 @@
 
 ## Interpretación
 
-Los riesgos de diseño se registran aparte de los fallos reproducidos. «Verificado» indica lectura de código o ejecución con evidencia. La autorización actual cubre la FASE 1.2.4a.
+Los riesgos de diseño se registran aparte de los fallos reproducidos. «Verificado» indica lectura de código o ejecución con evidencia. La autorización actual cubre la FASE 1.2.4b.
 
 BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Esta dependencia de contenido no debe trasladarse al núcleo de BlooM Engine. El futuro catálogo usará los recursos finales cargados y respetará reemplazos. La habitación básica con Doom II sin BlooM está implementada; el catálogo general no.
 
@@ -20,6 +20,8 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
 | K08 | Captura automática fallida en Doom II; posteriormente hubo captura de BlooM MAP01; Escape detuvo control visual | Mantener separado lo visto, lo registrado y lo confirmado por el usuario |
 
 ## Riesgos arquitectónicos
+
+El Director usa una rejilla ampliada y el enrutador ortogonal. Puede rechazar combinaciones de pesos, relaciones o roles que no admitan una expansión válida dentro de su presupuesto. Las vistas independientes requieren vanos rectos. El atajo se mide sobre centros de celdas y la comprobación de línea de visión usa un rayo a la altura de los ojos. La colocación de encuentros y la progresión general por llaves siguen pendientes.
 
 La auditoría de FASE 1.2.4a reprodujo siete defectos visibles en el escritor o la altura de los portales. La regresión los cubre desde el modelo hasta el PWAD. El validador actual cubre geometría ortogonal y un volumen de suelo a techo por coordenada XY. El perfil experimental declara la envolvente del jugador de Doom II y comprueba materiales cargados. La resolución de capacidades de clases reemplazadas por otros mods queda pendiente.
 

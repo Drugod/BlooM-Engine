@@ -8,7 +8,7 @@ if not exist "wads\Doom2.wad" (
   pause
   exit /b 1
 )
-set "BLOOM_RUNTIME=build-runtime-phase1.2.4a"
+set "BLOOM_RUNTIME=build-runtime-phase1.2.4b"
 if not exist "%BLOOM_RUNTIME%\uzdoom.exe" (
   echo Falta el runtime %BLOOM_RUNTIME%.
   pause
@@ -16,6 +16,7 @@ if not exist "%BLOOM_RUNTIME%\uzdoom.exe" (
 )
 set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 2"
 set "BLOOM_EXPORT="
+if /i "%~2"=="director" set "BLOOM_LAYOUT=-procdirector"
 if /i "%~2"=="none" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1"
 if /i "%~2"=="light" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 1"
 if /i "%~2"=="detail-intense" set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 3"

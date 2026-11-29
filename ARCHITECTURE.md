@@ -2,6 +2,14 @@
 
 ## Base auditada
 
+### Level Design Director de FASE 1.2.4b
+
+`proc_director.cpp` construye un grafo de progresión, lo embebe en `SpatialPlan` y amplía el grafo con reglas ponderadas. Las reglas añaden ramas, distribuidores, ciclos, enlaces entre recorridos, atajos y arenas con varios accesos. Los roles determinan la familia de planta, escala, alturas, iluminación y tratamiento del detalle antes de emitir UDMF. La realización utiliza las plantas y el enrutador existentes con una rejilla ampliada para este modo.
+
+`ProgressionGate` describe el núcleo obligatorio del mapa de aceptación. `RealizeLevelPlan` materializa dos sectores de puerta y un interruptor etiquetado. `ValidateDesign` recorre las celdas usando las líneas emitidas, compara las rutas con las puertas cerradas y abiertas, comprueba el alcance del interruptor y verifica una línea de visión hacia el umbral de salida. Una vista independiente puede enlazar dos salas por un vano sellado con ventanas en ambos extremos. Su rayo se valida a la altura de los ojos.
+
+`EvaluateDesign` aplica preferencias ponderadas a umbrales, contraste de luz, patios, reservas para secretos, ahorro de retorno, volumen del espacio central y vistas. Solo se puntúan candidatos que cumplieron la intención obligatoria. Cuando una vista opcional impide materializar un candidato, se permite una variante del mismo plano sin esa vista. Los planes explícitos conservan las vistas que se les solicitaron como restricciones.
+
 ### Consolidación de FASE 1.2.4a
 
 `ProgressionPlan` describe habitaciones identificadas por índices estables, roles, destino y enlaces transitables. `SpatialPlan` aporta ranuras, relaciones visuales y volúmenes reservados. `GeneratedLevel` conserva la realización UDMF y su grafo físico. `CreateLevelPlan` produce la planificación actual y `RealizeLevelPlan` admite un plan explícito con receta v2. Los errores identifican restricciones como falta de muro común, imposibilidad de encajar un patio, invasión de una reserva o imposibilidad de enrutado. Las reservas usan coordenadas de rejilla y abarcan toda la altura.

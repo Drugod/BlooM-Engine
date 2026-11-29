@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Run from the repository root after staging the local phase runtime and C++ test executable.
-param([switch]$ClassicOnly, [switch]$SkipClassic)
+param([switch]$ClassicOnly, [switch]$SkipClassic, [string]$RuntimeDirectory = 'build-runtime-phase1.2.4a')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path .).Path
-$rt = Join-Path $root 'build-runtime-phase1.2.4a'
+$rt = Join-Path $root $RuntimeDirectory
 $exe = Join-Path $rt 'uzdoom.exe'
 $tests = Join-Path $root 'build-procedural-tests/Release/bloom_proc_tests.exe'
 foreach ($folder in 'config','saves','logs','memory','legacy','export-a','export-b','examples') {
@@ -15,7 +15,7 @@ foreach ($file in $exe,$tests,(Join-Path $root 'wads/Doom2.wad'),(Join-Path $roo
 function Run-Case($label, $work, $extra, $commands, $markers, $iwad = 'Doom2.wad')
 {
     $cfg = Join-Path $rt "$label.cfg"
-    "set cl_blockcheats 0; set disableautosave 1; $commands" | Set-Content $cfg -Encoding ASCII
+    "set cl_blockcheats 0; set disableautosave 1; set use_mouse 0; set m_yaw 0; $commands" | Set-Content $cfg -Encoding ASCII
     $out = Join-Path $rt "logs/$label.stdout.log"
     $err = Join-Path $rt "logs/$label.stderr.log"
     $argsLine = "-iwad `"$root/wads/$iwad`" -noautoload -noautoexec -config `"$rt/config/$label.ini`" -savedir `"$rt/saves`" -stdout $extra +exec `"$cfg`""

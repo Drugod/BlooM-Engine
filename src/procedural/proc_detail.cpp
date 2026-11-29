@@ -63,7 +63,7 @@ void ValidateDetailOptions(const DetailOptions& o)
 
 ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::set<Cell>>& rooms,
     int exitRoom, const std::vector<std::pair<int,int>>& routes, Grid& occupied,
-    std::set<Edge>& openings, Cell spawn, Edge exit, const DetailOptions& o, int workCells,
+    std::set<Edge>& openings, Cell spawn, Edge exit, std::optional<Edge> objective, const DetailOptions& o, int workCells,
     const RoomProfile::Palette& palette, uint64_t seed, const std::vector<RoomRole>& roles,
     const std::vector<std::pair<int,int>>& visualLinks)
 {
@@ -86,7 +86,7 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
         for (const auto d : Directions)
         {
             const auto edge = Boundary(p,d);
-            if (edge == exit || openings.contains(edge)) protectedCells.insert(p);
+            if (edge == exit || edge == objective || openings.contains(edge)) protectedCells.insert(p);
         }
     auto reserved = [&](Cell p)
     {
@@ -115,7 +115,7 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
         auto& base = map.sectors[id];
         const auto role = roles.empty() ? RoomRole::Automatic : roles[id];
         auto outdoorRng = StageSeed(seed,RandomStage::Detail,uint64_t(id));
-        const bool outside = role != RoomRole::Interior && !anchor && room.size() >= 65 &&
+        const bool outside = (role == RoomRole::Automatic || role == RoomRole::Courtyard) && !anchor && room.size() >= 65 &&
             (role == RoomRole::Courtyard || int(NextProceduralRandom(outdoorRng)%100) < (8 + 10*o.profile)*o.outdoors/100) &&
             std::none_of(routes.begin(),routes.end(),[&](auto link)
             {
@@ -135,6 +135,7 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
             count(DetailKind::Courtyard);
         }
         else base.light = lighting(base.light, anchor ? 16 : degrees[id] >= 3 ? 4 : -16);
+        if (role == RoomRole::Arena || role == RoomRole::Rest || role == RoomRole::Transition) continue;
 
         auto clearCore = [&](Cell cell)
         {

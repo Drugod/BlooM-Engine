@@ -20,7 +20,13 @@ struct Linedef
     bool visual = false;  // Two-sided sight line with an impassable boundary.
 };
 struct Sidedef { int sector; std::string middle, upper, lower; int offsetX = 0; };
-struct Sector { int floor, ceiling, light; std::string floorTexture, ceilingTexture; int tag = 0; };
+struct Sector
+{
+    int floor, ceiling, light;
+    std::string floorTexture, ceilingTexture;
+    int tag = 0;
+    bool closedDoor = false; // ceiling is the validated height after opening.
+};
 struct Thing { int x, y, angle, type; };
 struct Navigation
 {
@@ -30,6 +36,7 @@ struct Navigation
 struct MapActions
 {
     int playerStart = 1, exit = 243, lift = 206, liftSpeed = 32, liftWait = 105;
+    int openDoor = 11, doorSpeed = 32;
 };
 struct GeometryLimits
 {
@@ -65,6 +72,7 @@ struct RoomProfile
     struct Palette
     {
         std::string column, frame, exteriorWall, step, platform, exteriorFloor, skyFlat, sky;
+        std::string door, exitDoor;
     } palette;
     Navigation navigation;
     MapActions actions;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_startup.h"
+#include "proc_rng.h"
 #include "m_argv.h"
 #include "filesystem.h"
 #include "texturemanager.h"
@@ -25,6 +26,11 @@ FARG(procgrammar, "Play", "Use the native ROOT_L1 grammar with -procedural", "",
 FARG(procshapes, "Play", "Compose architectural footprints with -procedural", "",
     "Use weighted rules, variable dimensions, rotations and mirroring.");
 FARG(proclevel, "Play", "Generate a native multisector level with -procedural", "", "Connect rooms and corridors in memory.");
+FARG(procdirector, "Play", "Plan progression before generating architecture", "", "Generate a native Director level with -procedural (6 to 20 rooms).");
+FARG(procpatterns, "Play", "Director pattern weights", "", "Six comma-separated weights for circuit, hub, branch, interconnected, shortcut and arena.");
+FARG(procpreferences, "Play", "Director quality weights", "", "Seven comma-separated weights for thresholds, light, outdoors, secrets, return, landmarks and views.");
+FARG(procdesignlinks, "Play", "Director extra link chance", "45", "0 to 100 percent.");
+FARG(procdesigncandidates, "Play", "Director candidate budget", "3", "1 to 8 candidates.");
 FARG(procrooms, "Play", "Procedural room count", "10", "5 to 20 rooms.");
 FARG(procroomsize, "Play", "Procedural room size", "2", "Scale profile from 1 to 3.");
 FARG(procwidth, "Play", "Procedural corridor width", "2", "2 to 3 cells of 48 units.");
@@ -57,7 +63,7 @@ namespace
 const char* FinalMap = "MAP02";
 const RoomProfile Profile = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM",
     MapProvider::First, MapProvider::Second,
-    {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1"},
+    {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1","BIGDOOR2","BIGDOOR7"},
     {16,56,24,64}, {1,243,206,32,105}, "doom2"};
 MapProvider Provider;
 ProceduralRecipe Recipe;
@@ -65,6 +71,7 @@ bool Export = false;
 bool Active = false;
 RoomLayout Layout = RoomLayout::Rectangle;
 LevelOptions Options;
+DirectorOptions Director;
 
 int ReadOption(const FArg& option, const char* name, int fallback, int maximum)
 {
@@ -74,6 +81,25 @@ int ReadOption(const FArg& option, const char* name, int fallback, int maximum)
     const auto number = ParseSeed(value);
     if (number > unsigned(maximum)) throw std::runtime_error(std::string("Value out of range for ") + name);
     return int(number);
+}
+
+template<size_t N>
+void ReadWeights(const FArg& option, std::array<int,N>& weights)
+{
+    if (!Args->CheckParm(option)) return;
+    const char* value = Args->CheckValue(option);
+    if (!value) throw std::runtime_error("Missing Director weights.");
+    std::string_view text(value);
+    for (size_t i = 0; i < N; ++i)
+    {
+        const auto end = text.find(',');
+        if ((end == std::string_view::npos) != (i+1 == N))
+            throw std::runtime_error("Wrong number of comma-separated Director weights.");
+        const auto number = ParseSeed(std::string(text.substr(0,end)));
+        if (number > 100) throw std::runtime_error("Director weights must be between 0 and 100.");
+        weights[i] = int(number);
+        if (end != std::string_view::npos) text.remove_prefix(end+1);
+    }
 }
 
 std::string SimulationRngState()
@@ -88,13 +114,32 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const std::string prefix = Layout == RoomLayout::Multisector ?
+    const bool directed = Layout == RoomLayout::Director;
+    const bool level = Layout == RoomLayout::Multisector;
+    if (directed)
+    {
+        uint64_t key = 1;
+        const auto& o = Options;
+        const auto& d = o.detail;
+        for (int value : {o.rooms,o.roomSize,o.corridorWidth,o.separation,o.verticality,o.maxRise,o.clearance,
+            o.stairWeight,o.liftWeight,o.stepHeight,o.treadCells,o.liftCells,o.workCells,d.profile,d.frequency,
+            d.lighting,d.outdoors,d.density,d.sectors,d.vertices,d.lines,Director.candidates,Director.extraLinkChance})
+            key = StageSeed(key,RandomStage::Planning,value);
+        for (int value : Director.weights) key = StageSeed(key,RandomStage::Planning,value);
+        for (int value : Director.preferences) key = StageSeed(key,RandomStage::Planning,value);
+        const auto path = folder / ("director-v1-"+std::to_string(key)+"-"+descriptor.name+"-"+
+            std::to_string(descriptor.seed)+".wad");
+        ExportArtifact(path,bytes);
+        Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
+        return;
+    }
+    const std::string prefix = level ?
         "level-v" + std::to_string(descriptor.recipeVersion) + "-r" + std::to_string(Options.rooms) + "-s" + std::to_string(Options.roomSize) +
         "-w" + std::to_string(Options.corridorWidth) + "-d" + std::to_string(Options.separation) +
         "-b" + std::to_string(Options.branchChance) + "-l" + std::to_string(Options.loopChance) + "-" :
         Layout == RoomLayout::Architectural ? "shapes-v1-" :
         Layout == RoomLayout::RootGrammar ? "root-l1-v1-" : "room-v2-";
-    const auto vertical = Layout == RoomLayout::Multisector && Options.verticality ?
+    const auto vertical = level && Options.verticality ?
         "v" + std::to_string(Options.verticality) + "-h" + std::to_string(Options.maxRise) +
         "-c" + std::to_string(Options.clearance) + "-st" + std::to_string(Options.stairWeight) +
         "-lf" + std::to_string(Options.liftWeight) + "-p" + std::to_string(Options.stepHeight) +
@@ -148,7 +193,7 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     auto candidate = Provider;
     LevelStats stats{};
     const auto start = std::chrono::steady_clock::now();
-    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources);
+    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
@@ -158,7 +203,11 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
     if (Layout == RoomLayout::RootGrammar) Printf("BlooM procedural: native ROOT_L1 grammar.\n");
     if (Layout == RoomLayout::Architectural) Printf("BlooM procedural: native architectural grammar.\n");
-    if (Layout == RoomLayout::Multisector)
+    if (Layout == RoomLayout::Director)
+        Printf("BlooM Director: detour %d, shortcut %d, score %d, valid candidates %d, sightlines %d. View: %d %d. Objective: %d %d\n",
+            stats.design.detour,stats.design.shortcut,stats.design.score,stats.design.candidates,
+            stats.design.sightlines,stats.design.view.x,stats.design.view.y,stats.design.objective.x,stats.design.objective.y);
+    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director)
     {
         Printf("BlooM procedural: %d rooms, %d connections, %d sectors, %d linedefs, %d bends, %d direct, %d attempts, %.2f ms. Exit approach: %d %d\n",
             stats.rooms, stats.connections, stats.sectors, stats.lines, stats.bends, stats.direct, stats.attempts,
@@ -210,12 +259,24 @@ bool PrepareSession(const char* iwadAutoname)
         const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
         const bool multisector = Args->CheckParm(FArg_proclevel) != 0;
-        if (int(rootGrammar) + int(architecture) + int(multisector) > 1)
+        const bool directed = Args->CheckParm(FArg_procdirector) != 0;
+        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) > 1)
             throw std::runtime_error("Choose one procedural layout.");
-        Layout = multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
+        Layout = directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
             rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         Options = {};
-        if (multisector)
+        Director = {};
+        if (directed)
+        {
+            Options.recipeVersion = 2;
+            Options.verticality = 1;
+            Options.detail.profile = 1;
+            ReadWeights(FArg_procpatterns,Director.weights);
+            ReadWeights(FArg_procpreferences,Director.preferences);
+            Director.extraLinkChance = ReadOption(FArg_procdesignlinks,"-procdesignlinks",Director.extraLinkChance,100);
+            Director.candidates = ReadOption(FArg_procdesigncandidates,"-procdesigncandidates",Director.candidates,8);
+        }
+        if (multisector || directed)
         {
             Options.rooms = ReadOption(FArg_procrooms, "-procrooms", Options.rooms, 20);
             Options.roomSize = ReadOption(FArg_procroomsize, "-procroomsize", Options.roomSize, 3);
@@ -242,10 +303,12 @@ bool PrepareSession(const char* iwadAutoname)
             d.lines = ReadOption(FArg_proclinebudget, "-proclinebudget", d.lines, GeometryLimits::lines);
             Options.recipeVersion = ReadOption(FArg_procrecipe, "-procrecipe", Options.recipeVersion, 2);
             Options.workCells = ReadOption(FArg_procworkcells, "-procworkcells", Options.workCells, 100000);
+            if (directed && Options.recipeVersion != 2)
+                throw std::runtime_error("The Director uses procedural recipe v2.");
             ValidateLevelOptions(Options);
         }
         else if (Args->CheckParm(FArg_procdetail))
-            throw std::runtime_error("-procdetail requires -proclevel.");
+            throw std::runtime_error("-procdetail requires -proclevel or -procdirector.");
         for (const auto* name : {MapProvider::First, MapProvider::Second})
         {
             const auto path = std::string("maps/") + name;

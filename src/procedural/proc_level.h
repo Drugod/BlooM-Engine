@@ -3,6 +3,7 @@
 
 #include "proc_map.h"
 #include "proc_detail.h"
+#include <optional>
 #include <utility>
 
 namespace BloomProc
@@ -37,7 +38,11 @@ struct ProceduralRecipe
     uint64_t MapSeed(unsigned ordinal) const;
 };
 
-enum class RoomRole { Automatic, Interior, Courtyard };
+enum class RoomRole
+{
+    Automatic, Interior, Courtyard, Start, Exit, Distributor, Hub, Landmark, Exploration,
+    Objective, Transition, Arena, Rest, Reward, Secret, Shortcut, Count
+};
 
 struct ProgressionPlan
 {
@@ -58,12 +63,20 @@ struct SpatialPlan
     std::vector<std::pair<int,int>> slots;
     std::vector<std::pair<int,int>> visualLinks;
     std::vector<ReservedVolume> reserved;
+    std::vector<std::pair<int,int>> sightlines;
+    std::pair<int,int> grid{5,4};
+};
+
+struct ProgressionGate
+{
+    int hub, exit, objective;
 };
 
 struct LevelPlan
 {
     ProgressionPlan topology;
     SpatialPlan spatial;
+    std::optional<ProgressionGate> gate;
 };
 
 struct GeneratedLevel
@@ -85,6 +98,9 @@ struct GeneratedLevel
     DetailCounts detailCounts{};
     std::set<int> sealedDetails;
     std::set<std::pair<int,int>> detailPassages;
+    std::map<DetailCell,int> designCells; // Only collected for Director candidates.
+    Vertex objectiveApproach{};
+    std::vector<ReservedVolume> reserved;
 };
 
 void ValidateLevelOptions(const LevelOptions& options);

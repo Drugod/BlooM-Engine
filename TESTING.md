@@ -260,6 +260,40 @@ La batería de integración completó BPR001 → BPR002 → MAP02 en los tres ta
 
 La última compilación volvió a ejecutar la transición moderada en memoria y con exportación, los cinco prototipos históricos y Doom II MAP01 y BlooM BLM01. Los cinco hashes históricos coincidieron y ambos arranques clásicos cerraron con código 0. El registro es `build-runtime-phase1.2.4a/logs/final-suite.log`. La automatización conserva una sola definición de `Check-Floors`.
 
+## FASE 1.2.4b — Level Design Director
+
+Compilación incremental Windows x64 `RelWithDebInfo` en `build-bloom-phase124a`. El runtime nuevo y los registros están en `build-runtime-phase1.2.4b/`. Desde la raíz del repositorio con CMake y CTest de Visual Studio y el runtime preparado:
+
+```powershell
+cmake --build build-bloom-phase124a --config RelWithDebInfo --parallel 8
+cmake --build build-procedural-tests --config Release --parallel 5
+ctest --test-dir build-procedural-tests -C Release -V
+.\src\procedural\tests\smoke_director.ps1
+.\src\procedural\tests\smoke_detail.ps1 -SkipClassic -RuntimeDirectory build-runtime-phase1.2.4b
+```
+
+El corpus dirigido realiza 48 niveles distintos para 6, 10 y 20 salas. Seis incluyen una vista independiente sellada. Se repiten semillas para comparar bytes y se mutan el interruptor, el plan y las reservas para comprobar el rechazo de diseños. Las pruebas de intención recorren las celdas del mapa usando los límites UDMF emitidos. Las pruebas físicas usan `warp` para fijar el punto de partida, movimiento normal para cruzar los umbrales y **Usar** para activar los interruptores.
+
+| Semilla base 12345 | Retorno inicial | Retorno por atajo |
+|---|---:|---:|
+| BPR001 | 13.152 unidades | 5.280 unidades |
+| BPR002 | 13.632 unidades | 6.528 unidades |
+
+En BPR001 ambas puertas detuvieron al jugador aproximadamente a 16 unidades del umbral. Tras activar el objetivo, se superaron físicamente ambos umbrales. El modo de prueba personal está en `Jugar-Procedural.bat 12345 director`.
+
+CTest aprobó 1/1 en 52,91 s con el corpus anterior y el Director, incluido el perfil plano sin detalle. El ejecutable final tiene SHA-256 `F6FE173762F68D903675BAED81645742EDE0901CA3EFB33CFDA494CFB06BE170`. La comprobación de entrada deshabilita el ratón únicamente en los perfiles de prueba, después de observar que el movimiento del ratón alteraba el rumbo durante una regresión automatizada.
+
+La integración del Director completó BPR001 → BPR002 → MAP02 en memoria y cargando los dos PWAD. El modo plano sin detalle arrancó en UZDoom. En el recorrido normal se mantuvo el RNG de simulación y la carpeta de ejecución quedó sin WAD. BPR001 y BPR002 tienen 54 sectores cada uno. La prueba en memoria midió 62,36 y 55,12 ms respectivamente en una ejecución. El ejecutable final repitió la cadena en `logs/director-final.stdout.log`.
+
+La regresión secuencial completó los casos de 5, 10 y 20 habitaciones, conservó los cinco hashes históricos y los dos hashes detallados de FASE 1.2.4a, y confirmó el movimiento por la escalera y el ascensor. Doom II MAP01 y BlooM BLM01 arrancaron y cerraron con código 0. Tras un fallo al lanzar dos instancias de prueba en paralelo, se completó la regresión usando una sola instancia. Los registros están en `logs/director-suite.log` y `logs/regression-suite.log` del runtime.
+
+Los WAD del Director para la semilla 12345 se guardan en `build-runtime-phase1.2.4b/director-export-a/build-procedural-generated/`. Estos hashes coinciden con la segunda ejecución que usó otra semilla de simulación:
+
+| Mapa | SHA-256 |
+|---|---|
+| BPR001 | `7E22D52B6309A703B0BAB53AA177557EFEBE229BB2337079CCFF9F84223E8E5B` |
+| BPR002 | `E57B2966276234ABC190393601663D8C482FCFDCA38245280A68F3AEDB77CBBD` |
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

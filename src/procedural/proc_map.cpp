@@ -144,7 +144,7 @@ void ValidatePlanarGeometry(const Map& map)
         "Player start lies outside the map.");
     const int floor = map.sectors[spawnSector].floor;
     for (int id : footprint)
-        Require(map.sectors[id].floor <= floor && map.sectors[id].ceiling-floor >= nav.height,
+        Require(!map.sectors[id].closedDoor && map.sectors[id].floor <= floor && map.sectors[id].ceiling-floor >= nav.height,
             "Player start lacks vertical clearance.");
 }
 
@@ -154,7 +154,8 @@ void ValidatePolicies(const Map& map)
     const auto& a = map.actions;
     Require(n.radius >= 1 && n.radius <= 96 && n.height >= 1 && n.height <= n.minClearance &&
         n.minClearance <= 4096 && n.maxStep >= 1 && n.maxStep <= 192 &&
-        a.playerStart > 0 && a.exit > 0 && a.lift > 0 && a.exit != a.lift,
+        a.playerStart > 0 && a.exit > 0 && a.lift > 0 && a.exit != a.lift &&
+        a.openDoor > 0 && a.openDoor != a.exit && a.openDoor != a.lift && a.doorSpeed > 0,
         "Invalid player or action profile.");
 }
 }
@@ -233,15 +234,19 @@ void ValidateLevelMap(const Map& m)
         !m.vertices.empty() && m.vertices.size() <= GeometryLimits::vertices && m.lines.size() <= GeometryLimits::lines &&
         m.sides.size() <= 2*GeometryLimits::lines, "Multisector map exceeds format bounds.");
     std::set<std::pair<int,int>> coordinates, edges;
-    std::set<int> tags;
+    std::set<int> tags, doorTags, doorActions;
+    std::vector<int> doorCeilings(m.sectors.size(),4096);
+    std::vector<std::set<int>> doorNeighbors(m.sectors.size());
     for (const auto& v : m.vertices)
         Require(v.x >= -24000 && v.x <= 24000 && v.y >= -24000 && v.y <= 24000 &&
             coordinates.emplace(v.x, v.y).second, "Invalid or duplicate vertex.");
     for (const auto& s : m.sectors)
         Require(int64_t(s.ceiling) - s.floor >= m.navigation.height && s.floor >= -4096 && s.ceiling <= 4096 &&
             s.light >= 0 && s.light <= 255 && Identifier(s.floorTexture) && Identifier(s.ceilingTexture) &&
-            (s.tag == 0 || (s.tag > 0 && s.tag <= 32767 && tags.insert(s.tag).second)),
+            (s.tag == 0 ? !s.closedDoor : s.tag > 0 && s.tag <= 32767 &&
+                (s.closedDoor ? (doorTags.insert(s.tag),true) : tags.insert(s.tag).second)),
             "Invalid or uneven sector.");
+    for (int tag : doorTags) Require(!tags.contains(tag), "Door tag overlaps another action.");
     std::vector<bool> used(m.sides.size());
     std::map<std::pair<int,int>, int> balance;
     int exits = 0;
@@ -273,6 +278,15 @@ void ValidateLevelMap(const Map& m)
             Require(back != front, "Linedef joins a sector to itself.");
             const auto& aSector = m.sectors[front];
             const auto& bSector = m.sectors[back];
+            for (auto [door,neighbor] : {std::pair{front,back},std::pair{back,front}})
+                if (m.sectors[door].closedDoor)
+                {
+                    Require(!m.sectors[neighbor].closedDoor && !l.blocking && !l.visual &&
+                        !m.sides[l.front].upper.empty() && !m.sides[l.back].upper.empty(),
+                        "Invalid door portal or missing door faces.");
+                    doorNeighbors[door].insert(neighbor);
+                    doorCeilings[door] = std::min(doorCeilings[door],m.sectors[neighbor].ceiling);
+                }
             const int opening = std::min(aSector.ceiling,bSector.ceiling)-std::max(aSector.floor,bSector.floor);
             if (l.visual)
                 Require(l.blocking && l.special == 0 && opening >= 32,
@@ -285,12 +299,20 @@ void ValidateLevelMap(const Map& m)
         else Require(l.back == -1 && l.blocking && !l.visual, "Open exterior wall.");
         const bool lift = l.special == m.actions.lift && l.playerUse && l.useBack && l.repeat &&
             l.back >= 0 && !l.blocking && tags.contains(l.args[0]) && l.args[1] > 0 && l.args[2] > 0 && l.args[3] == 0;
+        const bool door = l.special == m.actions.openDoor && l.playerUse && l.back == -1 &&
+            !l.repeat && !l.useBack && doorTags.contains(l.args[0]) && l.args[1] == m.actions.doorSpeed &&
+            l.args[2] == 0 && l.args[3] == 0 && l.args[4] == 0 && doorActions.insert(l.args[0]).second;
         Require((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
-            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift,
+            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift || door,
             "Invalid multisector special.");
         exits += l.special == m.actions.exit;
     }
     for (const auto& item : balance) Require(item.second == 0, "Unclosed sector boundary.");
+    Require(doorTags == doorActions,"Door has no usable switch.");
+    for (size_t i = 0; i < m.sectors.size(); ++i)
+        if (m.sectors[i].closedDoor)
+            Require(doorNeighbors[i].size() == 2 && m.sectors[i].ceiling == doorCeilings[i]-4,
+                "Door travel does not match native neighboring ceilings.");
     Require(exits == 1 && std::all_of(used.begin(), used.end(), [](bool v) { return v; }),
         "Expected one exit and no orphan sidedefs.");
     const auto& spawn = m.things.front();
@@ -383,7 +405,7 @@ std::string WriteUDMF(const Map& m, uint64_t seed, int version)
     for (const auto& v : m.vertices) out << "vertex { x = " << v.x << "; y = " << v.y << "; }\n";
     for (const auto& s : m.sectors)
     {
-        out << "sector { heightfloor = " << s.floor << "; heightceiling = " << s.ceiling
+        out << "sector { heightfloor = " << s.floor << "; heightceiling = " << (s.closedDoor ? s.floor : s.ceiling)
             << "; texturefloor = \"" << s.floorTexture << "\"; textureceiling = \"" << s.ceilingTexture
             << "\"; lightlevel = " << s.light << "; ";
         if (s.tag) out << "id = " << s.tag << "; ";

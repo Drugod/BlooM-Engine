@@ -76,3 +76,9 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - Base auditada `bdcb2487f9d23a8b63d4b3757e396588616da08a`. El caso de 192 unidades de altura libre medía 160. El escritor admitía seis variantes de geometría o aparición inválida. Se añadió la prueba de regresión antes de corregir el barrido y la altura de los portales.
 - Se añadieron el descriptor compartido, la exportación concurrente sin sobrescritura, el perfil de reglas y materiales del juego, los flujos de semilla v2 y el contrato entre plan de progresión, plan espacial y mapa. El generador multisector usa la planta de la gramática directamente.
 - Se incorporó un trabajo de CI para el núcleo C++ con datos sintéticos. Véase [TESTING.md](TESTING.md) para los hashes y resultados locales de compilación y ejecución.
+
+## 2026-11-30 — FASE 1.2.4b, Level Design Director
+
+- Se introdujeron progresión, roles arquitectónicos, reglas ponderadas de expansión del grafo y evaluación de candidatos válidos en `src/procedural/proc_director.cpp`.
+- El mapa de aceptación usa un interruptor nativo para abrir la salida y el atajo. El validador comprueba ambos estados, la vista a la salida y el ahorro del retorno sobre geometría navegable. Los modos de referencia siguen disponibles.
+- La primera prueba de vistas independientes detectó un rayo con sentido invertido. El corpus dirigido cubre la corrección. Los comandos, resultados y límites de las pruebas están en [TESTING.md](TESTING.md).
