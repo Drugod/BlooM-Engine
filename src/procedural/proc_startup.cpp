@@ -22,6 +22,8 @@ FARG(procexport, "Play", "Export each generated map as a PWAD", "",
     "Opt in to WAD export in build-procedural-generated. Maps still load from memory.");
 FARG(procgrammar, "Play", "Use the native ROOT_L1 grammar with -procedural", "",
     "Generate concave UDMF rooms from a grid rule instead of the rectangular prototype.");
+FARG(procshapes, "Play", "Compose architectural footprints with -procedural", "",
+    "Use weighted rules, variable dimensions, rotations and mirroring.");
 
 namespace BloomProc
 {
@@ -47,7 +49,8 @@ void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const std::string prefix = Layout == RoomLayout::RootGrammar ? "root-l1-v1-" : "room-v2-";
+    const std::string prefix = Layout == RoomLayout::Architectural ? "shapes-v1-" :
+        Layout == RoomLayout::RootGrammar ? "root-l1-v1-" : "room-v2-";
     const auto path = folder / (prefix + profile.mapName + "-" + std::to_string(seed) + ".wad");
     if (std::filesystem::exists(path))
     {
@@ -80,6 +83,7 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     Printf("BlooM procedural: published %s in memory, seed %s, %zu bytes; simulation RNG unchanged.\n",
         profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
     if (Layout == RoomLayout::RootGrammar) Printf("BlooM procedural: native ROOT_L1 grammar.\n");
+    if (Layout == RoomLayout::Architectural) Printf("BlooM procedural: native architectural grammar.\n");
 }
 }
 
@@ -113,7 +117,11 @@ bool PrepareSession(const char* iwadAutoname)
         if (Args->CheckParm(FArg_seed) && !value) throw std::runtime_error("-seed requires a value.");
         SessionSeed = ParseSeed(value ? value : "12345");
         Export = Args->CheckParm(FArg_procexport) != 0;
-        Layout = Args->CheckParm(FArg_procgrammar) ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
+        const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
+        const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
+        if (rootGrammar && architecture) throw std::runtime_error("Choose either -procgrammar or -procshapes.");
+        Layout = architecture ? RoomLayout::Architectural :
+            rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         for (const auto& material : {Profile.wall, Profile.exitSwitch})
             if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())
                 throw std::runtime_error("Missing wall texture " + material);

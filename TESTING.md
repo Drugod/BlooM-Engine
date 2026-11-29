@@ -132,6 +132,14 @@ El lanzador inicia BPR001. El interruptor de la pared norte genera y abre BPR002
 
 SHA-256 del PWAD de BPR001: `462FF710F40B03ECD0CDFA73E42E941868377B4DD01421E42B18D28B21F16C77`. BPR002: `B577F3B6CC6FFE3147445E2C62F4D6E66BABD2D6CC4A2E05F8D8A3CA513547EC`. Registros en `build-runtime-phase1.1/logs/` y secuencia de consola en `build-runtime-phase1.1/test-procedural.cfg`. Las comprobaciones visuales y jugables de esta fase quedan para el usuario.
 
+## FASE 1.2.1 — Gramática arquitectónica
+
+Compilación incremental MSVC Windows x64 `RelWithDebInfo` en `build-bloom-phase1`, runtime en `build-runtime-phase1.2.1`. CTest ejecutó 256 semillas arquitectónicas y obtuvo 202 plantas distintas después de descontar traducción, giro y reflejo, con cobertura de las siete familias. La suite comprobó proporciones, conexiones, el camino frontal al interruptor, reproducibilidad por semilla y rechazo atómico de solapamientos, contactos de esquina, huecos e islas.
+
+La prueba en UZDoom usó Doom II sin BlooM, semilla 12345 y `-procshapes`. Confirmó BPR001 → BPR002 → MAP02, conservación del RNG de simulación durante ambas publicaciones y un directorio de ejecución sin WAD. El BAT usa esa modalidad por defecto y admite `root`, `rectangle` y la exportación explícita. Registros locales en `build-runtime-phase1.2.1/logs/`.
+
+Dos procesos con la misma semilla procedural y distinto `-rngseed` produjeron los mismos hashes de exportación para ambos mapas. Los PWAD de ROOT_L1 coincidieron con los de la Fase 1.2.0. El modo rectangular completó sus transiciones. Doom II MAP01 y BlooM original BLM01 cargaron con procedural desactivado y cerraron con código 0. La compilación original de referencia conserva su SHA-256.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

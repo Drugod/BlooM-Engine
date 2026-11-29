@@ -4,7 +4,13 @@
 
 Contratos de diseño de FASE 0.3 y estado del prototipo de FASES 1.0 y 1.1. Las tablas describen las interfaces propuestas. El prototipo usa el namespace `BloomProc`.
 
-## Implementación existente de FASE 1.0
+## Implementaciones existentes
+
+En FASE 1.2.1, `-procedural -procshapes -seed 12345` selecciona la gramática arquitectónica. Compone una base ortogonal y la transforma con reglas paramétricas de anexión y recorte. Las familias son rectangular, L, T, U, cruz, escalonada y asimétrica. Las reglas prueban el estado de ocupación de las celdas antes de modificarlo. Una edición fuera de límites, duplicada, sin efecto o que deje islas, huecos o vértices ambiguos se rechaza entera.
+
+SplitMix64 elige la familia mediante pesos enteros fijos. También elige tamaños, giro, reflejo e iluminación. Cada eje usa una escala de 96, 112 o 128 unidades por celda. Se valida el contorno y la holgura de inicio y se reserva una trayectoria recta al interruptor de salida. El alcance actual es un sector plano por mapa, con espacios compuestos y candidatos a conexión.
+
+`Jugar-Procedural.bat` arranca la gramática arquitectónica. `Jugar-Procedural.bat 12345 root` mantiene el prototipo ROOT_L1 y `Jugar-Procedural.bat 12345 rectangle` ejecuta el rectangular. `Jugar-Procedural.bat 12345 -procexport` exporta los PWAD de la gramática al generarlos, con prefijo `shapes-v1-`. La opción `-procexport` también puede ir detrás del modo.
 
 En FASE 1.2.0, `-procedural -procgrammar -seed 12345` activa `ROOT_L1` en BPR001 y BPR002. El patrón reserva 12 celdas de habitación de 128 × 128 unidades. Genera un sector ortogonal cóncavo con suelo y techo planos, inicio orientado a la salida y contorno sólido. SplitMix64 elige giro e iluminación con la semilla de cada mapa. El generador predeterminado conserva la habitación rectangular. `-procexport` escribe solo por petición explícita y usa el prefijo `root-l1-v1-` para esta geometría. [OBSIDIAN_AUDIT.md](OBSIDIAN_AUDIT.md).
 

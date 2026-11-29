@@ -10,7 +10,7 @@ namespace BloomProc
 {
 using WadBytes = std::vector<uint8_t>;
 using WadHandle = std::shared_ptr<const WadBytes>;
-enum class RoomLayout { Rectangle, RootGrammar };
+enum class RoomLayout { Rectangle, RootGrammar, Architectural };
 
 // Owned by the main thread. Readers can retain bytes after a session reset.
 class MapProvider

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_provider.h"
 #include "proc_grammar.h"
+#include "proc_shapes.h"
 #include <stdexcept>
 
 namespace BloomProc
@@ -27,7 +28,13 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     const auto slot = Slot(profile.mapName);
     if (slot >= maps.size() || maps[slot])
         throw std::logic_error("Invalid or already published procedural map identity.");
-    const auto map = layout == RoomLayout::RootGrammar ? GenerateGrammarRoom(profile, seed) : GenerateRoom(profile, seed);
+    Map map;
+    switch (layout)
+    {
+    case RoomLayout::Rectangle: map = GenerateRoom(profile, seed); break;
+    case RoomLayout::RootGrammar: map = GenerateGrammarRoom(profile, seed); break;
+    case RoomLayout::Architectural: map = GenerateArchitecturalRoom(profile, seed).map; break;
+    }
     auto bytes = std::make_shared<const WadBytes>(WriteWAD(map, profile, seed));
     maps[slot] = bytes;
     return bytes;

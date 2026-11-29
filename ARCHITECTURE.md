@@ -2,6 +2,12 @@
 
 ## Base auditada
 
+### Gramáticas arquitectónicas de FASE 1.2.1
+
+`proc_shapes.h/.cpp` separa la planta en celdas, las reescrituras `CellEdit`, la composición por familias y la conversión al modelo UDMF. `RewriteFootprint` aplica cambios sobre una copia y solo los publica si el contorno sigue siendo simple y continuo. `TraceContour` elimina aristas internas y exige un solo circuito. También se reutiliza en `ROOT_L1`, con su orden de emisión original.
+
+El RNG procedural elige una familia ponderada, parametriza su secuencia de reglas y aplica transformaciones enteras. Una habitación puede tener varias alas y entrantes que comparten un sector sin desniveles. La conversión calcula un inicio con recorrido recto a su salida y produce puntos de conexión en las aristas restantes con centro, normal, ancho e índice de linedef. Los puntos son datos para una futura composición de niveles y por ahora las paredes siguen sólidas. La publicación conserva el camino UDMF/PWAD en memoria de la Fase 1.1.
+
 ### Núcleo procedural nativo de FASE 1.2.0
 
 `proc_grammar.cpp` aplica la regla raíz `ROOT_L1` sobre una rejilla ortogonal de 5 × 5. Distingue celdas libres, reservadas y de habitación. La unión discreta de celdas elimina las aristas compartidas. El contorno horario resultante admite concavidad, usa un solo sector y exige un circuito cerrado. La semilla selecciona un giro de 90° y la iluminación mediante `proc_rng.h`. La posición, el ángulo de inicio y la línea de salida se transforman juntos.

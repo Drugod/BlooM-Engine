@@ -51,6 +51,8 @@ Las licencias se cotejaron en el árbol del commit fijado. Antes de distribuir, 
 
 Riesgos: solapamientos y topología degenerada al combinar reglas, errores de alcanzabilidad por cotas o puertas, discrepancias de determinismo entre plataformas y procedencia de código o activos adicionales. Cada incorporación requiere una prueba representativa y verificación por archivo. Fijar la semántica y los límites del IR antes de ampliar la gramática evita que una regla inválida llegue a los lectores del motor.
 
-## Procedencia incorporada en 1.2.0
+## Procedencia de las fases 1.2.0 y 1.2.1
+
+En **1.2.1** se adaptaron las precondiciones de `GROW_2` y `GROW_3` del mismo `scripts/shapes.lua` y commit. La banda de celdas libres junto a una banda ocupada pasa a ser una regla C++ parametrizada por posición, dirección, anchura y profundidad. Se conserva la atribución en `proc_shapes.cpp`. La composición de las siete familias, los pesos, la validación y la conversión son de BlooM. Se revisó `ROOT_T2`, que depende de mitades diagonales. La familia T del prototipo se compone con la nueva regla ortogonal.
 
 La única pieza incorporada desde Obsidian es el patrón `ROOT_L1` de [scripts/shapes.lua](https://github.com/obsidian-level-maker/Obsidian/blob/f4c93451e10fd3ab13395dfb8e7b0416c1cd6633/scripts/shapes.lua). El encabezado del archivo y `LICENSE.txt` permiten GPL versión 2 o posterior. Se usa la opción GPLv3 y se conservan los avisos de Andrew Apted (2015–2017) y MsrSgtShooterPerson (2018–2022) en `proc_grammar.cpp`. Se excluyen scripts ejecutables, runtimes, librerías, prefabs y otros activos de terceros de esta incorporación. La auditoría de CSG y recursos sigue siendo evidencia para decidir futuras incorporaciones.
