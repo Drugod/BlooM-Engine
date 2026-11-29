@@ -2,9 +2,11 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo autorizado en FASE 1.0. Los tipos `Proc*` de las tablas siguen **propuestos**; la implementación básica usa los tipos y funciones del namespace `BloomProc` indicados a continuación. No constituye todavía una API pública estable.
+Contratos de diseño de FASE 0.3 y estado del prototipo de FASES 1.0 y 1.1. Las tablas describen las interfaces propuestas. El prototipo usa el namespace `BloomProc`.
 
 ## Implementación existente de FASE 1.0
+
+La FASE 1.1 reutiliza este modelo y los escritores. El lanzamiento actual genera BPR001 en memoria y publica BPR002 al activar la primera salida. BPR002 usa `semilla + 1` con aritmética modular de 64 bits. El segundo interruptor lleva a MAP02. `-procexport` escribe `build-procedural-generated/room-v2-<mapa>-<semilla>.wad`; por defecto no se escribe ningún WAD. Véase [ARCHITECTURE.md](ARCHITECTURE.md) para el recorrido y la propiedad de los lectores.
 
 - `Vertex`, `Linedef`, `Sidedef`, `Sector`, `Thing`, `Map` y `RoomProfile` en `src/procedural/proc_map.h`; modelo sin punteros al nivel activo.
 - `GenerateRoom`: 512 × 512 × 128 en el perfil inicial, contorno horario convexo, cuatro caras, inicio `(256,256)` mirando al norte, salida por uso `Exit_Normal`/243 en pared norte.

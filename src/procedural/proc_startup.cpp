@@ -1,39 +1,101 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_startup.h"
-#include "proc_map.h"
 #include "m_argv.h"
 #include "filesystem.h"
 #include "texturemanager.h"
 #include "p_setup.h"
+#include "gamedata/g_mapinfo.h"
 #include "i_system.h"
 #include "printf.h"
+#include "m_random.h"
+#include "serializer.h"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 
-FARG(procedural, "Play", "Generate the experimental BlooM room (Doom II)", "",
-    "Generate and load a single-player UDMF room. No BlooM mod is required.");
+FARG(procedural, "Play", "Generate the experimental BlooM rooms (Doom II)", "",
+    "Load two single-player UDMF rooms from memory. No BlooM mod is required.");
 FARG(seed, "Play", "Seed for -procedural only (default 12345)", "12345",
     "Unsigned decimal 64-bit seed. Independent of the simulation option -rngseed.");
+FARG(procexport, "Play", "Export each generated map as a PWAD", "",
+    "Opt in to WAD export in build-procedural-generated. Maps still load from memory.");
 
 namespace BloomProc
 {
 namespace
 {
-const RoomProfile Profile = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", "BPR001", "MAP02"};
-}
-bool Enabled() { return Args->CheckParm(FArg_procedural) != 0; }
-const char* StartupMap() { return Profile.mapName.c_str(); }
+const char* FinalMap = "MAP02";
+const RoomProfile Profile = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", MapProvider::First, MapProvider::Second};
+MapProvider Provider;
+uint64_t SessionSeed = 0;
+bool Export = false;
+bool Active = false;
 
-std::string PrepareStartup(const char* iwadAutoname)
+std::string SimulationRngState()
 {
-    if (!Enabled()) return {};
+    FSerializer archive;
+    archive.OpenWriter(false);
+    FRandom::StaticWriteRNGState(archive);
+    return archive.GetOutput();
+}
+
+void ExportWad(const RoomProfile& profile, uint64_t seed, const WadBytes& bytes)
+{
+    const std::filesystem::path folder = "build-procedural-generated";
+    std::filesystem::create_directories(folder);
+    const auto path = folder / ("room-v2-" + profile.mapName + "-" + std::to_string(seed) + ".wad");
+    if (std::filesystem::exists(path))
+    {
+        std::ifstream input(path, std::ios::binary);
+        const WadBytes existing((std::istreambuf_iterator<char>(input)), {});
+        if (!input || existing != bytes)
+            throw std::runtime_error("Existing export differs. Move it aside before retrying.");
+    }
+    else
+    {
+        std::ofstream output(path, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        output.close();
+        if (!output) throw std::runtime_error("Cannot write generated WAD.");
+    }
+    Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
+}
+
+void Publish(const RoomProfile& profile, uint64_t seed)
+{
+    // Scope the check to publication, excluding normal level initialization and gameplay.
+    const auto before = SimulationRngState();
+    // Commit only after verification and optional export succeed.
+    auto candidate = Provider;
+    const auto bytes = candidate.Prepare(profile, seed);
+    if (before != SimulationRngState())
+        throw std::logic_error("Generation changed the simulation RNG state.");
+    if (Export) ExportWad(profile, seed, *bytes);
+    Provider = std::move(candidate);
+    Printf("BlooM procedural: published %s in memory, seed %s, %zu bytes; simulation RNG unchanged.\n",
+        profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
+}
+}
+
+bool Enabled() { return Active; }
+const char* StartupMap() { return MapProvider::First; }
+WadHandle FindPreparedMap(const char* name) { return Active ? Provider.Find(name) : nullptr; }
+
+void ResetSession()
+{
+    Active = false;
+    Provider.Reset();
+}
+
+bool PrepareSession(const char* iwadAutoname)
+{
+    ResetSession();
+    if (!Args->CheckParm(FArg_procedural)) return false;
     try
     {
-        if (std::string(iwadAutoname).find("doom.id.doom2") != 0)
+        if (std::string_view(iwadAutoname).find("doom.id.doom2") != 0)
             throw std::runtime_error("The prototype profile requires a Doom II IWAD.");
-        // These modes need dedicated lifecycle/network design; do not silently override them.
         for (int i = 1; i < Args->NumArgs(); ++i)
         {
             const FString arg = Args->GetArg(i);
@@ -44,52 +106,65 @@ std::string PrepareStartup(const char* iwadAutoname)
         }
         const char* value = Args->CheckValue(FArg_seed);
         if (Args->CheckParm(FArg_seed) && !value) throw std::runtime_error("-seed requires a value.");
-        const uint64_t seed = ParseSeed(value ? value : "12345");
-        const auto bytes = WriteWAD(GenerateRoom(Profile, seed), Profile, seed);
-        const std::filesystem::path folder = "build-procedural-generated";
-        std::filesystem::create_directories(folder);
-        const auto path = folder / ("room-v1-" + std::to_string(seed) + ".wad");
-        if (std::filesystem::exists(path))
+        SessionSeed = ParseSeed(value ? value : "12345");
+        Export = Args->CheckParm(FArg_procexport) != 0;
+        for (const auto& material : {Profile.wall, Profile.exitSwitch})
+            if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())
+                throw std::runtime_error("Missing wall texture " + material);
+        for (const auto& material : {Profile.floor, Profile.ceiling})
+            if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Flat).isValid())
+                throw std::runtime_error("Missing flat " + material);
+        for (const auto* name : {MapProvider::First, MapProvider::Second})
         {
-            std::ifstream input(path, std::ios::binary);
-            const std::vector<uint8_t> existing((std::istreambuf_iterator<char>(input)), {});
-            if (!input || existing != bytes)
-                throw std::runtime_error("Existing generated WAD differs; preserve it and move it aside before retrying.");
+            const auto path = std::string("maps/") + name;
+            if (fileSystem.CheckNumForName(name) >= 0 ||
+                fileSystem.CheckNumForFullName((path + ".wad").c_str()) >= 0 ||
+                fileSystem.CheckNumForFullName((path + ".map").c_str()) >= 0 ||
+                FindLevelInfo(name, false))
+                throw std::runtime_error(std::string("Map identity already used by loaded content: ") + name);
         }
-        else
-        {
-            std::ofstream output(path, std::ios::binary);
-            output.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-            output.close();
-            if (!output) throw std::runtime_error("Cannot write generated WAD.");
-        }
-        Printf("BlooM procedural: room v1, SplitMix64 v1, seed %s, %zu bytes: %s\n",
-            std::to_string(seed).c_str(), bytes.size(), path.generic_string().c_str());
-        return path.generic_string();
+        if (!P_CheckMapData(FinalMap)) throw std::runtime_error("Missing exit destination MAP02.");
+        Publish(Profile, SessionSeed);
+        Active = true;
+        return true;
     }
     catch (const std::exception& error)
     {
+        ResetSession();
         I_FatalError("BlooM procedural: %s", error.what());
     }
-    return {};
+    return false;
 }
 
-void ValidateLoadedResources()
+const char* PreparedDestination(const char* name)
 {
-    if (!Enabled()) return;
-    for (const auto& material : {Profile.wall, Profile.exitSwitch})
-        if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Wall).isValid())
-            I_FatalError("BlooM procedural: missing wall texture %s", material.c_str());
-    for (const auto& material : {Profile.floor, Profile.ceiling})
-        if (!TexMan.CheckForTexture(material.c_str(), ETextureType::Flat).isValid())
-            I_FatalError("BlooM procedural: missing flat %s", material.c_str());
-    int cursor = 0, count = 0;
-    while (fileSystem.FindLump(StartupMap(), &cursor) >= 0) ++count;
-    if (count != 1 || fileSystem.CheckNumForFullName("maps/BPR001.wad") >= 0 ||
-        fileSystem.CheckNumForFullName("maps/BPR001.map") >= 0)
-        I_FatalError("BlooM procedural: map name BPR001 conflicts with loaded content.");
-    if (!P_CheckMapData(Profile.nextMap.c_str()))
-        I_FatalError("BlooM procedural: exit destination %s is missing.", Profile.nextMap.c_str());
-    Printf("BlooM procedural: loaded materials and exit destination validated.\n");
+    if (!FindPreparedMap(name)) return nullptr;
+    return stricmp(name, MapProvider::First) == 0 ? MapProvider::Second : FinalMap;
+}
+
+bool PrepareTransition(const char* from, const char* to)
+{
+    if (!Active || stricmp(from, MapProvider::First) || stricmp(to, MapProvider::Second)) return true;
+    if (Provider.Find(to)) return true;
+    try
+    {
+        auto profile = Profile;
+        profile.mapName = MapProvider::Second;
+        profile.nextMap = FinalMap;
+        Publish(profile, SessionSeed + uint64_t{1});
+        return true;
+    }
+    catch (const std::exception& error)
+    {
+        Printf("BlooM procedural: cannot prepare destination: %s\n", error.what());
+        return false;
+    }
+}
+
+bool RejectUnsupported(const char* operation)
+{
+    if (!Active) return false;
+    Printf("BlooM procedural: %s disabled for this experimental session.\n", operation);
+    return true;
 }
 }

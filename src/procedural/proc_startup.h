@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <string>
+#include "proc_provider.h"
 namespace BloomProc
 {
-// Empty when disabled. Called only after the original IWAD selection has succeeded.
-std::string PrepareStartup(const char* iwadAutoname);
-void ValidateLoadedResources();
+bool PrepareSession(const char* iwadAutoname);
+void ResetSession();
+WadHandle FindPreparedMap(const char* name);
+const char* PreparedDestination(const char* name);
+bool PrepareTransition(const char* from, const char* to);
+bool RejectUnsupported(const char* operation);
 bool Enabled();
 const char* StartupMap();
 }

@@ -39,6 +39,7 @@
 #include "i_interface.h"
 
 #include "p_setup.h"
+#include "procedural/proc_startup.h"
 #include "p_local.h"
 #include "r_sky.h"
 #include "c_console.h"
@@ -769,6 +770,8 @@ void FLevelLocals::ChangeLevel(const char *levelname, int position, int inflags,
 	{
 		nextlevel = levelname;
 	}
+
+	if (!BloomProc::PrepareTransition(MapName.GetChars(), nextlevel.GetChars())) return;
 
 	if (nextSkill != -1)
 		NextSkill = (unsigned)nextSkill < AllSkills.Size() ? nextSkill : -1;
@@ -2003,6 +2006,13 @@ void FLevelLocals::Init()
 	LevelName = info->LookupLevelName();
 	NextMap = info->NextMap;
 	NextSecretMap = info->NextSecretMap;
+	if (const char* destination = BloomProc::PreparedDestination(MapName.GetChars()))
+	{
+		LevelName = "BlooM Engine - Procedural Room";
+		NextMap = destination;
+		NextSecretMap = "";
+		flags |= LEVEL_NOINTERMISSION;
+	}
 	F1Pic = info->F1Pic;
 	AuthorName = info->AuthorName;
 	hazardcolor = info->hazardcolor;

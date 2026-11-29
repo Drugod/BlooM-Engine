@@ -792,6 +792,7 @@ set (PCH_SOURCES
 	d_iwad.cpp
 	d_main.cpp
 	procedural/proc_map.cpp
+	procedural/proc_provider.cpp
 	procedural/proc_startup.cpp
 	d_defcvars.cpp
 	d_anonstats.cpp

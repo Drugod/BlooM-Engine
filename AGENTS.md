@@ -2,9 +2,9 @@
 
 ## Alcance y estado
 
-Este repositorio es un fork de UZDoom. La estrategia aprobada es desarrollar generación procedural nativa en C++ mediante un modelo intermedio propio, salida UDMF y reutilización del cargador original. El usuario ha autorizado la FASE 1.0: habitación UDMF generada en C++, exportación WAD, activación experimental `-procedural -seed`, compilación separada y pruebas. La autorización sustituye la restricción documental de FASE 0.3 únicamente para este prototipo. No autoriza campañas, proveedor en memoria ni parsers de lumps procedurales.
+Este repositorio es un fork de UZDoom. La FASE 1.1 autoriza el proveedor de mapas en memoria, la transición de prueba entre dos habitaciones UDMF generadas en C++, la exportación opcional y su validación. La estrategia conserva el modelo intermedio propio y el cargador original.
 
-Continuar autónomamente dentro de la FASE 1.0 autorizada. Obtener autorización explícita antes de avanzar a la siguiente fase. Una fase propuesta en [ROADMAP.md](ROADMAP.md) no concede esa autorización. No cambiar de rama, realizar commits, pushes ni instalar programas sin autorización. No delegar a otros agentes salvo petición explícita del usuario o instrucciones aplicables.
+Obtener autorización explícita antes de avanzar a la FASE 1.2. Una fase propuesta en [ROADMAP.md](ROADMAP.md) no concede esa autorización. No cambiar de rama, realizar commits, pushes ni instalar programas sin autorización. No delegar a otros agentes salvo petición explícita del usuario o instrucciones aplicables.
 
 ## Modelo de recursos obligatorio
 

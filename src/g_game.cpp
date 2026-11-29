@@ -47,6 +47,7 @@
 #include "filesystem.h"
 #include "fs_findfile.h"
 #include "g_game.h"
+#include "procedural/proc_startup.h"
 #include "g_hub.h"
 #include "g_levellocals.h"
 #include "gi.h"
@@ -1273,6 +1274,11 @@ void G_Ticker ()
 		switch (gameaction)
 		{
 		case ga_recordgame:
+			if (BloomProc::RejectUnsupported("Demo recording"))
+			{
+				gameaction = ga_nothing;
+				break;
+			}
 			G_CheckDemoStatus();
 			G_RecordDemo(newdemoname.GetChars());
 			G_BeginRecording(newdemomap.GetChars());
@@ -1952,6 +1958,7 @@ void G_ScreenShot (const char *filename)
 //
 void G_LoadGame (const char* name, bool hidecon)
 {
+	if (BloomProc::RejectUnsupported("Loading saves")) return;
 	if (name != NULL)
 	{
 		savename = name;
@@ -2063,6 +2070,11 @@ void C_SerializeCVars(FSerializer& arc, const char* label, uint32_t filter)
 
 void G_DoLoadGame ()
 {
+	if (BloomProc::RejectUnsupported("Loading saves"))
+	{
+		gameaction = ga_nothing;
+		return;
+	}
 	Net_ResetCommands(true);
 	SetupLoadingCVars();
 	bool hidecon;
@@ -2259,6 +2271,7 @@ void G_DoLoadGame ()
 //
 void G_SaveGame (const char *filename, const char *description, bool quick)
 {
+	if (BloomProc::RejectUnsupported("Saving")) return;
 	if (sendsave || gameaction == ga_savegame || gameaction == ga_quicksave)
 	{
 		Printf ("%s\n", GStrings.GetString("TXT_SAVEPENDING"));
@@ -2306,6 +2319,7 @@ CCMD(opensaves)
 
 void G_DoAutoSave ()
 {
+	if (BloomProc::Enabled()) return;
 	// Never autosave in netgames since you can't load this properly anyway.
 	if (netgame)
 		return;
@@ -2426,6 +2440,7 @@ static void PutSavePic (FileWriter *file, int width, int height)
 
 void G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, const char *description)
 {
+	if (BloomProc::RejectUnsupported("Saving")) return;
 	TArray<FCompressedBuffer> savegame_content;
 	TArray<FString> savegame_filenames;
 
@@ -2786,6 +2801,7 @@ FString defdemoname;
 
 void G_DeferedPlayDemo (const char *name)
 {
+	if (BloomProc::RejectUnsupported("Demo playback")) return;
 	defdemoname = name;
 	gameaction = (gameaction == ga_loadgame) ? ga_loadgameplaydemo : ga_playdemo;
 }
@@ -2976,6 +2992,7 @@ void G_DoPlayDemo (void)
 	int demolump;
 
 	gameaction = ga_nothing;
+	if (BloomProc::RejectUnsupported("Demo playback")) return;
 
 	// [RH] Allow for demos not loaded as lumps
 	demolump = fileSystem.CheckNumForFullName (defdemoname.GetChars(), true);
@@ -3058,6 +3075,7 @@ void G_DoPlayDemo (void)
 //
 void G_TimeDemo (const char* name)
 {
+	if (BloomProc::RejectUnsupported("Demo playback")) return;
 	nodrawers = !!Args->CheckParm (FArg_nodraw);
 	noblit = !!Args->CheckParm (FArg_noblit);
 	timingdemo = true;
@@ -3217,6 +3235,7 @@ DEFINE_ACTION_FUNCTION(FLevelLocals, MakeScreenShot)
 
 void G_MakeAutoSave()
 {
+	if (BloomProc::Enabled()) return;
 	if (gameaction == ga_nothing)
 	{
 		gameaction = ga_autosave;

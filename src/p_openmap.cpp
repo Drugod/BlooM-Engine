@@ -28,6 +28,7 @@
 #include "filesystem.h"
 #include "md5.h"
 #include "g_levellocals.h"
+#include "procedural/proc_startup.h"
 #include "cmdlib.h"
 
 #define IWAD_ID		MAKE_ID('I','W','A','D')
@@ -105,7 +106,19 @@ MapData *P_OpenMapData(const char * mapname, bool justcheck)
 	FileReader * wadReader = nullptr;
 	bool externalfile = !strnicmp(mapname, "file:", 5);
 
-	if (externalfile)
+	if (auto bytes = BloomProc::FindPreparedMap(mapname))
+	{
+		auto owned = std::unique_ptr<MapData>(map);
+		map->memoryWad = std::move(bytes);
+		map->SourceName = stricmp(mapname, BloomProc::MapProvider::First) == 0
+			? "memory:BPR001" : "memory:BPR002";
+		map->resource = FResourceFile::OpenResourceFileMemory(map->SourceName,
+			map->memoryWad->data(), map->memoryWad->size(), true);
+		if (!map->resource) return nullptr;
+		wadReader = map->resource->GetContainerReader();
+		owned.release();
+	}
+	else if (externalfile)
 	{
 		mapname += 5;
 		if (!FileExists(mapname))
@@ -365,6 +378,8 @@ MapData *P_OpenMapData(const char * mapname, bool justcheck)
 
 bool P_CheckMapData(const char *mapname)
 {
+	// Published procedural artifacts have already passed generation validation.
+	if (BloomProc::FindPreparedMap(mapname)) return true;
 	MapData *mapd = P_OpenMapData(mapname, true);
 	if (mapd == NULL) return false;
 	delete mapd;

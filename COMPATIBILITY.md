@@ -47,4 +47,6 @@ El protocolo existente ya verifica hashes y orden de recursos y comparte `rngsee
 
 Plan de regresión y criterios en [TESTING.md](TESTING.md) y [ROADMAP.md](ROADMAP.md).
 
+En la sesión experimental de FASE 1.1 se bloquean guardados manuales y automáticos, carga de partidas, grabación y reproducción de demos y opciones de red. Estas restricciones se aplican a toda la sesión iniciada con `-procedural`, incluso al salir a MAP02. El modo tradicional conserva sus entradas existentes. El artefacto opcional exportado se puede montar como PWAD independiente. Para que su primera salida encuentre el segundo mapa fuera del modo procedural, cargar también el PWAD de BPR002.
+
 En FASE 1.0 se conservan intactos los cargadores y el RNG de simulación. Sin `-procedural`, los puntos de integración retornan sin generar ni añadir recursos. El perfil experimental no es un detector universal de contenido: la selección de materiales/actores por catálogo y el cooperativo procedural siguen pendientes. Los guardados pueden requerir volver a cargar el mismo WAD; no se promete aún persistencia autónoma de una campaña procedural.

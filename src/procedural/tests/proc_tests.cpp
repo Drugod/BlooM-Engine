@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../proc_map.h"
+#include "../proc_provider.h"
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
@@ -24,6 +25,24 @@ int main(int argc, char** argv)
         const auto a = WriteWAD(m, p, 12345);
         Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");
         Check(a != WriteWAD(GenerateRoom(p, 12346), p, 12346), "Seed not recorded");
+        MapProvider provider;
+        auto first = provider.Prepare(p, 12345);
+        for (int i = 0; i < 32; ++i)
+        {
+            Check(provider.Find("bpr001") == first, "Lookup replaced the artifact");
+            Check(!provider.Find("BPR002") && !provider.Find("MAP01"), "Lookup published an absent map");
+        }
+        auto next = p;
+        next.mapName = MapProvider::Second;
+        auto second = provider.Prepare(next, 12346);
+        Check(second != first && provider.Find(MapProvider::Second) == second, "Map identity collision");
+        std::weak_ptr<const WadBytes> lifetime = first;
+        provider.Reset();
+        Check(!provider.Find(p.mapName) && !provider.Find(next.mapName), "Session was not cleared");
+        Check(!lifetime.expired() && *first == a, "Outstanding reader lost access after reset");
+        first.reset();
+        Check(lifetime.expired(), "Artifact retained after final reader release");
+        Check(*provider.Prepare(p, 12345) == a, "Fresh session changed the map bytes");
         if (argc == 2)
         {
             std::ofstream output(argv[1], std::ios::binary);

@@ -26,6 +26,7 @@
 #include "filesystem.h"
 #include "nodebuild.h"
 #include "r_defs.h"
+#include "procedural/proc_provider.h"
 
 struct MapData
 {
@@ -47,6 +48,7 @@ private:
 	// The order of members here is important
 	// Resource should be destructed after MapLumps as readers may share FResourceLump objects
 	// For example, this is the case when map .wad is loaded from .pk3 file
+	BloomProc::WadHandle memoryWad;
 	ResourceHolder resource;
 
 	struct MapLump
@@ -60,6 +62,7 @@ public:
 	bool isText = false;
 	bool InWad = false;
 	int lumpnum = -1;
+	const char* SourceName = nullptr;
 
 	/*
 	void Seek(unsigned int lumpindex)

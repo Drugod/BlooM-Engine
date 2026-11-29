@@ -2,6 +2,14 @@
 
 ## Base auditada
 
+### Proveedor en memoria de FASE 1.1
+
+`src/procedural/proc_provider.cpp` conserva dos artefactos PWAD inmutables bajo `BPR001` y `BPR002`. `PrepareSession` comprueba colisiones con los recursos y metadatos originales antes de publicar BPR001. `FLevelLocals::ChangeLevel` solicita BPR002 al preparar la salida desde BPR001. Las comprobaciones en `P_CheckMapData` consultan el registro y la apertura en `P_OpenMapData` usa el lector original de WAD anidado con `OpenResourceFileMemory`. La búsqueda nunca publica artefactos.
+
+Cada `MapData` conserva un `shared_ptr` al PWAD que toma prestado el lector. Los lectores de lumps se destruyen primero, luego el contenedor y finalmente la referencia a bytes. Al limpiar la sesión, el proveedor suelta sus referencias. `SourceName` permite al parser informar de un mapa en memoria sin inventar un índice en el filesystem.
+
+La inicialización del nivel asigna los destinos BPR001 → BPR002 → MAP02. La salida conserva el especial original 243 y usa la transición normal sin pausa de intermisión en la configuración de prueba. La exportación explícita escribe los mismos bytes con MAPINFO para cargarlos o editarlos por separado. Los dos mapas caben en un registro acotado y permanecen disponibles durante la sesión.
+
 ### Implementación FASE 1.0
 
 El prototipo existente está aislado en `src/procedural/`: `proc_map.h/.cpp` contiene el modelo por índices, `GenerateRoom`, `ValidateRoom`, `WriteUDMF`, `WriteWAD` y `ParseSeed`. `proc_startup.h/.cpp` adapta la línea de comandos y el perfil tipado de Doom II. Solo `src/d_main.cpp` y la lista de fuentes `src/CMakeLists.txt` conectan el módulo con el motor original.

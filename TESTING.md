@@ -107,6 +107,31 @@ Para reproducir la compilación sin descargar GCEM, añadir `-DGCEM_INCLUDE_DIR=
 
 Los registros de ejecución están en `build-runtime-phase1/logs/`. Los WAD se guardan en `build-procedural-generated/`; Git ignora ambas carpetas. Para inspeccionar el mapa en UDB, abrir `room-v1-12345.wad`, elegir `UZDoom: Doom 2 (UDMF)` y añadir los recursos locales `wads/Doom2.wad` y `build-runtime-phase1/uzdoom.pk3`.
 
+## FASE 1.1 — Proveedor en memoria
+
+Compilación incremental Windows x64, `RelWithDebInfo`. Se reutiliza `build-bloom-phase1` como carpeta de desarrollo. El runtime se prepara en `build-runtime-phase1.1` con el EXE y PK3 de esa compilación y las DLL y bancos locales. La compilación de referencia permanece en `build-phase0-x64`.
+
+```powershell
+cmake --build build-bloom-phase1 --config RelWithDebInfo --parallel 6
+cmake --build build-procedural-tests --config Release
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+.\Jugar-Procedural.bat
+.\Jugar-Procedural.bat 12345 -procexport
+```
+
+El lanzador inicia BPR001. El interruptor de la pared norte genera y abre BPR002 en la misma partida. La salida de BPR002 lleva a MAP02. Con `-procexport` se exporta cada mapa al generarlo. Los mapas exportados se pueden abrir como PWAD. Para probar la primera salida en modo tradicional se necesitan los dos PWAD.
+
+| Prueba automatizada | Resultado |
+|---|---|
+| CTest | 1/1. Búsqueda repetida y sin distinción de mayúsculas, ausencia de BPR002 antes de publicarlo, identidad independiente, reproducibilidad y liberación de los bytes tras soltar la última referencia |
+| Motor sin exportación | BPR001 y BPR002 cargados en un solo proceso, con posición del jugador válida en ambos. La segunda salida cargó MAP02. Código 0 y ningún WAD en el directorio de trabajo aislado |
+| RNG | Comparación del estado serializado antes y después de cada publicación. Coinciden `rngseed` y los flujos de simulación con nombre en ambos mapas |
+| Exportación reproducible | Dos ejecuciones con semilla procedural 12345 y semillas de simulación 7654 y 9999. Los PWAD homólogos tuvieron el mismo SHA-256 |
+| Protecciones | La consola rechazó guardar, cargar y reproducir una demo en sesión procedural. No se creó archivo de guardado en la carpeta de prueba |
+| Regresión tradicional | Doom II MAP01 y BlooM original BLM01 cargaron con posición válida y cierre 0. El registro no contiene activación procedural |
+
+SHA-256 del PWAD de BPR001: `462FF710F40B03ECD0CDFA73E42E941868377B4DD01421E42B18D28B21F16C77`. BPR002: `B577F3B6CC6FFE3147445E2C62F4D6E66BABD2D6CC4A2E05F8D8A3CA513547EC`. Registros en `build-runtime-phase1.1/logs/` y secuencia de consola en `build-runtime-phase1.1/test-procedural.cfg`. Las comprobaciones visuales y jugables de esta fase quedan para el usuario.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |
