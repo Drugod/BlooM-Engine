@@ -13,7 +13,7 @@ namespace BloomProc
 {
 using WadBytes = std::vector<uint8_t>;
 using WadHandle = std::shared_ptr<const WadBytes>;
-enum class RoomLayout { Rectangle, RootGrammar, Architectural, Multisector, Director, Quest, Combat };
+enum class RoomLayout { Rectangle, RootGrammar, Architectural, Multisector, Director, Quest, Combat, Obsidian };
 
 struct LevelStats
 {
@@ -24,6 +24,8 @@ struct LevelStats
     DesignReport design;
     QuestReport quest;
     CombatReport combat;
+    int obsidianRules = 0, obsidianAreas = 0, obsidianDiagonals = 0, obsidianSectors = 0, obsidianCaverns = 0;
+    int globalSprouts = 0, globalRejected = 0, globalSeeds = 0;
 };
 
 // Owned by the main thread. Readers can retain bytes after a session reset.

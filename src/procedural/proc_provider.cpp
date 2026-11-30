@@ -42,11 +42,15 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     case RoomLayout::Director:
     case RoomLayout::Quest:
     case RoomLayout::Combat:
+    case RoomLayout::Obsidian:
     {
         DesignReport report;
         QuestReport progression;
         CombatReport population;
-        auto level = layout == RoomLayout::Combat ? GenerateCombat(profile,options,design,quest,catalog,combat,seed,&progression,&population) :
+        auto settings = options;
+        settings.obsidian = layout == RoomLayout::Obsidian;
+        auto level = layout == RoomLayout::Combat || settings.obsidian ?
+            GenerateCombat(profile,settings,design,quest,catalog,combat,seed,&progression,&population) :
             layout == RoomLayout::Quest ? GenerateQuest(profile,options,design,quest,seed,&progression) :
             layout == RoomLayout::Director ? GenerateDirectedLevel(profile, options, design, seed,&report) :
             GenerateLevel(profile, options, seed);
@@ -55,7 +59,8 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
                 int(level.map.lines.size()), level.attempts, level.bends,
                 int(std::count(level.corridors.begin(), level.corridors.end(), -1)), level.exitApproach,
                 level.stairs, level.lifts, int(level.map.vertices.size()), level.originalVertices, level.originalLines,
-                level.detailCounts,report,progression,population};
+                level.detailCounts,report,progression,population,level.obsidianRules,level.obsidianAreas,level.obsidianDiagonals,
+                level.obsidianSectors,level.obsidianCaverns,level.globalSprouts,level.globalRejected,level.globalSeeds};
         map = std::move(level.map);
         break;
     }
@@ -64,6 +69,7 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     if (layout == RoomLayout::Director) descriptor.title = "BlooM Engine - Director";
     if (layout == RoomLayout::Quest) descriptor.title = "BlooM Engine - Progression";
     if (layout == RoomLayout::Combat) descriptor.title = "BlooM Engine - Combat";
+    if (layout == RoomLayout::Obsidian) descriptor.title = "BlooM Engine - Obsidian Native";
     if (resolve) resolve(map,descriptor);
     auto bytes = std::make_shared<const WadBytes>(WriteWAD(map,descriptor));
     maps[slot] = {bytes,std::move(descriptor)};

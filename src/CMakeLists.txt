@@ -799,6 +799,21 @@ set (PCH_SOURCES
 	procedural/proc_director.cpp
 	procedural/proc_progression.cpp
 	procedural/proc_combat.cpp
+	procedural/obsidian/grower.cpp
+	procedural/obsidian/geometry.cpp
+	procedural/obsidian/cave.cpp
+	procedural/obsidian/global_grower.cpp
+	procedural/obsidian/v20_random.cpp
+	procedural/obsidian/prefab_fit.cpp
+	procedural/obsidian/brush.cpp
+	procedural/obsidian/csg_overlap.cpp
+	procedural/obsidian/csg_reach.cpp
+	procedural/obsidian/doom_sector.cpp
+	procedural/obsidian/seed.cpp
+	procedural/obsidian/grammar.cpp
+	procedural/obsidian/grammar_catalog.cpp
+	procedural/obsidian/stair_prefabs.cpp
+	procedural/obsidian/growth_state.cpp
 	procedural/proc_provider.cpp
 	procedural/proc_startup.cpp
 	d_defcvars.cpp

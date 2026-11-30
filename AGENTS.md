@@ -2,9 +2,9 @@
 
 ## Alcance y estado
 
-Este repositorio es un fork de UZDoom. La FASE 1.1 autoriza el proveedor de mapas en memoria, la transición de prueba entre dos habitaciones UDMF generadas en C++, la exportación opcional y su validación. La estrategia conserva el modelo intermedio propio y el cargador original.
+Este repositorio es un fork de UZDoom. La fase autorizada es la FASE 1.2.9: portado nativo íntegro a C++ de Obsidian v20 (`Obsidian-v20-20250522`, commit `cdb1b64d`), sin Lua ni otros lenguajes en el motor, con paridad validada contra la referencia. Se conservan el modelo intermedio propio, el proveedor en memoria y el cargador original.
 
-Obtener autorización explícita antes de avanzar a la FASE 1.2. Una fase propuesta en [ROADMAP.md](ROADMAP.md) no concede esa autorización. No cambiar de rama, realizar commits, pushes ni instalar programas sin autorización. No delegar a otros agentes salvo petición explícita del usuario o instrucciones aplicables.
+Obtener autorización explícita antes de avanzar a una fase posterior a la 1.2.9. Una fase propuesta en [ROADMAP.md](ROADMAP.md) no concede esa autorización. No cambiar de rama, realizar commits, pushes ni instalar programas sin autorización. No delegar a otros agentes salvo petición explícita del usuario o instrucciones aplicables.
 
 ## Modelo de recursos obligatorio
 

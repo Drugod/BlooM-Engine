@@ -33,6 +33,8 @@ FARG(proclevel, "Play", "Generate a native multisector level with -procedural", 
 FARG(procdirector, "Play", "Plan progression before generating architecture", "", "Generate a native Director level with -procedural (6 to 20 rooms).");
 FARG(procprogression, "Play", "Generate objectives, keys and secrets", "", "Use the native progression planner with -procedural.");
 FARG(proccombat, "Play", "Generate combat and resource economy", "", "Plan encounters with -procedural.");
+FARG_CUSTOM(obsidian_native, "-obsidian-native", "Play", false, "Use the native Obsidian grammar", "", "Compose architecture with -procedural.");
+FARG(procglobalgrower, "Play", "Use shared global seed growth with -obsidian-native", "", "Grow rooms and links without physical slots.");
 FARG(proccombatprofile, "Play", "Set combat intensity", "1", "0 low, 1 normal, 2 high.");
 FARG(procpopseed, "Play", "Set independent population seed", "0", "Unsigned seed offset for combat actors.");
 FARG(procobjectives, "Play", "Mandatory objective count", "4", "1 to 6, including keys.");
@@ -135,7 +137,8 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const bool combat = Layout == RoomLayout::Combat;
+    const bool obsidian = Layout == RoomLayout::Obsidian;
+    const bool combat = Layout == RoomLayout::Combat || obsidian;
     const bool quest = Layout == RoomLayout::Quest || combat;
     const bool directed = Layout == RoomLayout::Director || quest;
     const bool level = Layout == RoomLayout::Multisector;
@@ -155,7 +158,8 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
                 Quest.shortcuts,Quest.optional,Quest.nonlinear,Quest.foreshadow}) key = StageSeed(key,RandomStage::Planning,value);
         if (combat) key = StageSeed(StageSeed(key,RandomStage::Population,Combat.populationSeed),
             RandomStage::Economy,Combat.intensity);
-        const auto path = folder / (std::string(combat ? "combat-v1-" : quest ? "quest-v1-" : "director-v1-")+std::to_string(key)+"-"+descriptor.name+"-"+
+        const auto path = folder / (std::string(obsidian ? (Options.obsidianGlobal ? "obsidian-global-v1-" : "obsidian-native-v1-") :
+            combat ? "combat-v1-" : quest ? "quest-v1-" : "director-v1-")+std::to_string(key)+"-"+descriptor.name+"-"+
             std::to_string(descriptor.seed)+".wad");
         ExportArtifact(path,bytes);
         Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
@@ -258,7 +262,7 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         Printf("BlooM Director: detour %d, shortcut %d, score %d, valid candidates %d, sightlines %d. View: %d %d. Objective: %d %d\n",
             stats.design.detour,stats.design.shortcut,stats.design.score,stats.design.candidates,
             stats.design.sightlines,stats.design.view.x,stats.design.view.y,stats.design.objective.x,stats.design.objective.y);
-    if (Layout == RoomLayout::Quest || Layout == RoomLayout::Combat)
+    if (Layout == RoomLayout::Quest || Layout == RoomLayout::Combat || Layout == RoomLayout::Obsidian)
     {
         const auto& q = stats.quest;
         Printf("BlooM Quest: main %d, optional %d, decisions %d, visible %d, shortcut savings %d, reused %d, secrets %d; "
@@ -266,7 +270,13 @@ void Publish(const RoomProfile& profile, uint64_t seed)
             q.secrets,q.candidates,q.rejected,std::to_string(q.structure).c_str());
         if (!q.rejection.empty()) Printf("BlooM Quest: last rejection: %s\n",q.rejection.c_str());
     }
-    if (Layout == RoomLayout::Combat)
+    if (Layout == RoomLayout::Obsidian)
+        Printf("BlooM Obsidian Native: %d applied rules, %d grammar areas, %d realized area sectors, %d exterior diagonal walls, %d caverns.\n",
+            stats.obsidianRules,stats.obsidianAreas,stats.obsidianSectors,stats.obsidianDiagonals,stats.obsidianCaverns);
+    if (Options.obsidianGlobal)
+        Printf("BlooM Obsidian Global: %d sprouts, %d rejected positions, %d room seeds.\n",
+            stats.globalSprouts,stats.globalRejected,stats.globalSeeds);
+    if (Layout == RoomLayout::Combat || Layout == RoomLayout::Obsidian)
     {
         const auto& c = stats.combat;
         Printf("BlooM Combat: %d encounters, %d optional, %d delayed, %d patrols, peak adjacent threat %d, rewards %d (+%d optional), "
@@ -287,7 +297,8 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         for (auto [type,count] : c.supplies) Printf("BlooM Combat supply %d: %d.\n",type,count);
         if (!c.rejection.empty()) Printf("BlooM Combat: last rejection: %s\n",c.rejection.c_str());
     }
-    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director || Layout == RoomLayout::Quest || Layout == RoomLayout::Combat)
+    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director || Layout == RoomLayout::Quest || Layout == RoomLayout::Combat ||
+        Layout == RoomLayout::Obsidian)
     {
         Printf("BlooM procedural: %d rooms, %d connections, %d sectors, %d linedefs, %d bends, %d direct, %d attempts, %.2f ms. Exit approach: %d %d\n",
             stats.rooms, stats.connections, stats.sectors, stats.lines, stats.bends, stats.direct, stats.attempts,
@@ -339,15 +350,19 @@ bool PrepareSession(const char* iwadAutoname)
         const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
         const bool multisector = Args->CheckParm(FArg_proclevel) != 0;
-        const bool combat = Args->CheckParm(FArg_proccombat) != 0;
+        const bool obsidian = Args->CheckParm(FArg_obsidian_native) != 0;
+        const bool combat = Args->CheckParm(FArg_proccombat) != 0 || obsidian;
         const bool quest = Args->CheckParm(FArg_procprogression) != 0 || combat;
         const bool directed = Args->CheckParm(FArg_procdirector) != 0;
-        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(combat) +
+        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(obsidian) + int(Args->CheckParm(FArg_proccombat) != 0) +
             int(Args->CheckParm(FArg_procprogression) != 0) > 1)
             throw std::runtime_error("Choose one procedural layout.");
-        Layout = combat ? RoomLayout::Combat : quest ? RoomLayout::Quest : directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
+        Layout = obsidian ? RoomLayout::Obsidian : combat ? RoomLayout::Combat : quest ? RoomLayout::Quest : directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
             rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         Options = {};
+        if (Args->CheckParm(FArg_procglobalgrower) && !obsidian)
+            throw std::runtime_error("-procglobalgrower requires -obsidian-native.");
+        Options.obsidianGlobal = obsidian && Args->CheckParm(FArg_procglobalgrower);
         Director = {};
         Quest = {};
         Combat = {};

@@ -8,13 +8,15 @@ if not exist "wads\Doom2.wad" (
   pause
   exit /b 1
 )
-set "BLOOM_RUNTIME=build-runtime-phase1.2.6"
+set "BLOOM_RUNTIME=build-runtime-phase1.2.8"
 if not exist "%BLOOM_RUNTIME%\uzdoom.exe" (
   echo Falta el runtime %BLOOM_RUNTIME%.
   pause
   exit /b 1
 )
 set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 2"
+if /i "%~2"=="obsidian-native" set "BLOOM_LAYOUT=-obsidian-native -procspacing 2 -procdetail 2 -skill 3"
+if /i "%~2"=="obsidian-global" set "BLOOM_LAYOUT=-obsidian-native -procglobalgrower -procspacing 2 -procdetail 2 -skill 3"
 if /i "%~2"=="combat" set "BLOOM_LAYOUT=-proccombat -skill 3"
 if /i "%~2"=="combat-low" set "BLOOM_LAYOUT=-proccombat -proccombatprofile 0 -skill 2"
 if /i "%~2"=="combat-high" set "BLOOM_LAYOUT=-proccombat -proccombatprofile 2 -skill 4"

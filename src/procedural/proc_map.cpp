@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_map.h"
 #include "proc_rng.h"
+#include "obsidian/geometry.h"
 #include <algorithm>
 #include <charconv>
 #include <limits>
@@ -279,7 +280,8 @@ void ValidateLevelMap(const Map& m)
             "Invalid or duplicate linedef.");
         const auto& a = m.vertices[l.v1];
         const auto& b = m.vertices[l.v2];
-        Require((a.x == b.x) != (a.y == b.y), "Degenerate or nonorthogonal linedef.");
+        Require((a.x == b.x) != (a.y == b.y) ||
+            (m.diagonalArchitecture && a.x != b.x && a.y != b.y && l.back < 0 && !l.special), "Degenerate or unsupported linedef.");
         const int front = side(l.front, l.v1, l.v2, !l.blocking || l.visual);
         Require(!l.drop || (!l.blocking && l.back >= 0),"Invalid drop boundary.");
         if (l.back >= 0)
@@ -380,7 +382,8 @@ void ValidateLevelMap(const Map& m)
     Require(activationTags == dormantTags,"Population activation has no matching dormant group.");
     Require(std::includes(patrolPoints.begin(),patrolPoints.end(),patrolTargets.begin(),patrolTargets.end()),
         "Patrol links do not resolve to generated nodes.");
-    ValidatePlanarGeometry(m);
+    if (m.diagonalArchitecture) Obsidian::ValidateDiagonalMap(m);
+    else ValidatePlanarGeometry(m);
 }
 
 void SimplifyLevelWalls(Map& map)

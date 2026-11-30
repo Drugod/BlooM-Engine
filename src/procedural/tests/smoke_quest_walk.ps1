@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 param(
-    [ValidateSet('director','quest','secrets','combat','combat-secrets')][string]$Mode = 'quest',
+    [ValidateSet('director','quest','secrets','combat','combat-secrets','obsidian','obsidian-global')][string]$Mode = 'quest',
     [int]$Seed = 12345,
     [switch]$Both,
     [switch]$Export,
@@ -20,6 +20,8 @@ $modeArg = switch ($Mode) {
     'secrets' {'--quest-secrets'}
     'combat' {'--combat-walk'}
     'combat-secrets' {'--combat-secrets'}
+    'obsidian' {'--obsidian-walk'}
+    'obsidian-global' {'--obsidian-global-walk'}
     default {'--quest-walk'}
 }
 $lines = & $tests $modeArg $Seed
@@ -35,7 +37,7 @@ foreach ($line in $lines) {
 }
 $script = @('version "4.10"',(Get-Content "$root/src/procedural/tests/quest_driver.zs" -Raw),
     'class BloomWalkRoutes : BloomWalkPlayer {')
-$combat = $Mode -like 'combat*'
+$combat = $Mode -like 'combat*' -or $Mode -like 'obsidian*'
 if ($combat) { $script += 'override bool CombatReplay() { return true; }' }
 $script += 'override Vector3 Waypoint(int route, int step) {'
 foreach ($map in 0,1) {
@@ -58,7 +60,12 @@ Compress-Archive -Path "$stage/*" -DestinationPath "$work/input.zip" -Force
 $pk3 = "$work/input.pk3"
 Copy-Item -LiteralPath "$work/input.zip" -Destination $pk3 -Force
 
-$modeFlag = if ($combat) {'-proccombat -skill 2'} elseif ($Mode -eq 'director') {'-procdirector'} else {'-procprogression'}
+$modeFlag = switch ($Mode) {
+    'obsidian-global' {'-obsidian-native -procglobalgrower -skill 2'}
+    'obsidian' {'-obsidian-native -skill 2'}
+    'director' {'-procdirector'}
+    default { if ($combat) {'-proccombat -skill 2'} else {'-procprogression'} }
+}
 $exportFlag = if ($Export) {'-procexport'} else {''}
 $exe = Join-Path $rt 'uzdoom.exe'
 New-Item -ItemType Directory "$work/saves" -Force | Out-Null

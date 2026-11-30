@@ -75,6 +75,7 @@ struct Map
     bool noJump = false;
     int populationActivation = 0;
     int patrolPoint = 0, patrolSpecial = 0;
+    bool diagonalArchitecture = false;
 };
 struct MapDescriptor
 {

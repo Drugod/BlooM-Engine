@@ -1,5 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_combat.h"
+#include "obsidian/geometry.h"
 #include "proc_director.h"
 #include "proc_rng.h"
 
@@ -521,6 +522,7 @@ GeneratedLevel GenerateCombat(const RoomProfile& profile, const LevelOptions& in
             planMs += std::chrono::duration<double,std::milli>(Clock::now()-start).count();
             architecture = RealizeLevelPlan(profile,options,candidate,plan);
             ValidateQuest(plan,architecture);
+            if (options.obsidian) Obsidian::CutExteriorTriangles(architecture,options);
             realized = true;
             break;
         }

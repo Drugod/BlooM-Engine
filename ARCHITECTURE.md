@@ -2,6 +2,36 @@
 
 ## Base auditada
 
+### Núcleo v20 en FASE 1.2.9
+
+El código nuevo vive en `src/procedural/obsidian/`. `v20_random` reproduce el estado y las conversiones de fastPRNG por instancia. `seed` contiene la celda cuadrada, sus mitades enlazadas y la vecindad dirigida. Los identificadores de una mitad retirada por `Join` quedan invalidados. La conversión de recortes exteriores de `proc_level.cpp` ya consume el perímetro de seeds de v20 y conserva el orden de los puntos que esperaba el realizador 1.2.8.
+
+`grammar_catalog` compila datos estáticos de las dos gramáticas v20 incluidas en `shapes.lua`, después de expandir las plantillas con la referencia. El cálculo de pesos respeta las tiradas de omisión, las comprobaciones de compatibilidad, los estilos y el sesgo aleatorio. `GrowthState::GrowFloor` aplica las sustituciones sin chunks. Puede crear áreas a la cota preliminar de origen, registra el enlace interno y actualiza la propiedad de seeds cuadrados o triangulares. El orden global de selección depende del perfil de nivel y del contexto de las pasadas.
+
+`grammar` separa reescrituras, puntos focales y rectángulos de chunks. `growth_state` conserva propietarios de seeds, implanta raíces, busca y coloca crecimientos de pasillo, enlaza sus piezas y aplica la poda de ramales. Los brotes directos registran la apertura preliminar y protegen las seeds a ambos lados. Las simetrías de habitación y la orquestación del grafo global siguen pendientes de integrar. `prefab_fit` calcula el ajuste por bandas y aplica las transformaciones en el orden de v20.
+
+`GrowthState::ApplyRoomRule` instala closets, escaleras y joiners desde el catálogo. Hace coincidir la regla antes de decidir los prefabs y sustituir propietarios. El grafo preliminar conserva el enlace de escalera entre áreas y el joiner entre habitaciones. Las aperturas declaradas protegen sus seeds incluso cuando la regla se refleja. `stair_prefabs` evalúa el catálogo Doom II/Boom y permite ponderar los candidatos usando su orden de enumeración explícito. El planificador aún debe suministrar el estado de nivel de los prefabs y la resolución de recursos.
+
+`brush`, `csg_overlap` y `csg_reach` construyen un BSP de regiones, conservan las caras de origen, emparejan límites y propagan la alcanzabilidad entre volúmenes. `doom_sector` resuelve propiedades de sectores y pisos adicionales a partir de esos volúmenes. La integración de `CSG_Shade`, la construcción de linedefs y la consolidación de sectores forman el siguiente enlace hacia la salida Doom.
+
+El escritor UDMF/PWAD, el proveedor y el cargador de UZDoom mantienen su interfaz. La ejecución 1.2.8 sigue utilizando su Grower y su RNG procedural. El flujo v20 necesitará asignación real de chunks, regiones y materiales antes de entregar un mapa propio al proveedor. [Cobertura y dependencias](OBSIDIAN_COVERAGE.md)
+
+### Grower global en FASE 1.2.8
+
+`obsidian/global_grower.cpp` separa grafo, brotes y pasillos. `GrowTopology` expande el grafo del Director antes de asignar llaves, cortes y secretos. Puede reasignar una rama hoja y conservar el enlace anterior como retorno. `GrowGlobal` mantiene propietarios de semillas compartidos, hace crecer el mapa desde el inicio y confirma cada recinto al superar la comprobación de espacio. Las ranuras lógicas orientan propuestas. Las bandas físicas se usan únicamente en el modo histórico.
+
+La conexión inicial admite cuatro patrones `SPROUT_DIRECT` de Obsidian. Se comprueban las semillas focales del recinto existente, el espacio libre y la huella que debe ocupar el nuevo recinto antes de abrir el portal. Los enlaces restantes usan el adaptador de pasillos de BlooM. Este reserva tramos rectos para umbrales y desniveles y prueba extensiones y giros en la superficie compartida. Mantiene las conexiones explícitas de progresión aunque no dispongan de una colocación directa. La búsqueda se acota por ventana, propuestas, nodos y reintentos del mapa.
+
+`proc_level.cpp` emite sectores, acciones y portales con el propietario real. `ValidateLevelTopology`, `ValidateQuest` y el recorrido por celdas verifican conectividad, anchuras y dependencias antes de publicar. El nuevo realizador usa el catálogo de 144 reglas de la Fase 1.2.7, con sus sectores y diagonales. El Combat Director puebla la geometría ya validada. El proveedor usa el mismo PWAD en memoria y el cargador de UZDoom. `-procedural -obsidian-native -procglobalgrower` selecciona este realizador. La opción sin `-procglobalgrower` mantiene el realizador de la fase anterior.
+
+### Portado nativo de Obsidian en FASE 1.2.7
+
+`obsidian/grower.cpp` preprocesa `obsidian/rules.inc` y aplica patrones de Obsidian a una rejilla local de celdas y triángulos. Las reglas enlazan referencias de áreas, comprueban asignaciones, prueban orientaciones y conservan la conectividad. `proc_level.cpp` recibe las huellas y conserva el plan de progresión. Convierte las áreas interiores aptas en sectores transitables con cambios de material, luz y cota. En habitaciones de exploración, `obsidian/cave.cpp` aplica el autómata de siete vueltas y conserva el espacio para portales y la conectividad real de las celdas.
+
+`obsidian/geometry.cpp` realiza cortes exteriores en las mitades triangulares compatibles, conservando las rutas y los portales. La validación barre franjas con intersecciones racionales y comprueba los cruces de los segmentos diagonales. El contorno queda fijado antes de colocar combatientes y recursos. `MapProvider` conserva el mismo contrato PWAD en memoria y `WriteUDMF` emite segmentos diagonales para el cargador nativo. Los modos históricos siguen utilizando el realizador y el validador ortogonales.
+
+El trazado global sigue usando el grafo del Director y el enrutador de BlooM. El grower de nivel completo, los empalmes y pasillos de Obsidian, CSG general, prefabs y el catálogo de temas quedan pendientes. La cobertura por subsistema figura en [OBSIDIAN_AUDIT.md](OBSIDIAN_AUDIT.md).
+
 ### Combat Director de FASE 1.2.6
 
 `proc_combat.h/.cpp` definen `CombatPlan`, `EnemyProfile`, `SupplyProfile`, `CombatOptions` y `CombatReport`. `PlanCombat` lee el grafo, los roles y los objetivos de `PlanQuest` para reservar huellas antes de `RealizeLevelPlan`. `GenerateCombat` valida y fija la geometría antes de intentar la población. Los reintentos de actores conservan esa geometría. Los dominios `Population` y `Economy` de SplitMix64 separan la composición y las recompensas de las semillas de arquitectura y del RNG de simulación.

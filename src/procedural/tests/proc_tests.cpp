@@ -4,6 +4,7 @@
 #include "../proc_grammar.h"
 #include "../proc_shapes.h"
 #include "../proc_doom_combat.h"
+#include "../obsidian/grower.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -633,6 +634,72 @@ static void TestCombat(const BloomProc::RoomProfile& profile)
     std::cout << "Combat: native activation, difficulty tiers, resource budget and missing target rejection.\n";
 }
 
+static void RunObsidianCorpus(const BloomProc::RoomProfile& profile,int count,bool global)
+{
+    using namespace BloomProc;
+    const auto started = std::chrono::steady_clock::now();
+    int valid = 0, rules = 0, grammarAreas = 0, sectors = 0, diagonals = 0, caverns = 0, rejected = 0;
+    int sprouts = 0, rejectedSites = 0, loops = 0, bends = 0, direct = 0;
+    std::set<std::vector<std::pair<int,int>>> topologies;
+    std::set<std::string_view> used;
+    for (int seed = 0; seed < count; ++seed)
+    {
+        try
+        {
+            const auto growth = Obsidian::Grow(seed,4);
+            used.insert(growth.rules.begin(),growth.rules.end());
+            LevelOptions options;
+            options.obsidian = true;
+            options.obsidianGlobal = global;
+            options.rooms = std::array{8,12,20}[seed%3];
+            options.verticality = seed%3;
+            options.detail.profile = 2;
+            options.separation = 2;
+            CombatReport report;
+            const auto catalog = DoomCombatCatalog();
+            auto level = GenerateCombat(profile,options,{},{},catalog,{},seed,nullptr,&report);
+            Check(!global || (level.globalSprouts == options.rooms-1 && level.globalSeeds > 0),"Incomplete global sprout frontier.");
+            const auto bytes = WriteWAD(level.map,profile,seed);
+            Check(!PlanProgressionWalk(level).empty(),"Missing route after diagonal realization.");
+            if (seed%16 == 0)
+            {
+                auto again = GenerateCombat(profile,options,{},{},catalog,{},seed);
+                Check(bytes == WriteWAD(again.map,profile,seed),"Obsidian map changed across deterministic replay.");
+                CombatOptions population;
+                population.populationSeed = 1;
+                const auto repopulated = GenerateCombat(profile,options,{},{},catalog,population,seed);
+                Check(level.designCells == repopulated.designCells &&
+                    level.obsidianDiagonals == repopulated.obsidianDiagonals,
+                    "Combat population changed Obsidian architecture.");
+            }
+            ++valid;
+            rules += level.obsidianRules;
+            grammarAreas += level.obsidianAreas;
+            sectors += level.obsidianSectors;
+            diagonals += level.obsidianDiagonals;
+            caverns += level.obsidianCaverns;
+            rejected += report.rejectedCandidates;
+            sprouts += level.globalSprouts;
+            rejectedSites += level.globalRejected;
+            loops += int(level.topology.links.size())-level.topology.rooms+1;
+            bends += level.bends;
+            direct += int(std::count(level.corridors.begin(),level.corridors.end(),-1));
+            topologies.insert(level.topology.links);
+        }
+        catch (const std::exception& error) { std::cerr << "Obsidian seed " << seed << ": " << error.what() << '\n'; }
+    }
+    std::cout << "Obsidian " << valid << '/' << count << ", rules applied " << rules <<
+        ", unique growth rules " << used.size() << ", grammar areas " << grammarAreas << ", area sectors " << sectors <<
+        ", diagonal walls " << diagonals << ", caverns " << caverns << ", failed candidates " << rejected << '\n';
+    std::cout << "Topology: " << topologies.size() << " distinct graphs, " << loops << " independent loops, " <<
+        bends << " bent connections, " << direct << " direct connections, " << sprouts << " committed sprouts, " <<
+        rejectedSites << " rejected positions; mean " << std::chrono::duration<double,std::milli>
+            (std::chrono::steady_clock::now()-started).count()/count << " ms.\n";
+    Check(valid == count,"Obsidian native corpus rejected full maps.");
+    Check(diagonals > 0 && sectors > 0 && caverns > 0,"Obsidian output lacks diagonal walls, area sectors or caverns.");
+    Check(!global || (direct > 0 && loops > 0 && bends > 0),"The global corpus lacks grammar sprouts or alternative connections.");
+}
+
 static void TestQuest(const BloomProc::RoomProfile& profile)
 {
     using namespace BloomProc;
@@ -887,24 +954,32 @@ int main(int argc, char** argv)
             return 0;
         }
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        if ((command == "--obsidian-corpus" || command == "--obsidian-global-corpus") && argc == 3)
+        {
+            RunObsidianCorpus(p,int(ParseSeed(argv[2])),command == "--obsidian-global-corpus");
+            return 0;
+        }
         if (command == "--combat-corpus" && argc == 4)
         {
             RunCombatCorpus(p,int(ParseSeed(argv[2])),int(ParseSeed(argv[3])));
             return 0;
         }
         if (command == "--quest-walk" || command == "--director-walk" || command == "--quest-secrets" ||
-            command == "--combat-walk" || command == "--combat-secrets")
+            command == "--combat-walk" || command == "--combat-secrets" || command == "--obsidian-walk" ||
+            command == "--obsidian-global-walk")
         {
             LevelOptions options;
             options.rooms = 8;
             options.detail.profile = 1;
             options.separation = 0;
+            options.obsidianGlobal = command == "--obsidian-global-walk";
+            options.obsidian = command == "--obsidian-walk" || options.obsidianGlobal;
             QuestOptions quest;
             const uint64_t seed = argc > 2 ? ParseSeed(argv[2]) : 12345;
             for (unsigned ordinal : {0,1})
             {
                 const auto effective = ProceduralRecipe{seed,2}.MapSeed(ordinal);
-                const auto level = (command == "--combat-walk" || command == "--combat-secrets") ?
+                const auto level = (command == "--combat-walk" || command == "--combat-secrets" || options.obsidian) ?
                     GenerateCombat(p,options,{},quest,DoomCombatCatalog(),{},effective) :
                     command != "--director-walk" ? GenerateQuest(p,options,{},quest,effective) :
                     GenerateDirectedLevel(p,options,{},effective);

@@ -404,6 +404,175 @@ Registros en `build-phase126-combat-final/`, `build-phase126-historical-final/`,
 
 El workflow del núcleo procedural pasó en GitHub para el commit base. La CI general de ese commit pasó Windows Release, macOS y Linux. En la última consulta, MinGW seguía en ejecución. Los cambios de esta fase se probaron localmente. [Núcleo procedural](https://github.com/Drugod/BlooM-Engine/actions/runs/46373338729) · [CI general](https://github.com/Drugod/BlooM-Engine/actions/runs/46373338791)
 
+## FASE 1.2.7 — Primera integración arquitectónica de Obsidian
+
+Base `efc7e926146f97328a84ba1b865e9a183b4c18d9` en `trunk`. Compilación incremental Windows x64 `RelWithDebInfo` y núcleo `Release`. CTest **1/1** en 47,09 s. El ejecutable de la prueba tiene SHA-256 `950073AF2DECEEE72B6CDB86887C5372015DA4CF06116449F0AAB1765CA4FC1E`.
+
+El corpus final pasó **256/256** con 8, 12 y 20 habitaciones, verticalidad 0–2 y detalle moderado. Aplicó 10.325 reglas en mapas realizados. La prueba local de crecimiento recorrió 70 reglas distintas. El corpus contabilizó 6.320 áreas de gramática, 1.936 sectores de área realizados, 3.720 paredes diagonales y 201 cavidades. Hubo cero candidatos descartados y cero mapas fallidos. Cada 16 semillas se compararon bytes al repetir la receta y se comprobó que cambiar la semilla de población conserva celdas y cortes diagonales.
+
+La primera tabla de reglas se rechazó por filas vacías bajo MSVC. Las filas quedaron como texto estático y el preprocesador las separa de forma explícita. Se restringió la importación a `SHAPES.OBSIDIAN`, respetando la última definición en duplicados de la tabla original. Una segunda conversión produjo el mismo archivo de reglas.
+
+En UZDoom, la partida `BPR001 → BPR002 → MAP02` terminó con combate nativo, **4/4 bajas y 0/2 secretos en cada mapa**. Se verificaron cerraduras, recogidas, activación de enemigos, atajos y barreras. El motor publicaba ambos mapas en memoria, comprobaba su RNG y no escribía WAD durante la partida. [Registro de la partida](build-runtime-phase1.2.7/walk-obsidian-memory-12345-7654/stdout.log)
+
+### Comparación con el generador original
+
+Obsidian v20 portátil, distribución oficial con SHA-256 comprobado, generó un mapa de referencia Doom II con semilla 12345 y tema tecnológico. El generador original usó su tamaño pequeño y una sola misión. BlooM usó un mapa de ocho habitaciones, detalle moderado y dificultad nativa 3 en la sesión de comparación. Los perfiles de tamaño y población tienen unidades distintas. [Distribución oficial](https://github.com/obsidian-level-maker/Obsidian/releases/tag/Obsidian-v20-20250522)
+
+| Mapa | Vértices | Linedefs | Diagonales | Dos caras | Sectores | Cotas de suelo | Texturas de pared | Texturas de suelo |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Obsidian v20 `MAP01` | 12.792 | 15.603 | 4.652 | 10.023 | 2.979 | 80 | 126 | 56 |
+| BlooM `BPR001` | 515 | 569 | 8 | 287 | 65 | 6 | 10 | 2 |
+
+Los planos SVG se obtuvieron leyendo los dos PWAD reales. Obsidian presenta mucha más subdivisión, diagonales internas, variedad de cotas y materiales. BlooM sigue concentrando los detalles en recintos separados por el enrutador actual. Los recuentos no verifican la calidad jugable ni establecen paridad visual. La fase sigue abierta. [Plano de Obsidian](build-runtime-phase1.2.7/comparison-final/plans/Obsidian-v20-doom2-tech-small.svg) · [Plano de BlooM](build-runtime-phase1.2.7/comparison-final/plans/BPR001-obsidian-native-12345.svg)
+
+La exportación de BPR001 produjo el mismo SHA-256 con semillas de simulación 7654 y 9999, `A340A3382A13FE94E16C1E207017EA015AC63BD9F70B6EEC7B6BD6509B711606`. El PWAD abrió por separado. Las pruebas en memoria no produjeron WAD. Pasaron los **3.072 mapas de regresión** de Director, progresión y combate. Doom II `MAP01` y BlooM original `BLM01` arrancaron y cerraron con código 0.
+
+La primera orden de captura interpretaba los separadores de Windows como escapes. Con rutas de barras normales y la captura en el orden correcto se obtuvieron imágenes de la sala inicial y el automapa nativos. [PWAD nativo](build-runtime-phase1.2.7/udb-samples/BPR001-obsidian-native-12345.wad) · [Sala inicial](build-runtime-phase1.2.7/comparison-final/bloom-native/01-spawn.png) · [Automapa](build-runtime-phase1.2.7/comparison-final/bloom-native/02-automap.png)
+
+La muestra original de v20 anunció `MAP01` en UZDoom, pero no llegó a la comprobación de posición ni a una captura. El tiempo de espera se agotó al cargar el PK3, el PWAD extraído, al cambiar el renderizador y al usar la compilación de FASE 1.2.6. También se reprodujo con los monstruos desactivados. Los planos comparativos están disponibles. La inspección visual dentro del juego de la muestra original queda pendiente. [PWAD de referencia](build-phase127-reference/Obsidian-v20-doom2-tech-small.wad) · [Registro con OpenGL](build-runtime-phase1.2.7/comparison-final/obsidian-v20/stdout.log)
+
+```powershell
+cmake --build build-bloom-phase124a --config RelWithDebInfo --parallel 8
+cmake --build build-procedural-tests --config Release --parallel 5
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+.\build-procedural-tests\Release\bloom_proc_tests.exe --obsidian-corpus 256
+.\src\procedural\tests\run_progression_corpus.ps1 -OutputDirectory build-phase127-historical
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode obsidian -Both -RuntimeDirectory build-runtime-phase1.2.7
+.\src\procedural\tests\smoke_obsidian_native.ps1 -Reference build-phase127-reference/Obsidian-v20-doom2-tech-small.wad
+```
+
+## FASE 1.2.8 — Grower global
+
+Base `efc7e926146f97328a84ba1b865e9a183b4c18d9` más el trabajo de 1.2.7 presente al comenzar. Compilación incremental Windows x64 `RelWithDebInfo` y núcleo `Release`. CTest **1/1** en 58,04 s. El SHA-256 del ejecutable preparado es `B00536ED4A8D0ECF3C9C08643AFA6C4CEC70082B419529FDE0E3747C1D5CA28A`.
+
+| Corpus | Válidos | Candidatos descartados | Fallos definitivos |
+|---|---:|---:|---:|
+| Grower global, 8, 12 y 20 habitaciones | 256/256 | 16 | 0 |
+| Obsidian Native de 1.2.7 | 256/256 | 0 | 0 |
+| Director histórico | 1.280/1.280 | 0 | 0 |
+| Progresión histórica | 1.024/1.024 | 0 | 0 |
+| Combate histórico | 768/768 | 0 | 0 |
+
+El modo global produjo 191 grafos distintos, 696 ciclos independientes, 963 conexiones con giros y 183 uniones directas por gramática. Confirmó 3.152 brotes y descartó 228.741 posiciones intermedias. Realizó 1.938 sectores de área, 3.679 paredes diagonales y 194 cuevas. Los 16 candidatos descartados se cuentan después de agotar intentos internos y se distinguen de las posiciones intermedias y de los mapas definitivos. La media fue 97,5 ms por mapa durante el corpus concurrente. Cada 16 semillas se repitió la generación y se comprobó que cambiar el RNG de población conserva celdas y diagonales.
+
+La prueba nativa verificó publicación en memoria sin WAD, arranque del PWAD como archivo externo y el mismo SHA-256 al exportar la semilla 12345 con RNG de simulación 7654 y 9999. El hash fue `1906DB3E5AC438F9DF46382CCE793E078D5E67EF99B9B93BC08BB3E6635BC494`. Doom II `MAP01` y BlooM original `BLM01` arrancaron y cerraron con código 0. El PWAD de referencia del modo 1.2.7 conservó su SHA-256 `A340A3382A13FE94E16C1E207017EA015AC63BD9F70B6EEC7B6BD6509B711606`.
+
+La partida de semilla 12345 pasó de BPR001 a BPR002 y MAP02 con entradas nativas de movimiento, disparo y uso, sin trucos. En BPR001 registró 4/4 bajas, salud 62 y 0/2 secretos. En BPR002 registró 4/4 bajas, salud 83 y 0/2 secretos. Se comprobaron llaves, rechazos de cerraduras, activaciones de enemigos, atajos y barreras. No se escribieron WAD. [Registro de la partida](build-runtime-phase1.2.8/walk-obsidian-global-memory-12345-7654/stdout.log)
+
+### Comparación con Obsidian v20
+
+Se usaron Doom II, las mismas semillas, tema tecnológico y objetivo de dificultad normal. Obsidian v20 usó un nivel, tamaño 36 y salida Boom. En BlooM se igualó el recuento por zonas de cada referencia, con detalle moderado y verticalidad 1. Los presets de monstruos, los materiales incluidos y los límites físicos tienen parametrizaciones distintas. La semilla 48371 se conserva en los registros como caso original de un solo recinto tras agotar brotes de emergencia y queda fuera de la comparación emparejada.
+
+| Semilla | Recintos por pareja | Conexiones y ciclos de BlooM | Sectores v20 / BlooM | Diagonales v20 / BlooM | Cotas de suelo v20 / BlooM | Tiempo v20 / BlooM |
+|---|---:|---:|---:|---:|---:|---:|
+| 12345 | 14 | 16 / 3 | 1.777 / 109 | 3.005 / 14 | 89 / 12 | 17,985 s / 142,09 ms |
+| 19287 | 9 | 9 / 1 | 1.408 / 66 | 2.164 / 10 | 130 / 7 | 2,547 s / 36,18 ms |
+| 42 | 11 | 11 / 1 | 1.375 / 82 | 2.191 / 10 | 101 / 8 | 2,641 s / 45,15 ms |
+
+El tiempo de v20 incluye la generación y escritura reportadas por la aplicación. BlooM registra la publicación en memoria con exportación activada. La métrica `SectorCycles` de los PWAD cuenta ciclos de adyacencia entre sectores e incluye límites no transitables. La accesibilidad, los cortes de progreso y las rutas alternativas de BlooM se comprobaron sobre el estado de juego y la geometría.
+
+Los planos muestran que BlooM concentra el detalle en recintos y conserva pasillos rectos y codos largos. En la vista inicial de la semilla 12345, v20 enmarca la escopeta con un vano y una peana iluminada. BlooM muestra una plataforma y paños más largos del mismo material. El jugador de BlooM recibió daño en el inicio de esa captura con dificultad nativa 3. La referencia Boom sí produjo capturas en UZDoom. Quedan diferencias importantes de composición, verticalidad dentro de los recintos, y variedad y colocación de prefabs. [Métricas y archivos de las tres comparaciones](build-runtime-phase1.2.8/comparison/metrics.json)
+
+La extensión física en unidades de mapa fue 8.824 × 9.648 frente a 7.152 × 8.304 en 12345, 8.400 × 9.136 frente a 5.328 × 7.872 en 19287 y 5.016 × 5.712 frente a 5.376 × 8.160 en 42. Los planos de la muestra inicial muestran ese cambio de proporciones y el espacio que deja cada realizador entre recintos. [Plano v20](build-runtime-phase1.2.8/comparison/12345/plans/obsidian-v20-12345.svg) · [Plano BlooM](build-runtime-phase1.2.8/comparison/12345/plans/BPR001-obsidian-global-12345.svg)
+
+Para medir el grafo exacto se generó una segunda serie con una copia portátil de v20 que registra recintos y enlaces después de `Connect_finalize`. La segunda generación dio PWAD diferentes con las mismas opciones nominales. Los datos de grafo de esta tabla corresponden exclusivamente a los archivos de esa segunda serie. Se verificó que se alcanzan todos los recintos en cada grafo original.
+
+| Semilla | Recintos por pareja | Enlaces / ciclos v20 | Joiners v20 | Enlaces / ciclos BlooM |
+|---|---:|---:|---:|---:|
+| 12345 | 11 | 10 / 0 | 6 | 12 / 2 |
+| 19287 | 16 | 15 / 0 | 12 | 17 / 2 |
+| 42 | 8 | 7 / 0 | 4 | 8 / 1 |
+
+Ambas series produjeron 24 PNG entre capturas iniciales y automapas. El contraste entre los grafos de habitación y sus ciclos entre sectores muestra cuánto detalle hay dentro de cada recinto de v20. Tener retornos entre salas en BlooM no sustituye las subdivisiones ni los joiners originales. [Métricas de la serie trazada](build-runtime-phase1.2.8/comparison-traced/metrics.json) · [Captura v20](build-runtime-phase1.2.8/comparison/12345/obsidian-v20/spawn.png) · [Captura BlooM](build-runtime-phase1.2.8/comparison/12345/bloom/spawn.png)
+
+```powershell
+cmake --build build-bloom-phase124a --config RelWithDebInfo --parallel 8
+cmake --build build-procedural-tests --config Release --parallel 5
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+.\build-procedural-tests\Release\bloom_proc_tests.exe --obsidian-global-corpus 256
+.\build-procedural-tests\Release\bloom_proc_tests.exe --obsidian-corpus 256
+.\src\procedural\tests\run_progression_corpus.ps1 -OutputDirectory build-phase128-history
+0..2 | ForEach-Object { .\build-procedural-tests\Release\bloom_proc_tests.exe --combat-corpus $_ 256 }
+.\src\procedural\tests\smoke_obsidian_global.ps1
+.\src\procedural\tests\smoke_obsidian_global.ps1 -TraceReferences
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode obsidian-global -Both -RuntimeDirectory build-runtime-phase1.2.8
+```
+
+## FASE 1.2.9 · Base diferencial y regresiones
+
+Se compiló Windows x64 en `build-bloom-phase124a` con `RelWithDebInfo`. CTest Release pasó 2/2, con cuatro semillas de RNG y 1.024 secuencias mixtas por semilla comparadas con los C++ originales. El portable oficial sirvió como oráculo de 112 puntos de ajuste, cinco transformaciones, ocho reglas de pasillo, siete raíces y cuatro brotes directos. En C++ se probaron las ocho orientaciones de cada regla, la conservación de cruces al podar y el bloqueo de aperturas ocupadas. Las pruebas del CSG cubren subdivisión de brushes con entidades, unión de lados solapados, intersecciones en T, propagación por volúmenes, líquidos, propiedades de sector y pisos adicionales. [Registros de compilación y corpus](build-phase129-corpora) · [Salida del oráculo](build-phase129-reference/fit-comparison/obsidian.log) · [Salida nativa](build-phase129-reference/fit-comparison/native.log)
+
+| Corpus | Resultado |
+|---|---|
+| Director | 1.280/1.280 |
+| Progresión | 1.024/1.024 |
+| Combate | 768/768 |
+| `obsidian-native` | 256/256 |
+| `obsidian-global` | 256/256, 16 candidatos rechazados y cero fallos definitivos |
+
+En las semillas 12345, 19287 y 42 se capturaron automapas y vistas jugables de ambos motores. Se verificó el mismo SHA-256 que la muestra 1.2.8 en los tres PWAD de BlooM. La semilla 12345 cargó desde memoria, exportó y cargó el PWAD de forma independiente. Se comprobó que no cambió el RNG de simulación y que la carga desde memoria no escribió un WAD. Doom II y BlooM original arrancaron y cerraron con código 0. [Métricas y muestras](build-runtime-phase1.2.9/comparison-traced) · [Plano v20](build-runtime-phase1.2.9/comparison-traced/12345/plans/trace-12345.svg) · [Captura BlooM](build-runtime-phase1.2.9/comparison-traced/12345/bloom/spawn.png)
+
+La partida de regresión en memoria recorrió `BPR001 → BPR002 → MAP02` con movimiento, disparo y uso de llaves. Registró 4/4 bajas en los dos mapas y salud 62 y 83 al salir. Los dos mapas publicaron el marcador de RNG de simulación intacto. [Registro de la partida](build-runtime-phase1.2.9/walk-obsidian-global-memory-12345-7654/stdout.log)
+
+El binario de esta iteración tiene SHA-256 `E8365062E1CCB5489394D70E11394A45D5FDA77BA0EFE7B91A7A5FD9110B42E9`. El binario de referencia en `build-phase0-x64` conserva `AB66458174FAF20387F9279F5FDA312CFBFD49135E6A422C92D49E21107048C3`. [Última compilación](build-phase129-corpora/build-hall-pass.log)
+
+Las tres muestras cuantifican divergencias que siguen abiertas. Los enlaces del grafo de habitaciones v20/BlooM fueron 10/12, 15/17 y 7/8. Los sectores fueron 3.532/88, 2.046/132 y 1.287/60. El emparejamiento usa el mismo número de habitaciones y semilla de entrada. Los perfiles conservan los parámetros propios de ambos generadores. Los tiempos del log de v20 y de BlooM miden tramos distintos. [Datos y configuraciones](build-runtime-phase1.2.9/comparison-traced/metrics.json)
+
+```powershell
+cmake --build build-bloom-phase124a --config RelWithDebInfo --target zdoom --parallel 4
+cmake -S src/procedural/tests -B build-procedural-tests -DOBSIDIAN_V20_SOURCE="$PWD/build-phase129-reference/source"
+cmake --build build-procedural-tests --config Release --parallel 4
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+.\src\procedural\tests\compare_obsidian_v20_primitives.ps1
+.\src\procedural\tests\run_progression_corpus.ps1 -OutputDirectory build-phase129-history
+0..2 | ForEach-Object { .\build-procedural-tests\Release\bloom_proc_tests.exe --combat-corpus $_ 256 }
+.\build-procedural-tests\Release\bloom_proc_tests.exe --obsidian-corpus 256
+.\build-procedural-tests\Release\bloom_proc_tests.exe --obsidian-global-corpus 256
+.\src\procedural\tests\smoke_obsidian_global.ps1 -RuntimeDirectory build-runtime-phase1.2.9 -TraceReferences
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode obsidian-global -Both -RuntimeDirectory build-runtime-phase1.2.9
+```
+
+La fase sigue abierta. El corpus de 4.096 mapas equivalentes requiere que las pasadas del Grower, los prefabs y el CSG produzcan sus propios mapas v20 dentro de BlooM. [Estado por componente](OBSIDIAN_COVERAGE.md)
+
+### Catálogo, crecimiento de áreas y trazas de v20
+
+Se extrajeron 728 reglas de `OBSIDIAN` y 114 de `BOXES_OF_DEATH` desde la versión oficial, con plantillas y metadatos expandidos. Las dos extracciones comparadas produjeron SHA-256 `243649F10BECFC70905887D855709EE6CFF0648AF4A8F73AAF55DF2EF4A95620`. El preprocesado C++ reprodujo los puntos focales, recuentos de crecimiento y rectángulos de las 842 reglas. Las pruebas de instalación cubren suelo recto, triángulos, colisiones con otra habitación y creación de una nueva área con conexión y cota preliminar heredada. La ponderación se comprobó con 64 semillas para omisiones, estilos y sesgos. La compilación Windows x64 y las pruebas pasaron. [Compilación actual](build-phase129-corpora/build-area-growth.log)
+
+Dos ejecuciones de Obsidian v20 con el perfil Doom II/Boom y semilla 12345 produjeron la misma traza, SHA-256 `48DC4C63DFA77E7B43369EDEC256D3835CD0A7A9474985DF847C66A14BC3C0DB`. Hubo 473 selecciones, con 152 aplicaciones, 319 rechazos y dos selecciones de `STOP`. La comprobación empareja cada selección con su resultado y registra anclajes y transformaciones de las aplicaciones. [Traza](build-phase129-reference/grammar/grower-12345.log) · [Repetición](build-phase129-reference/grammar/grower-12345-repeat.log)
+
+Los PWAD de esas dos ejecuciones produjeron hashes distintos. Una comparación de líneas que resuelve los índices a coordenadas y contenido de sidedefs, y conserva flags, especiales y tags, dio 7.185 frente a 7.183 registros y 72 entradas en la diferencia simétrica. Esa prueba conserva la orientación y los offsets. La primera variación observada entre esas ejecuciones está después de la traza del Grower. Queda por medir en qué punto aparece entre la realización, el CSG y la escritura del mapa.
+
+```powershell
+.\src\procedural\tests\compare_obsidian_v20_primitives.ps1 -GrammarOutput src/procedural/obsidian/catalog_v20.inc -OutputDirectory build-phase129-reference/grammar
+.\src\procedural\tests\compare_obsidian_v20_primitives.ps1 -GrowerTraceOutput build-phase129-reference/grammar/grower-12345.log -OutputDirectory build-phase129-reference/grammar
+ctest --test-dir build-procedural-tests -C Release -R obsidian_v20 -V
+```
+
+### Chunks y selección de escaleras
+
+Las pruebas de `ApplyRoomRule` instalaron `START_CLOSET_4x2`, `SPROUT_JOINER_3x2`, el joiner con apertura explícita `SPROUT_JOINER_1` de `BOXES_OF_DEATH` y `GROW_STAIRPAIR_4B`. Verificaron propiedad de seeds, enlaces, apertura reflejada, cota y giro de escaleras, reutilización del primer prefab y número de tiradas. El fixture de escaleras comprueba ambas direcciones verticales.
+
+Dos extracciones de las 87 definiciones Doom II/Boom produjeron SHA-256 `1241154574D07963214D871F50F4AC0EEF1B204BD9A739DCD99653988ED7C0FA`. El selector C++ coincidió con `Fab_find_matches` de v20 en 14 consultas con 287 candidatos acumulados. Se comprobaron pesos, elección al usar el orden de la referencia, preferencia de escalera consistente y restauración de rangos al iniciar otra habitación. El test toma los pesos efectivos del oráculo. [Datos del oráculo](build-phase129-reference/grammar/stair-matches.log) · [Compilación Windows x64](build-phase129-corpora/build-stair-selection.log)
+
+```powershell
+.\src\procedural\tests\compare_obsidian_v20_primitives.ps1 -StairPrefabOutput build-phase129-reference/grammar/stairs-repeat.inc -StairMatchOutput build-phase129-reference/grammar/stair-matches.log -OutputDirectory build-phase129-reference/grammar
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stair-oracle build-phase129-reference/grammar/stair-matches.log
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+```
+
+### Estado de datos v20 en C++
+
+`export_obsidian_v20_data.ps1` inyecta una sonda en una copia del portable oficial (SHA-256 `1465F924…`) al final de `ob_build_setup`, con la configuración `build-phase128-reference/12345/settings.cfg`. Vuelca 11.560 tablas (2.139.554 bytes) y los cuatro módulos activos. Dos ejecuciones dieron el mismo SHA-256 `4B9934CE3FBE8107868786E775B6931FC327ED8AF3389289BD29DFBF665EE900`. El volcado se convierte en `src/procedural/obsidian/data_doom2_boom_v20.inc`. `v20_data.cpp` lo carga sin Lua.
+
+La primera comprobación de ida y vuelta falló en el byte 1.578.141, porque rapidjson redondeaba un `double` sin `kParseFullPrecisionFlag`. Con ese indicador, el almacén nativo se vuelve a serializar byte a byte igual que el volcado. La carga completa más la nueva serialización tardó 218 ms en Release. Compilación MSVC Release de `obsidian_v20_tests` con código 0 y batería completa superada.
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -IncludeOutput src/procedural/obsidian/data_doom2_boom_v20.inc
+cmake --build build-procedural-tests --config Release --target obsidian_v20_tests --parallel 4
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --data-export build-phase129-reference/data-export/v20-data.jsonl
+.\build-procedural-tests\Release\obsidian_v20_tests.exe
+```
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

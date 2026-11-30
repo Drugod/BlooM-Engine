@@ -2,9 +2,13 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.6. El prototipo usa el namespace `BloomProc`. Las comprobaciones figuran en [TESTING.md](TESTING.md).
+Contratos de diseño de FASE 0.3 y estado del prototipo durante el portado de FASE 1.2.7. El prototipo usa el namespace `BloomProc`. Las comprobaciones figuran en [TESTING.md](TESTING.md).
 
 ## Implementaciones existentes
+
+### Obsidian Native
+
+`Jugar-Procedural.bat 12345 obsidian-global` arranca el Grower global de la Fase 1.2.8. La opción equivalente es `-procedural -obsidian-native -procglobalgrower`. El lanzador conserva `obsidian-native` para el realizador de 1.2.7. Ambos aceptan las opciones de progresión, detalle y combate. Los prefijos de exportación son `obsidian-global-v1` y `obsidian-native-v1`. La semilla de población es independiente de la arquitectura. [Cobertura](OBSIDIAN_AUDIT.md) · [Comparación](TESTING.md)
 
 ### Combat Director
 

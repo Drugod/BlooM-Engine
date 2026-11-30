@@ -2,6 +2,7 @@
 // Obsidian's quest division and entry-side key placement informed the
 // progression cuts. This implementation uses BlooM's own graph and UDMF.
 #include "proc_progression.h"
+#include "obsidian/global_grower.h"
 #include "proc_director.h"
 #include "proc_rng.h"
 #include <algorithm>
@@ -51,6 +52,7 @@ LevelPlan PlanQuest(const LevelOptions& options,const DirectorOptions& director,
     auto profile = director;
     profile.extraLinkChance = profile.extraLinkChance*settings.nonlinear/100;
     auto plan = PlanDesign(base,profile,seed);
+    if (options.obsidianGlobal) Obsidian::GrowTopology(plan,options,StageSeed(seed,RandomStage::Planning,128));
     const auto [hub,exit,goal] = *plan.gate;
     auto& graph = plan.topology;
     auto& quest = plan.quest.emplace();
@@ -192,6 +194,7 @@ std::vector<WalkStep> PlanProgressionWalk(const GeneratedLevel& level,QuestRepor
     for (const auto& line : map.lines)
     {
         const auto a = map.vertices[line.v1], b = map.vertices[line.v2];
+        if (a.x != b.x && a.y != b.y) continue; // The Obsidian adapter removes clipped walk cells.
         Link p{std::min(a.x,b.x)/Unit,std::min(a.y,b.y)/Unit};
         const Link q{std::max(a.x,b.x)/Unit,std::max(a.y,b.y)/Unit};
         const int dx = int(p.first != q.first), dy = int(p.second != q.second);

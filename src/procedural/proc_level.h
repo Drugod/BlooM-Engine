@@ -26,6 +26,8 @@ struct LevelOptions
     DetailOptions detail;
     int recipeVersion = 0; // Automatic: legacy without detail, v2 with detail.
     int workCells = 100000;
+    bool obsidian = false;
+    bool obsidianGlobal = false;
 };
 
 inline int RecipeVersion(const LevelOptions& options)
@@ -105,6 +107,10 @@ struct GeneratedLevel
     Vertex objectiveApproach{};
     std::vector<ReservedVolume> reserved;
     QuestPlacement quest;
+    struct CornerCut { Vertex corner, first, second; };
+    std::vector<CornerCut> obsidianCuts;
+    int obsidianRules = 0, obsidianAreas = 0, obsidianDiagonals = 0, obsidianSectors = 0, obsidianCaverns = 0;
+    int globalSprouts = 0, globalRejected = 0, globalSeeds = 0;
 };
 
 void ValidateLevelOptions(const LevelOptions& options);

@@ -4,6 +4,10 @@
 #include "proc_level.h"
 #include "proc_rng.h"
 #include "proc_shapes.h"
+#include "obsidian/grower.h"
+#include "obsidian/cave.h"
+#include "obsidian/global_grower.h"
+#include "obsidian/seed.h"
 #include "proc_director.h"
 
 #include <algorithm>
@@ -264,6 +268,9 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     std::vector<int> columns(columnsCount+1), rows(rowsCount+1);
     std::vector<int> widths(columnsCount), heights(rowsCount);
     std::vector<Footprint> rooms;
+    std::vector<bool> caverns;
+    std::vector<Obsidian::Growth> grown;
+    std::vector<DetailCell> scales, origins;
     auto role = [&](size_t id) { return plan.topology.roles.empty() ? RoomRole::Automatic : plan.topology.roles[id]; };
     for (auto [column,row] : plan.spatial.slots)
     {
@@ -271,7 +278,13 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             NextProceduralRandom(rng);
         ShapeFamily family;
         const auto design = DesignFor(role(rooms.size()));
-        const auto footprint = GenerateArchitecturalFootprint(grammar,family,design.shape);
+        Footprint footprint;
+        if (options.obsidian)
+        {
+            auto& growth = grown.emplace_back(Obsidian::Grow(grammar,2+int(role(rooms.size()) == RoomRole::Arena)));
+            for (const auto& [point,halves] : growth.seeds) footprint.insert(point);
+        }
+        else footprint = GenerateArchitecturalFootprint(grammar,family,design.shape);
         int scaleX = std::max(options.corridorWidth, options.roomSize + Draw(place, 2)+design.x);
         int scaleY = std::max(options.corridorWidth, options.roomSize + Draw(place, 2)+design.y);
         if (role(rooms.size()) == RoomRole::Courtyard)
@@ -283,7 +296,10 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         Footprint cells;
         for (auto [x,y] : footprint)
             Fill(cells, {x*scaleX, y*scaleY, (x+1)*scaleX, (y+1)*scaleY});
+        caverns.push_back(options.obsidian && role(rooms.size()) == RoomRole::Exploration &&
+            Obsidian::CarveCavern(cells,StageSeed(realizationSeed,RandomStage::Detail,rooms.size())));
         const auto b = Extents(cells);
+        scales.emplace_back(scaleX,scaleY);
         widths[column] = std::max(widths[column], b.x2-b.x1);
         heights[row] = std::max(heights[row], b.y2-b.y1);
         rooms.push_back(std::move(cells));
@@ -296,20 +312,30 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         const int center = positions.back() / 2;
         for (auto& position : positions) position -= center;
     };
-    bands(columns, widths);
-    bands(rows, heights);
-    for (size_t i = 0; i < rooms.size(); ++i)
+    Obsidian::GlobalGrowth global;
+    if (options.obsidianGlobal)
     {
-        const auto [column,row] = plan.spatial.slots[i];
-        const auto b = Extents(rooms[i]);
-        const int x = columns[column] + (columns[column+1] - columns[column] - (b.x2-b.x1))/2 + Draw(place, 9)-4;
-        const int y = rows[row] + (rows[row+1] - rows[row] - (b.y2-b.y1))/2 + Draw(place, 9)-4;
-        rooms[i] = Translate(rooms[i], {x-b.x1,y-b.y1});
+        global = Obsidian::GrowGlobal(rooms,plan,options,place);
+        origins = std::move(global.origins);
+    }
+    else
+    {
+        bands(columns, widths);
+        bands(rows, heights);
+        for (size_t i = 0; i < rooms.size(); ++i)
+        {
+            const auto [column,row] = plan.spatial.slots[i];
+            const auto b = Extents(rooms[i]);
+            const int x = columns[column] + (columns[column+1] - columns[column] - (b.x2-b.x1))/2 + Draw(place, 9)-4;
+            const int y = rows[row] + (rows[row+1] - rows[row] - (b.y2-b.y1))/2 + Draw(place, 9)-4;
+            origins.emplace_back(x-b.x1,y-b.y1);
+            rooms[i] = Translate(rooms[i], origins.back());
+        }
     }
 
     // Let the first adjacent pair share a wall when their matching ports fit
     // within the same row. Other edges are routed through the gaps between slots.
-    if ((!options.verticality || plan.gate) && plan.spatial.slots[0].second == plan.spatial.slots[1].second &&
+    if (!options.obsidianGlobal && (!options.verticality || plan.gate) && plan.spatial.slots[0].second == plan.spatial.slots[1].second &&
         plan.spatial.slots[1].first == plan.spatial.slots[0].first+1 &&
         std::find(plan.topology.links.begin(),plan.topology.links.end(),std::pair{0,1}) != plan.topology.links.end())
     {
@@ -326,6 +352,9 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         {
             rooms[0] = Translate(rooms[0], {directPlane-a.plane,0});
             rooms[1] = Translate(rooms[1], {directPlane-b.plane,deltaY});
+            origins[0].first += directPlane-a.plane;
+            origins[1].first += directPlane-b.plane;
+            origins[1].second += deltaY;
         }
     }
 
@@ -336,6 +365,28 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     Require(int(occupied.size()) <= options.workCells, "Working cell budget exceeded during room placement.");
 
     GeneratedLevel level;
+    level.globalSprouts = global.sprouts;
+    level.globalRejected = global.rejected;
+    level.globalSeeds = global.seedCount;
+    level.obsidianCaverns = int(std::count(caverns.begin(),caverns.end(),true));
+    for (size_t room = 0; room < grown.size(); ++room)
+    {
+        const auto [w,h] = scales[room];
+        const auto [ox,oy] = origins[room];
+        std::set<int> areas;
+        level.obsidianRules += int(grown[room].rules.size());
+        for (const auto& [cell,halves] : grown[room].seeds)
+        {
+            for (const auto& half : halves) areas.insert(half.area);
+            if (halves.size() != 1 || halves.front().corner < 0) continue;
+            auto corner = [&](int x, int y) {
+                return Vertex{(ox+(cell.first+x)*w)*Unit,(oy+(cell.second+y)*h)*Unit};
+            };
+            const auto cut = Obsidian::EmptySeedTriangle(corner(0, 0), corner(1, 1), halves.front().corner);
+            level.obsidianCuts.push_back({cut.corner, cut.first, cut.second});
+        }
+        level.obsidianAreas += int(areas.size());
+    }
     level.topology = plan.topology;
     auto& map = level.map;
     map.recipeVersion = RecipeVersion(options);
@@ -393,11 +444,24 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     };
     int exitDoorSector = -1;
     constexpr int GateTag = 900;
+    auto orient = [&](int& from,int& to) {
+        const auto a = Extents(rooms[from]), b = Extents(rooms[to]);
+        if (options.obsidianGlobal)
+        {
+            const int x = std::max(a.x1-b.x2,b.x1-a.x2);
+            const int y = std::max(a.y1-b.y2,b.y1-a.y2);
+            const bool alongX = x >= y;
+            if (alongX ? a.x1 > b.x1 : a.y1 > b.y1) std::swap(from,to);
+            return alongX;
+        }
+        const bool horizontal = plan.spatial.slots[from].second == plan.spatial.slots[to].second;
+        if (plan.spatial.slots[to] < plan.spatial.slots[from]) std::swap(from,to);
+        return horizontal;
+    };
     for (auto [from,to] : plan.topology.links)
     {
         auto routing = StageSeed(realizationSeed,RandomStage::Routing,(uint64_t(from)<<32)|uint64_t(to));
-        const bool horizontal = plan.spatial.slots[from].second == plan.spatial.slots[to].second;
-        if (plan.spatial.slots[to] < plan.spatial.slots[from]) std::swap(from,to);
+        const bool horizontal = orient(from,to);
         const auto slot = plan.spatial.slots[to];
         const auto fromBounds = Extents(rooms[from]), toBounds = Extents(rooms[to]);
         const bool direct = horizontal ? fromBounds.x2 == toBounds.x1 : fromBounds.y2 == toBounds.y1;
@@ -429,10 +493,29 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         const int sector = direct ? -1 : int(map.sectors.size());
         bool bent = false;
         RouteStart route;
-        Require(Route(occupied, openings, rooms[from], rooms[to], horizontal,
+        if (options.obsidianGlobal)
+        {
+            if (direct)
+            {
+                Require(global.startPort && plan.gate && LinkKey(from,to) == LinkKey(0,plan.gate->hub),
+                    "Direct connection lacks a committed grammar focal port.");
+                OpenPort(openings,{global.startPort->plane,global.startPort->start},horizontal,global.startWidth);
+            }
+            else
+            {
+                Obsidian::GlobalRoute hallway;
+                Require(Obsidian::GrowHallway(occupied,rooms[from],rooms[to],horizontal,options.corridorWidth,
+                    reserve,endReserve,routing,hallway),"Global hallway exhausted its seed proposals.");
+                for (const auto cell : hallway.seeds) occupied.emplace(cell,sector);
+                route = {{hallway.entry.plane,hallway.entry.start},{hallway.exit.plane,hallway.exit.start}};
+                OpenPort(openings,route.port,horizontal,options.corridorWidth);
+                OpenPort(openings,route.end,horizontal,options.corridorWidth);
+                bent = hallway.bends != 0;
+            }
+        }
+        else Require(Route(occupied, openings, rooms[from], rooms[to], horizontal,
             horizontal ? columns[slot.first] : rows[slot.second], options.corridorWidth, sector, independent ? routing : rng, bent,
-            reserve, route,false,endReserve),
-            "Cannot route a connection without overlap.");
+            reserve, route,false,endReserve),"Cannot route a connection without overlap.");
         level.corridors.push_back(sector);
         const int ceiling = std::max(floors[from],floors[to]) + headroom+stairCount*options.stepHeight;
         if (!direct) addSector(floors[to],ceiling);
@@ -649,8 +732,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     std::set<int> sightSectors;
     for (auto [from,to] : plan.spatial.sightlines)
     {
-        const bool horizontal = plan.spatial.slots[from].second == plan.spatial.slots[to].second;
-        if (plan.spatial.slots[to] < plan.spatial.slots[from]) std::swap(from,to);
+        const bool horizontal = orient(from,to);
         const auto slot = plan.spatial.slots[to];
         const auto side = Extents(rooms[from]), other = Extents(rooms[to]);
         Require(horizontal ? side.x2 < other.x1 : side.y2 < other.y1, "Sightline needs a separate viewing recess.");
@@ -658,9 +740,10 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         auto random = StageSeed(realizationSeed,RandomStage::Routing,0x10000u+unsigned(from)*32u+unsigned(to));
         bool bent = false;
         RouteStart view;
+        const int guide = options.obsidianGlobal ? (horizontal ? side.x2+other.x1 : side.y2+other.y1)/2 :
+            horizontal ? columns[slot.first] : rows[slot.second];
         Require(Route(occupied,sightWindows,rooms[from],rooms[to],horizontal,
-            horizontal ? columns[slot.first] : rows[slot.second],2,sector,random,bent,0,view,true),
-            "Requested rooms have no clear sightline.");
+            guide,2,sector,random,bent,0,view,true),"Requested rooms have no clear sightline.");
         Require(int(occupied.size()) <= options.workCells,"Working cell budget exceeded while routing a sightline.");
         addSector(16,std::min(map.sectors[from].ceiling,map.sectors[to].ceiling));
         sightSectors.insert(sector);
@@ -672,6 +755,57 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     for (const auto& edge : sightWindows) openings.erase(edge);
     detail.windows.insert(sightWindows.begin(),sightWindows.end());
     detail.sealed.insert(sightSectors.begin(),sightSectors.end());
+    for (size_t room = 1; room < grown.size(); ++room)
+    {
+        if (int(room) == level.topology.exitRoom) continue;
+        const auto [w,h] = scales[room];
+        const auto [ox,oy] = origins[room];
+        std::map<int,Footprint> areaCells;
+        auto parent = [&](Point p) {
+            const auto found = occupied.find(p);
+            return found != occupied.end() && found->second == int(room) && !questSpots.contains(p);
+        };
+        for (const auto& [cell,halves] : grown[room].seeds)
+        {
+            if (halves.size() != 1 || halves[0].corner >= 0 || halves[0].area < 2) continue;
+            const int x0 = ox+cell.first*w, y0 = oy+cell.second*h;
+            for (int x = x0; x < x0+w; ++x)
+                for (int y = y0; y < y0+h; ++y)
+                {
+                    const Point p{x,y};
+                    if (parent(p) && std::all_of(Neighbors.begin(),Neighbors.end(),[&](Point d) {
+                        return parent(Add(p,d));
+                    })) areaCells[halves[0].area].insert(p);
+                }
+        }
+        for (auto& [area,cells] : areaCells)
+        {
+            // Keep a parent tile between two grammar areas so their portals
+            // preserve the progression graph and access to existing details.
+            std::erase_if(cells,[&](Point p) {
+                return std::any_of(Neighbors.begin(),Neighbors.end(),[&](Point d) { return !parent(Add(p,d)); });
+            });
+            if (cells.size() < 4 || int(map.sectors.size()) >= options.detail.sectors) continue;
+            auto sector = map.sectors[room];
+            if (options.verticality && sector.ceiling-sector.floor >= map.navigation.minClearance+16 &&
+                map.navigation.maxStep >= 16) sector.floor += 16;
+            sector.light = std::min(255,sector.light+12);
+            sector.floorTexture = profile.palette.platform;
+            sector.tag = 0;
+            sector.secret = false;
+            const int id = int(map.sectors.size());
+            map.sectors.push_back(std::move(sector));
+            for (const auto cell : cells)
+            {
+                occupied[cell] = id;
+                const auto corners = Corners(cell);
+                for (size_t d = 0; d < Neighbors.size(); ++d)
+                    if (!cells.contains(Add(cell,Neighbors[d]))) openings.insert(EdgeKey(corners[d],corners[(d+1)%4]));
+            }
+            detail.passages.emplace(int(room),id);
+            ++level.obsidianSectors;
+        }
+    }
     for (const auto& [cell,sector] : occupied)
         for (const auto& volume : plan.spatial.reserved)
             Require(cell.first < volume.x1 || cell.first >= volume.x2 ||
@@ -732,7 +866,8 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             const std::string material = passable || visual ? "-" :
                 isExit || isObjective || questSwitch != questSwitches.end() ? profile.exitSwitch :
                 detail.solidFacing.contains(adjacent) ? detail.solidFacing.at(adjacent) :
-                detail.trim.contains(sector) && neighbor < 0 ? detail.trim.at(sector) : profile.wall;
+                detail.trim.contains(sector) && neighbor < 0 ? detail.trim.at(sector) :
+                sector < int(caverns.size()) && caverns[sector] ? profile.palette.exteriorWall : profile.wall;
             const auto liftTrigger = liftTriggers.find(key);
             if (liftTrigger != liftTriggers.end())
             {
@@ -1053,8 +1188,8 @@ GeneratedLevel RealizeLevelPlan(const RoomProfile& profile, const LevelOptions& 
                 std::find(links.begin(),links.end(),LinkKey(a,b)) != links.end(),"Invalid one-way route.");
     }
     for (auto [a,b] : links)
-        Require(a >= 0 && a < b && b < rooms && std::abs(slots[a].first-slots[b].first) +
-            std::abs(slots[a].second-slots[b].second) == 1, "Requested route requires adjacent spatial slots.");
+        Require(a >= 0 && a < b && b < rooms && (options.obsidianGlobal || std::abs(slots[a].first-slots[b].first) +
+            std::abs(slots[a].second-slots[b].second) == 1), "Invalid requested room connection.");
     for (auto [a,b] : visual)
         Require(options.detail.profile && a >= 0 && a < b && b < rooms, "Invalid requested visual connection.");
     for (auto [a,b] : sightlines)
