@@ -498,6 +498,108 @@ static void TestAudit(const BloomProc::RoomProfile& profile)
     Check(accepted == 0,"Audit regressions failed");
 }
 
+static void RunProgressionCorpus(const BloomProc::RoomProfile& profile, bool quest, int variant, int count)
+{
+    using namespace BloomProc;
+    Check(variant >= 0 && variant < (quest ? 4 : 5) && count > 0,"Invalid corpus settings.");
+    const auto start = std::chrono::steady_clock::now();
+    int candidates = 0, rejected = 0, valid = 0, maxV = 0, maxL = 0, maxS = 0, maxAttempts = 0, viewRetries = 0;
+    std::map<std::string,int> reasons;
+    std::set<uint64_t> structures;
+    for (int i = 0; i < count; ++i)
+    {
+        LevelOptions options;
+        QuestOptions progression;
+        DirectorOptions director;
+        options.rooms = quest ? std::array{8,12,20}[i%3] : std::array{6,10,20,10,20}[variant];
+        options.verticality = quest ? i%3 : std::array{0,1,1,0,2}[variant];
+        options.detail.profile = quest ? 1+i%2 : std::array{0,1,2,3,3}[variant];
+        options.roomSize = 1+i%2;
+        if (quest)
+        {
+            progression.keys = variant;
+            progression.objectives = std::array{3,1,4,5}[variant];
+            progression.secrets = std::min(std::min(variant+1,3),options.rooms-6);
+            progression.dependencies = std::array{0,35,60,100}[variant];
+        }
+        try
+        {
+            DesignReport d;
+            QuestReport q;
+            const auto level = quest ? GenerateQuest(profile,options,director,progression,uint64_t(i),&q) :
+                GenerateDirectedLevel(profile,options,director,uint64_t(i),&d);
+            candidates += quest ? q.candidates : d.candidates;
+            rejected += quest ? q.rejected : director.candidates-d.candidates;
+            viewRetries += quest ? q.sightlineRetries : d.sightlineRetries;
+            const auto& rejection = quest ? q.rejection : d.rejection;
+            if (!rejection.empty()) ++reasons[rejection];
+            if (quest) structures.insert(q.structure);
+            maxV = std::max(maxV,int(level.map.vertices.size()));
+            maxL = std::max(maxL,int(level.map.lines.size()));
+            maxS = std::max(maxS,int(level.map.sectors.size()));
+            maxAttempts = std::max(maxAttempts,level.attempts);
+            if (i%64 == 0)
+            {
+                const auto second = quest ? GenerateQuest(profile,options,director,progression,uint64_t(i)) :
+                    GenerateDirectedLevel(profile,options,director,uint64_t(i));
+                Check(WriteWAD(level.map,profile,i) == WriteWAD(second.map,profile,i),"Corpus changed on replay.");
+            }
+            ++valid;
+        }
+        catch (const std::exception& error)
+        {
+            ++reasons[error.what()];
+            std::cerr << "Rejected seed " << i << ": " << error.what() << '\n';
+        }
+    }
+    const auto ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    std::cout << (quest ? "Quest" : "Director") << ' ' << variant << ": valid " << valid << '/' << count <<
+        ", candidates " << candidates << ", rejected " << rejected << ", max realization attempts " << maxAttempts <<
+        ", view retries " << viewRetries << ", structures " << structures.size() <<
+        ", max sectors/vertices/lines " << maxS << '/' << maxV << '/' << maxL <<
+        ", mean ms " << ms/count << '\n';
+    for (const auto& [reason,n] : reasons) std::cout << n << ": " << reason << '\n';
+    Check(valid == count,"Corpus rejected complete maps.");
+}
+
+static void TestQuest(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    LevelOptions options;
+    options.rooms = 9;
+    options.detail.profile = 1;
+    QuestOptions settings;
+    for (int keys = 0; keys <= 3; ++keys)
+    {
+        settings.keys = keys;
+        settings.objectives = std::max(3,keys);
+        QuestReport report;
+        const auto level = GenerateQuest(profile,options,{},settings,12345,&report);
+        Check(level.map.things.size() == size_t(keys+1) && level.map.noJump && report.secrets == settings.secrets &&
+            report.mainDistance > 0 && report.candidates > 0,"Unexpected progression profile output.");
+        const auto wad = WriteWAD(level.map,profile,12345);
+        const auto copy = GenerateQuest(profile,options,{},settings,12345);
+        Check(wad == WriteWAD(copy.map,profile,12345),"Quest generation is not deterministic.");
+    }
+    settings.keys = settings.objectives = 1;
+    settings.secrets = 0;
+    options.rooms = 6;
+    options.recipeVersion = 2;
+    auto plan = PlanQuest(options,{},settings,125);
+    const auto okay = RealizeLevelPlan(profile,options,125,plan);
+    ValidateQuest(plan,okay);
+    plan.quest->objectives.front().room = plan.topology.exitRoom;
+    const auto deadlock = RealizeLevelPlan(profile,options,125,plan);
+    Reject([&] { ValidateQuest(plan,deadlock); });
+    plan.quest->objectives.front().room = 4;
+    std::erase_if(plan.quest->thresholds,[&](const Threshold& gate) {
+        return gate.link.first == plan.topology.exitRoom || gate.link.second == plan.topology.exitRoom;
+    });
+    const auto bypass = RealizeLevelPlan(profile,options,125,plan);
+    Reject([&] { ValidateQuest(plan,bypass); });
+    std::cout << "Quest: four key profiles, deterministic PWADs, rejected self-lock and early exit.\n";
+}
+
 static void TestDirector(const BloomProc::RoomProfile& profile)
 {
     using namespace BloomProc;
@@ -700,7 +802,8 @@ int main(int argc, char** argv)
     try
     {
         const RoomProfile p = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM", "BPR001", "MAP02",
-            {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1","BIGDOOR2","BIGDOOR7"}};
+            {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1","BIGDOOR2","BIGDOOR7"},
+            {}, {}, "doom2", {{13,1,"DOORRED"},{5,2,"DOORBLU"},{6,3,"DOORYEL"}}};
         if (argc == 3 && std::string_view(argv[1]) == "--exits")
         {
             LevelOptions options;
@@ -713,7 +816,62 @@ int main(int argc, char** argv)
             return 0;
         }
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+        if (command == "--quest-walk" || command == "--director-walk" || command == "--quest-secrets")
+        {
+            LevelOptions options;
+            options.rooms = 8;
+            options.detail.profile = 1;
+            options.separation = 0;
+            QuestOptions quest;
+            const uint64_t seed = argc > 2 ? ParseSeed(argv[2]) : 12345;
+            for (unsigned ordinal : {0,1})
+            {
+                const auto effective = ProceduralRecipe{seed,2}.MapSeed(ordinal);
+                const auto level = command != "--director-walk" ? GenerateQuest(p,options,{},quest,effective) :
+                    GenerateDirectedLevel(p,options,{},effective);
+                const auto replay = PlanProgressionWalk(level,nullptr,command=="--quest-secrets",command!="--director-walk");
+                for (int sector : level.quest.shortcutGates)
+                    std::cout << ordinal << " shortcut " << sector << '\n';
+                for (int sector : level.quest.gates)
+                    if (level.map.sectors[sector].raisedBarrier)
+                        std::cout << ordinal << " barrier " << sector << '\n';
+                for (size_t i = 0; i < replay.size(); ++i)
+                {
+                    const auto step = replay[i];
+                    if (i > 0 && i+1 < replay.size() && replay[i-1].angle < 0 && step.angle < 0 && replay[i+1].angle < 0)
+                    {
+                        const auto a = replay[i-1].point, b = step.point, c = replay[i+1].point;
+                        if (b.x-a.x == c.x-b.x && b.y-a.y == c.y-b.y) continue;
+                    }
+                    std::cout << ordinal << ' ' << step.point.x << ' ' << step.point.y << ' ' << step.angle << '\n';
+                }
+            }
+            return 0;
+        }
+        if ((command == "--quest-corpus" || command == "--director-corpus") && argc == 4)
+        {
+            RunProgressionCorpus(p,command == "--quest-corpus",int(ParseSeed(argv[2])),int(ParseSeed(argv[3])));
+            return 0;
+        }
+        if (command == "--quest")
+        {
+            LevelOptions options;
+            options.verticality = 1;
+            options.detail.profile = 1;
+            QuestOptions quest;
+            const uint64_t seed = argc > 2 ? ParseSeed(argv[2]) : 12345;
+            if (argc > 3) options.rooms = int(ParseSeed(argv[3]));
+            if (argc > 4) quest.keys = int(ParseSeed(argv[4]));
+            if (argc > 5) quest.objectives = int(ParseSeed(argv[5]));
+            if (argc > 6) quest.secrets = int(ParseSeed(argv[6]));
+            QuestReport report;
+            auto level = GenerateQuest(p,options,{},quest,ProceduralRecipe{seed,2}.MapSeed(0),&report);
+            std::cout << "Quest: " << report.mainDistance << ' ' << report.savings << ' ' << report.secrets << ' '
+                << report.candidates << ' ' << report.rejected << '\n';
+            return 0;
+        }
         if (command == "--director-tests") { TestDirector(p); return 0; }
+        if (command == "--quest-tests") { TestQuest(p); return 0; }
         if (command == "--director" || command == "--director-probe")
         {
             LevelOptions options;
@@ -756,6 +914,7 @@ int main(int argc, char** argv)
         TestAudit(p);
         TestPublicationAndPlans(p);
         TestDirector(p);
+        TestQuest(p);
         auto m = GenerateRoom(p, 12345);
         const auto a = WriteWAD(m, p, 12345);
         Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");

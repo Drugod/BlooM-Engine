@@ -65,7 +65,7 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
     int exitRoom, const std::vector<std::pair<int,int>>& routes, Grid& occupied,
     std::set<Edge>& openings, Cell spawn, Edge exit, std::optional<Edge> objective, const DetailOptions& o, int workCells,
     const RoomProfile::Palette& palette, uint64_t seed, const std::vector<RoomRole>& roles,
-    const std::vector<std::pair<int,int>>& visualLinks)
+    const std::vector<std::pair<int,int>>& visualLinks, const std::set<DetailCell>& questSpots)
 {
     ArchitectureDetails result;
     if (!o.profile) return result;
@@ -81,7 +81,8 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
         {DetailKind::Platform,16,0,8,2,palette.step},
         {DetailKind::Molding,8,-8,-6,2,palette.frame},
     };
-    std::set<Cell> protectedCells{spawn};
+    auto protectedCells = questSpots;
+    protectedCells.insert(spawn);
     for (const auto& [p,id] : occupied)
         for (const auto d : Directions)
         {
@@ -115,13 +116,13 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
         auto& base = map.sectors[id];
         const auto role = roles.empty() ? RoomRole::Automatic : roles[id];
         auto outdoorRng = StageSeed(seed,RandomStage::Detail,uint64_t(id));
-        const bool outside = (role == RoomRole::Automatic || role == RoomRole::Courtyard) && !anchor && room.size() >= 65 &&
-            (role == RoomRole::Courtyard || int(NextProceduralRandom(outdoorRng)%100) < (8 + 10*o.profile)*o.outdoors/100) &&
+        const bool outside = !anchor && room.size() >= 65 && (role == RoomRole::Courtyard ||
+            (role == RoomRole::Automatic && int(NextProceduralRandom(outdoorRng)%100) < (8 + 10*o.profile)*o.outdoors/100 &&
             std::none_of(routes.begin(),routes.end(),[&](auto link)
             {
                 return (link.first == id && result.courtyardRooms[link.second]) ||
                     (link.second == id && result.courtyardRooms[link.first]);
-            });
+            })));
         if (!outside && role == RoomRole::Courtyard)
             throw std::runtime_error("Requested courtyard does not fit this room or its neighbors.");
         if (outside)
@@ -149,6 +150,7 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
         {
             const bool window = rule.kind == DetailKind::Window;
             auto sector = map.sectors[id];
+            sector.secret = false;
             sector.floor += rule.floor;
             sector.ceiling += rule.ceiling;
             const auto& parent = map.sectors[id];

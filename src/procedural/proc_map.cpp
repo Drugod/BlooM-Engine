@@ -144,7 +144,8 @@ void ValidatePlanarGeometry(const Map& map)
         "Player start lies outside the map.");
     const int floor = map.sectors[spawnSector].floor;
     for (int id : footprint)
-        Require(!map.sectors[id].closedDoor && map.sectors[id].floor <= floor && map.sectors[id].ceiling-floor >= nav.height,
+        Require(!map.sectors[id].closedDoor && !map.sectors[id].raisedBarrier &&
+            map.sectors[id].floor <= floor && map.sectors[id].ceiling-floor >= nav.height,
             "Player start lacks vertical clearance.");
 }
 
@@ -230,23 +231,29 @@ void ValidateRoom(const Map& m)
 void ValidateLevelMap(const Map& m)
 {
     ValidatePolicies(m);
-    Require(m.sectors.size() >= 2 && m.sectors.size() <= GeometryLimits::sectors && m.things.size() == 1 &&
+    Require(m.sectors.size() >= 2 && m.sectors.size() <= GeometryLimits::sectors && !m.things.empty() &&
+        m.things.size() <= 1+m.keys.size() &&
         !m.vertices.empty() && m.vertices.size() <= GeometryLimits::vertices && m.lines.size() <= GeometryLimits::lines &&
         m.sides.size() <= 2*GeometryLimits::lines, "Multisector map exceeds format bounds.");
     std::set<std::pair<int,int>> coordinates, edges;
-    std::set<int> tags, doorTags, doorActions;
+    std::set<int> tags, doorTags, barrierTags, doorActions, barrierActions;
     std::vector<int> doorCeilings(m.sectors.size(),4096);
     std::vector<std::set<int>> doorNeighbors(m.sectors.size());
     for (const auto& v : m.vertices)
         Require(v.x >= -24000 && v.x <= 24000 && v.y >= -24000 && v.y <= 24000 &&
             coordinates.emplace(v.x, v.y).second, "Invalid or duplicate vertex.");
     for (const auto& s : m.sectors)
+    {
+        Require(!(s.closedDoor && s.raisedBarrier),"Sector has incompatible transformations.");
+        auto& triggers = s.closedDoor ? doorTags : s.raisedBarrier ? barrierTags : tags;
         Require(int64_t(s.ceiling) - s.floor >= m.navigation.height && s.floor >= -4096 && s.ceiling <= 4096 &&
             s.light >= 0 && s.light <= 255 && Identifier(s.floorTexture) && Identifier(s.ceilingTexture) &&
-            (s.tag == 0 ? !s.closedDoor : s.tag > 0 && s.tag <= 32767 &&
-                (s.closedDoor ? (doorTags.insert(s.tag),true) : tags.insert(s.tag).second)),
+            (s.tag == 0 ? !s.closedDoor && !s.raisedBarrier : s.tag > 0 && s.tag <= 32767 &&
+                (triggers.insert(s.tag).second || s.closedDoor || s.raisedBarrier)),
             "Invalid or uneven sector.");
-    for (int tag : doorTags) Require(!tags.contains(tag), "Door tag overlaps another action.");
+    }
+    for (int tag : doorTags) Require(!tags.contains(tag) && !barrierTags.contains(tag),"Door tag overlaps another action.");
+    for (int tag : barrierTags) Require(!tags.contains(tag),"Barrier tag overlaps another action.");
     std::vector<bool> used(m.sides.size());
     std::map<std::pair<int,int>, int> balance;
     int exits = 0;
@@ -272,6 +279,7 @@ void ValidateLevelMap(const Map& m)
         const auto& b = m.vertices[l.v2];
         Require((a.x == b.x) != (a.y == b.y), "Degenerate or nonorthogonal linedef.");
         const int front = side(l.front, l.v1, l.v2, !l.blocking || l.visual);
+        Require(!l.drop || (!l.blocking && l.back >= 0),"Invalid drop boundary.");
         if (l.back >= 0)
         {
             const int back = side(l.back, l.v2, l.v1, !l.blocking || l.visual);
@@ -279,10 +287,13 @@ void ValidateLevelMap(const Map& m)
             const auto& aSector = m.sectors[front];
             const auto& bSector = m.sectors[back];
             for (auto [door,neighbor] : {std::pair{front,back},std::pair{back,front}})
-                if (m.sectors[door].closedDoor)
+                if (m.sectors[door].closedDoor || m.sectors[door].raisedBarrier)
                 {
-                    Require(!m.sectors[neighbor].closedDoor && !l.blocking && !l.visual &&
-                        !m.sides[l.front].upper.empty() && !m.sides[l.back].upper.empty(),
+                    const bool barrier = m.sectors[door].raisedBarrier;
+                    Require(!m.sectors[neighbor].closedDoor && !m.sectors[neighbor].raisedBarrier && !l.blocking && !l.visual &&
+                        !(barrier ? m.sides[l.front].lower : m.sides[l.front].upper).empty() &&
+                        !(barrier ? m.sides[l.back].lower : m.sides[l.back].upper).empty() &&
+                        (!barrier || m.sectors[door].floor == m.sectors[neighbor].floor),
                         "Invalid door portal or missing door faces.");
                     doorNeighbors[door].insert(neighbor);
                     doorCeilings[door] = std::min(doorCeilings[door],m.sectors[neighbor].ceiling);
@@ -293,32 +304,52 @@ void ValidateLevelMap(const Map& m)
                     "Invalid visual opening.");
             if (!l.blocking)
                 Require(opening >= m.navigation.minClearance &&
-                    (l.special == m.actions.lift || std::abs(aSector.floor-bSector.floor) <= m.navigation.maxStep),
+                    (l.special == m.actions.lift || (!l.drop && std::abs(aSector.floor-bSector.floor) <= m.navigation.maxStep) ||
+                        (l.drop && m.noJump && l.special == 0 && std::abs(aSector.floor-bSector.floor) > m.navigation.maxStep)),
                     "Final navigation clearance or step height is invalid.");
         }
         else Require(l.back == -1 && l.blocking && !l.visual, "Open exterior wall.");
         const bool lift = l.special == m.actions.lift && l.playerUse && l.useBack && l.repeat &&
             l.back >= 0 && !l.blocking && tags.contains(l.args[0]) && l.args[1] > 0 && l.args[2] > 0 && l.args[3] == 0;
-        const bool door = l.special == m.actions.openDoor && l.playerUse && l.back == -1 &&
-            !l.repeat && !l.useBack && doorTags.contains(l.args[0]) && l.args[1] == m.actions.doorSpeed &&
-            l.args[2] == 0 && l.args[3] == 0 && l.args[4] == 0 && doorActions.insert(l.args[0]).second;
+        const bool use = l.playerUse && l.args[1] == m.actions.doorSpeed && l.args[2] == 0 && l.args[4] == 0;
+        const bool local = l.back >= 0 && l.useBack && l.repeat && !l.blocking &&
+            (m.sectors[m.sides[l.front].sector].tag == l.args[0] || m.sectors[m.sides[l.back].sector].tag == l.args[0]);
+        const bool remote = l.back == -1 && !l.useBack && !l.repeat;
+        const bool locked = l.special == m.actions.lockedDoor && local &&
+            std::any_of(m.keys.begin(),m.keys.end(),[&](const KeyMaterial& key) { return l.args[3] == key.lock; });
+        const bool door = use && doorTags.contains(l.args[0]) && (locked ||
+            (l.special == m.actions.openDoor && l.args[3] == 0 && (local || remote)));
+        const bool barrier = use && l.special == m.actions.lowerBarrier && l.args[3] == 0 &&
+            barrierTags.contains(l.args[0]) && (local || remote);
+        if (door) doorActions.insert(l.args[0]);
+        if (barrier) barrierActions.insert(l.args[0]);
         Require((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
-            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift || door,
+            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift || door || barrier,
             "Invalid multisector special.");
         exits += l.special == m.actions.exit;
     }
     for (const auto& item : balance) Require(item.second == 0, "Unclosed sector boundary.");
-    Require(doorTags == doorActions,"Door has no usable switch.");
+    Require(doorTags == doorActions && barrierTags == barrierActions,"Transformation has no usable action.");
     for (size_t i = 0; i < m.sectors.size(); ++i)
         if (m.sectors[i].closedDoor)
             Require(doorNeighbors[i].size() == 2 && m.sectors[i].ceiling == doorCeilings[i]-4,
                 "Door travel does not match native neighboring ceilings.");
+        else if (m.sectors[i].raisedBarrier)
+            Require(doorNeighbors[i].size() == 2,"Barrier has no two landings.");
     Require(exits == 1 && std::all_of(used.begin(), used.end(), [](bool v) { return v; }),
         "Expected one exit and no orphan sidedefs.");
     const auto& spawn = m.things.front();
     Require(spawn.type == m.actions.playerStart && spawn.angle >= 0 && spawn.angle < 360 &&
         coordinates.size() >= 4 && spawn.x >= -24000 && spawn.x <= 24000 &&
         spawn.y >= -24000 && spawn.y <= 24000, "Invalid player start.");
+    std::set<int> placed;
+    for (size_t i = 1; i < m.things.size(); ++i)
+    {
+        const auto& thing = m.things[i];
+        Require(thing.x >= -24000 && thing.x <= 24000 && thing.y >= -24000 && thing.y <= 24000 &&
+            placed.insert(thing.type).second && std::any_of(m.keys.begin(),m.keys.end(),
+                [&](const auto& key) { return key.thing == thing.type && key.lock > 0; }),"Invalid key placement.");
+    }
     ValidatePlanarGeometry(m);
 }
 
@@ -405,10 +436,12 @@ std::string WriteUDMF(const Map& m, uint64_t seed, int version)
     for (const auto& v : m.vertices) out << "vertex { x = " << v.x << "; y = " << v.y << "; }\n";
     for (const auto& s : m.sectors)
     {
-        out << "sector { heightfloor = " << s.floor << "; heightceiling = " << (s.closedDoor ? s.floor : s.ceiling)
+        out << "sector { heightfloor = " << (s.raisedBarrier ? s.ceiling : s.floor)
+            << "; heightceiling = " << (s.closedDoor ? s.floor : s.ceiling)
             << "; texturefloor = \"" << s.floorTexture << "\"; textureceiling = \"" << s.ceilingTexture
             << "\"; lightlevel = " << s.light << "; ";
         if (s.tag) out << "id = " << s.tag << "; ";
+        if (s.secret) out << "special = " << m.actions.secretSpecial << "; ";
         out << "}\n";
     }
     for (const auto& s : m.sides)
@@ -450,13 +483,15 @@ MapDescriptor DescribeMap(const Map& map, const RoomProfile& profile, uint64_t s
     result.profileId = profile.id;
     result.recipeVersion = version;
     result.noIntermission = version >= 2;
+    result.noJump = map.noJump;
     return result;
 }
 
 std::vector<uint8_t> WriteWAD(const Map& m, const MapDescriptor& d)
 {
     Require(Identifier(d.name) && Identifier(d.destination) && d.name != d.destination, "Invalid map identity or exit destination.");
-    Require((d.sky.empty() || Identifier(d.sky)) && d.sky == m.sky, "Invalid sky texture name.");
+    Require((d.sky.empty() || Identifier(d.sky)) && d.sky == m.sky && d.noJump == m.noJump,
+        "Map descriptor disagrees with the geometry profile.");
     Require((d.recipeVersion == 1 || d.recipeVersion == 2) && d.recipeVersion == m.recipeVersion &&
         !d.title.empty() && d.title.size() <= 80 &&
         d.title.find_first_of("\"\\\r\n") == std::string::npos, "Invalid procedural map metadata.");
@@ -464,7 +499,7 @@ std::vector<uint8_t> WriteWAD(const Map& m, const MapDescriptor& d)
     const std::vector<std::string> names = {d.name, "TEXTMAP", "ENDMAP", "MAPINFO"};
     const std::vector<std::string> data = {"", WriteUDMF(m, d.seed,d.recipeVersion), "",
         "map " + d.name + " \"" + d.title + "\"\n{\n next = \"" + d.destination + "\"\n" + sky +
-        (d.noIntermission ? " nointermission\n" : "") + "}\n"};
+        (d.noIntermission ? " nointermission\n" : "") + (d.noJump ? " nojump\n nocrouch\n" : "") + "}\n"};
     uint64_t end = 12;
     for (const auto& lump : data) end += lump.size();
     Require(end + names.size() * 16 < uint64_t(std::numeric_limits<int32_t>::max()), "WAD exceeds format limits.");

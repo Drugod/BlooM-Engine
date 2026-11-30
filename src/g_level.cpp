@@ -2016,6 +2016,11 @@ void FLevelLocals::Init()
 		NextSecretMap = "";
 		if (procedural->noIntermission) flags |= LEVEL_NOINTERMISSION;
 		else flags &= ~LEVEL_NOINTERMISSION;
+		if (procedural->noJump)
+		{
+			flags |= LEVEL_JUMP_NO;
+			flags |= LEVEL_CROUCH_NO;
+		}
 	}
 	F1Pic = info->F1Pic;
 	AuthorName = info->AuthorName;

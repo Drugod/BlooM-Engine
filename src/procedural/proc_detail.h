@@ -44,5 +44,5 @@ ArchitectureDetails ApplyArchitectureDetails(Map& map, const std::vector<std::se
     std::set<DetailEdge>& openings, DetailCell spawn, DetailEdge exit, std::optional<DetailEdge> objective,
     const DetailOptions& options, int workCells,
     const RoomProfile::Palette& palette, uint64_t seed, const std::vector<RoomRole>& roles,
-    const std::vector<std::pair<int,int>>& visualLinks);
+    const std::vector<std::pair<int,int>>& visualLinks, const std::set<DetailCell>& questSpots = {});
 }

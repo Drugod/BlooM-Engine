@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(BlooMProceduralTests LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
-add_executable(bloom_proc_tests proc_tests.cpp ../proc_map.cpp ../proc_provider.cpp ../proc_grammar.cpp ../proc_shapes.cpp ../proc_level.cpp ../proc_detail.cpp ../proc_director.cpp)
+add_executable(bloom_proc_tests proc_tests.cpp ../proc_map.cpp ../proc_provider.cpp ../proc_grammar.cpp ../proc_shapes.cpp ../proc_level.cpp ../proc_detail.cpp ../proc_director.cpp ../proc_progression.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(bloom_proc_tests PRIVATE Threads::Threads)
 enable_testing()

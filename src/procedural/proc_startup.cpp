@@ -6,6 +6,8 @@
 #include "texturemanager.h"
 #include "p_setup.h"
 #include "gamedata/g_mapinfo.h"
+#include "gamedata/info.h"
+#include "gamedata/a_keys.h"
 #include "i_system.h"
 #include "printf.h"
 #include "m_random.h"
@@ -27,6 +29,16 @@ FARG(procshapes, "Play", "Compose architectural footprints with -procedural", ""
     "Use weighted rules, variable dimensions, rotations and mirroring.");
 FARG(proclevel, "Play", "Generate a native multisector level with -procedural", "", "Connect rooms and corridors in memory.");
 FARG(procdirector, "Play", "Plan progression before generating architecture", "", "Generate a native Director level with -procedural (6 to 20 rooms).");
+FARG(procprogression, "Play", "Generate objectives, keys and secrets", "", "Use the native progression planner with -procedural.");
+FARG(procobjectives, "Play", "Mandatory objective count", "4", "1 to 6, including keys.");
+FARG(prockeys, "Play", "Number of key objectives", "2", "0 to 3.");
+FARG(procsecrets, "Play", "Number of secret sectors", "2", "0 to 3, requiring additional rooms.");
+FARG(procdependencies, "Play", "Chance of chained objectives", "55", "0 to 100.");
+FARG(procreuse, "Play", "Preference for spatial reuse", "70", "0 to 100.");
+FARG(procshortcuts, "Play", "Chance of an unlocked shortcut", "85", "0 to 100.");
+FARG(procoptional, "Play", "Chance of optional switch objectives", "60", "0 to 100.");
+FARG(procnonlinear, "Play", "Frequency of alternate links and objective orders", "75", "0 to 100.");
+FARG(procforeshadow, "Play", "Preference for visible objectives and locks", "85", "0 to 100.");
 FARG(procpatterns, "Play", "Director pattern weights", "", "Six comma-separated weights for circuit, hub, branch, interconnected, shortcut and arena.");
 FARG(procpreferences, "Play", "Director quality weights", "", "Seven comma-separated weights for thresholds, light, outdoors, secrets, return, landmarks and views.");
 FARG(procdesignlinks, "Play", "Director extra link chance", "45", "0 to 100 percent.");
@@ -64,7 +76,8 @@ const char* FinalMap = "MAP02";
 const RoomProfile Profile = {512, 512, 128, "STARTAN3", "FLOOR0_1", "CEIL1_1", "SW1BRCOM",
     MapProvider::First, MapProvider::Second,
     {"METAL","SUPPORT3","STONE2","STEP1","FLOOR4_8","FLAT5_4","F_SKY1","SKY1","BIGDOOR2","BIGDOOR7"},
-    {16,56,24,64}, {1,243,206,32,105}, "doom2"};
+    {16,56,24,64}, {1,243,206,32,105}, "doom2",
+    {{13,1,"DOORRED"},{5,2,"DOORBLU"},{6,3,"DOORYEL"}}};
 MapProvider Provider;
 ProceduralRecipe Recipe;
 bool Export = false;
@@ -72,6 +85,7 @@ bool Active = false;
 RoomLayout Layout = RoomLayout::Rectangle;
 LevelOptions Options;
 DirectorOptions Director;
+QuestOptions Quest;
 
 int ReadOption(const FArg& option, const char* name, int fallback, int maximum)
 {
@@ -114,7 +128,8 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const bool directed = Layout == RoomLayout::Director;
+    const bool quest = Layout == RoomLayout::Quest;
+    const bool directed = Layout == RoomLayout::Director || quest;
     const bool level = Layout == RoomLayout::Multisector;
     if (directed)
     {
@@ -127,7 +142,10 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
             key = StageSeed(key,RandomStage::Planning,value);
         for (int value : Director.weights) key = StageSeed(key,RandomStage::Planning,value);
         for (int value : Director.preferences) key = StageSeed(key,RandomStage::Planning,value);
-        const auto path = folder / ("director-v1-"+std::to_string(key)+"-"+descriptor.name+"-"+
+        if (quest)
+            for (int value : {Quest.objectives,Quest.keys,Quest.secrets,Quest.dependencies,Quest.reuse,
+                Quest.shortcuts,Quest.optional,Quest.nonlinear,Quest.foreshadow}) key = StageSeed(key,RandomStage::Planning,value);
+        const auto path = folder / (std::string(quest ? "quest-v1-" : "director-v1-")+std::to_string(key)+"-"+descriptor.name+"-"+
             std::to_string(descriptor.seed)+".wad");
         ExportArtifact(path,bytes);
         Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
@@ -181,6 +199,13 @@ void ResolveMapResources(const Map& map, const MapDescriptor& descriptor)
         for (const auto& name : *names)
             if (!name.empty() && name != "-" && !TexMan.CheckForTexture(name.c_str(),type).isValid())
                 throw std::runtime_error("Missing loaded map material " + name);
+    for (size_t i = 1; i < map.things.size(); ++i)
+    {
+        const int type = map.things[i].type;
+        const auto binding = std::find_if(map.keys.begin(),map.keys.end(),[&](const auto& key) { return key.thing == type; });
+        if (!DoomEdMap.CheckKey(type) || binding == map.keys.end() || !P_IsLockDefined(binding->lock))
+            throw std::runtime_error("Missing loaded key binding "+std::to_string(type));
+    }
     if (descriptor.destination != MapProvider::Second && !P_CheckMapData(descriptor.destination.c_str()))
         throw std::runtime_error("Missing procedural destination " + descriptor.destination);
 }
@@ -193,7 +218,7 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     auto candidate = Provider;
     LevelStats stats{};
     const auto start = std::chrono::steady_clock::now();
-    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director);
+    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director,Quest);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
@@ -207,7 +232,15 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         Printf("BlooM Director: detour %d, shortcut %d, score %d, valid candidates %d, sightlines %d. View: %d %d. Objective: %d %d\n",
             stats.design.detour,stats.design.shortcut,stats.design.score,stats.design.candidates,
             stats.design.sightlines,stats.design.view.x,stats.design.view.y,stats.design.objective.x,stats.design.objective.y);
-    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director)
+    if (Layout == RoomLayout::Quest)
+    {
+        const auto& q = stats.quest;
+        Printf("BlooM Quest: main %d, optional %d, decisions %d, visible %d, shortcut savings %d, reused %d, secrets %d; "
+            "%d valid / %d rejected; structure %s.\n",q.mainDistance,q.optionalDistance,q.decisions,q.visible,q.savings,q.reused,
+            q.secrets,q.candidates,q.rejected,std::to_string(q.structure).c_str());
+        if (!q.rejection.empty()) Printf("BlooM Quest: last rejection: %s\n",q.rejection.c_str());
+    }
+    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director || Layout == RoomLayout::Quest)
     {
         Printf("BlooM procedural: %d rooms, %d connections, %d sectors, %d linedefs, %d bends, %d direct, %d attempts, %.2f ms. Exit approach: %d %d\n",
             stats.rooms, stats.connections, stats.sectors, stats.lines, stats.bends, stats.direct, stats.attempts,
@@ -259,14 +292,16 @@ bool PrepareSession(const char* iwadAutoname)
         const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
         const bool multisector = Args->CheckParm(FArg_proclevel) != 0;
+        const bool quest = Args->CheckParm(FArg_procprogression) != 0;
         const bool directed = Args->CheckParm(FArg_procdirector) != 0;
-        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) > 1)
+        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(quest) > 1)
             throw std::runtime_error("Choose one procedural layout.");
-        Layout = directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
+        Layout = quest ? RoomLayout::Quest : directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
             rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         Options = {};
         Director = {};
-        if (directed)
+        Quest = {};
+        if (directed || quest)
         {
             Options.recipeVersion = 2;
             Options.verticality = 1;
@@ -276,7 +311,19 @@ bool PrepareSession(const char* iwadAutoname)
             Director.extraLinkChance = ReadOption(FArg_procdesignlinks,"-procdesignlinks",Director.extraLinkChance,100);
             Director.candidates = ReadOption(FArg_procdesigncandidates,"-procdesigncandidates",Director.candidates,8);
         }
-        if (multisector || directed)
+        if (quest)
+        {
+            Quest.objectives = ReadOption(FArg_procobjectives,"-procobjectives",Quest.objectives,6);
+            Quest.keys = ReadOption(FArg_prockeys,"-prockeys",Quest.keys,3);
+            Quest.secrets = ReadOption(FArg_procsecrets,"-procsecrets",Quest.secrets,3);
+            Quest.dependencies = ReadOption(FArg_procdependencies,"-procdependencies",Quest.dependencies,100);
+            Quest.reuse = ReadOption(FArg_procreuse,"-procreuse",Quest.reuse,100);
+            Quest.shortcuts = ReadOption(FArg_procshortcuts,"-procshortcuts",Quest.shortcuts,100);
+            Quest.optional = ReadOption(FArg_procoptional,"-procoptional",Quest.optional,100);
+            Quest.nonlinear = ReadOption(FArg_procnonlinear,"-procnonlinear",Quest.nonlinear,100);
+            Quest.foreshadow = ReadOption(FArg_procforeshadow,"-procforeshadow",Quest.foreshadow,100);
+        }
+        if (multisector || directed || quest)
         {
             Options.rooms = ReadOption(FArg_procrooms, "-procrooms", Options.rooms, 20);
             Options.roomSize = ReadOption(FArg_procroomsize, "-procroomsize", Options.roomSize, 3);
@@ -303,9 +350,10 @@ bool PrepareSession(const char* iwadAutoname)
             d.lines = ReadOption(FArg_proclinebudget, "-proclinebudget", d.lines, GeometryLimits::lines);
             Options.recipeVersion = ReadOption(FArg_procrecipe, "-procrecipe", Options.recipeVersion, 2);
             Options.workCells = ReadOption(FArg_procworkcells, "-procworkcells", Options.workCells, 100000);
-            if (directed && Options.recipeVersion != 2)
+            if ((directed || quest) && Options.recipeVersion != 2)
                 throw std::runtime_error("The Director uses procedural recipe v2.");
             ValidateLevelOptions(Options);
+            if (quest) ValidateQuestOptions(Options,Quest);
         }
         else if (Args->CheckParm(FArg_procdetail))
             throw std::runtime_error("-procdetail requires -proclevel or -procdirector.");
@@ -319,6 +367,8 @@ bool PrepareSession(const char* iwadAutoname)
                 throw std::runtime_error(std::string("Map identity already used by loaded content: ") + name);
         }
         if (!P_CheckMapData(FinalMap)) throw std::runtime_error("Missing exit destination MAP02.");
+        // The regular playloop loads LOCKDEFS after procedural startup publication.
+        if (quest && Quest.keys) P_InitKeyMessages();
         Recipe.version = RecipeVersion(Options);
         Publish(Profile, Recipe.MapSeed(0));
         Active = true;

@@ -83,7 +83,7 @@ std::vector<Rewrite> Rewrites(const LevelPlan& plan, int limit, bool connect)
     const auto& slots = plan.spatial.slots;
     const auto& links = plan.topology.links;
     const int n = int(slots.size());
-    auto free = [&](Point p)
+    auto availableSlot = [&](Point p)
     {
         return Inside(p,plan.spatial.grid) && std::find(slots.begin(),slots.end(),p) == slots.end();
     };
@@ -101,7 +101,7 @@ std::vector<Rewrite> Rewrites(const LevelPlan& plan, int limit, bool connect)
         for (auto direction : Directions)
         {
             const auto p = Add(slots[a],direction);
-            if (!free(p)) continue;
+            if (!availableSlot(p)) continue;
             rules.push_back({degree[a] >= 2 ? DesignPattern::Hub : DesignPattern::Branch,a,-1,{p}});
             if (degree[a] >= 2) rules.push_back({DesignPattern::Branch,a,-1,{p}});
             for (int b = a+1; b < n; ++b)
@@ -120,7 +120,7 @@ std::vector<Rewrite> Rewrites(const LevelPlan& plan, int limit, bool connect)
                 if (n+2 <= limit && linked(a,b))
                 {
                     const auto q = Add(slots[b],direction);
-                    if (free(q) && Distance(p,q) == 1)
+                    if (availableSlot(q) && Distance(p,q) == 1)
                         rules.push_back({DesignPattern::Circuit,a,b,{p,q}});
                 }
             }
@@ -413,6 +413,7 @@ GeneratedLevel GenerateDirectedLevel(const RoomProfile& profile, const LevelOpti
     GeneratedLevel best;
     DesignReport selected;
     int viable = 0;
+    int sightlineRetries = 0;
     std::string reason;
     for (int i = 0; i < design.candidates; ++i)
     {
@@ -431,6 +432,7 @@ GeneratedLevel GenerateDirectedLevel(const RoomProfile& profile, const LevelOpti
             catch (const std::runtime_error&)
             {
                 if (plan.spatial.sightlines.empty()) throw;
+                ++sightlineRetries;
                 plan.spatial.sightlines.clear();
                 result = realize();
             }
@@ -446,6 +448,8 @@ GeneratedLevel GenerateDirectedLevel(const RoomProfile& profile, const LevelOpti
     }
     if (!viable) throw std::runtime_error("Director rejected all candidates: "+reason);
     selected.candidates = viable;
+    selected.sightlineRetries = sightlineRetries;
+    selected.rejection = std::move(reason);
     if (report) *report = selected;
     return best;
 }

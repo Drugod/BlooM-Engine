@@ -28,6 +28,8 @@ struct DesignReport
     int detour = 0, shortcut = 0, score = 0, candidates = 0;
     Vertex view{}, objective{};
     int sightlines = 0;
+    int sightlineRetries = 0;
+    std::string rejection;
 };
 
 LevelPlan PlanDesign(const LevelOptions& options, const DirectorOptions& design, uint64_t seed);

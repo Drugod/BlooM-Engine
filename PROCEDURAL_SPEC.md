@@ -2,9 +2,21 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.4b. El prototipo usa el namespace `BloomProc`.
+Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.5. El prototipo usa el namespace `BloomProc`. El estado de validación de 1.2.5 se registra en [TESTING.md](TESTING.md).
 
 ## Implementaciones existentes
+
+`-procedural -procprogression -seed 12345` activa la nueva receta. El lanzador acepta `quest` (dos llaves y dos interruptores obligatorios), `keys` (tres llaves) y `switches` (solo interruptores). El número de secretos reserva salas adicionales dentro del total solicitado. La exportación opcional usa el prefijo `quest-v1`. El runtime local está en `build-runtime-phase1.2.5/`.
+
+| Argumento | Configuración predeterminada |
+|---|---:|
+| `-procobjectives` | 4 obligatorios, rango 1–6 |
+| `-prockeys` | 2, rango 0–3 en el perfil Doom II |
+| `-procsecrets` | 2, rango 0–3 |
+| `-procdependencies`, `-procreuse`, `-procshortcuts` | 55, 70 y 85, rango 0–100 |
+| `-procoptional`, `-procnonlinear`, `-procforeshadow` | 60, 75 y 85, rango 0–100 |
+
+La salida se condiciona con puertas y barreras persistentes. Un corte puede bloquear varias conexiones y las llaves siguen siendo tokens abstractos hasta su materialización. El modelo utiliza las acciones nativas `Door_Open`, `Door_LockedRaise` con espera cero y `Floor_LowerToLowest`. Los secretos usan el bit nativo de sector y reservan una posición para recompensas. Sus estilos ofrecen cambios de planta, pistas de material y luz, variantes de entrada local o remota y retornos opcionales cuando la geometría lo permite.
 
 En FASE 1.2.4b, `-procedural -procdirector -seed 12345` activa el Director con diez salas, verticalidad moderada, detalle ligero y receta v2. En el BAT se elige con `12345 director`. `-procrooms` admite de 6 a 20. `-procexport` escribe los PWAD con prefijo `director-v1`, una huella de las opciones y la semilla efectiva. Los modos anteriores siguen disponibles.
 

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+param([string]$RuntimeDirectory = 'build-runtime-phase1.2.4b')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path .).Path
-$runtime = Join-Path $root 'build-runtime-phase1.2.4b'
+$runtime = Join-Path $root $RuntimeDirectory
 $exe = Join-Path $runtime 'uzdoom.exe'
 $tests = Join-Path $root 'build-procedural-tests/Release/bloom_proc_tests.exe'
 $iwad = Join-Path $root 'wads/Doom2.wad'

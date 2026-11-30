@@ -294,6 +294,65 @@ Los WAD del Director para la semilla 12345 se guardan en `build-runtime-phase1.2
 | BPR001 | `7E22D52B6309A703B0BAB53AA177557EFEBE229BB2337079CCFF9F84223E8E5B` |
 | BPR002 | `E57B2966276234ABC190393601663D8C482FCFDCA38245280A68F3AEDB77CBBD` |
 
+## FASE 1.2.5 — Progresión y transformación
+
+### Compilación y corpus finales
+
+Base `7d75a8571d80961123c8faed3d82b41dfced2d8c` en `trunk`, con los cambios de la fase en el árbol de trabajo. Motor MSVC Windows x64 `RelWithDebInfo` y núcleo `Release`. CTest **1/1** (51,94 s), incluido el corpus histórico del núcleo, cuatro perfiles de llaves y casos mutados para rechazar una llave encerrada tras su propia cerradura y una salida prematura. La compilación de referencia se mantuvo en su carpeta separada.
+
+SHA-256 de `build-runtime-phase1.2.5/uzdoom.exe`: `7E8F7272EDE282F75817B412B0831E47718DB5BB7BD76A67565639312A035FD7`. La referencia de FASE 0 conserva `AB66458174FAF20387F9279F5FDA312CFBFD49135E6A422C92D49E21107048C3`.
+
+| Corpus | Mapas válidos | Candidatos evaluados | Candidatos rechazados tras sus reintentos | Fallos definitivos por mapa | Media por semilla y perfil |
+|---|---:|---:|---:|---:|---:|
+| Director, 5 perfiles de 256 semillas | 1.280/1.280 | 3.840 | 0 | 0 | 33,9–133,0 ms |
+| Progresión, 4 perfiles de 256 semillas | 1.024/1.024 | 3.072 | 0 | 0 | 55,2–57,4 ms |
+
+Cada receta evaluó tres candidatos. El realizador necesitó hasta tres intentos de colocación dentro de un candidato en Director y hasta dos en progresión. Ningún candidato necesitó reintentar una vista opcional. Las medias corresponden a los nueve procesos concurrentes del corpus. Detalle por perfil y máximos de geometría en `build-phase125-corpus-final/`.
+
+El primer barrido dio 1.278/1.280 y 854/1.024. Los dos fallos del Director correspondían a la misma semilla con patios pedidos que carecían de superficie o quedaban contiguos. El realizador agranda la huella cuando hace falta y acepta la relación pedida entre patios. El corpus de progresión solicitaba cuatro secretos en 170 casos, fuera del máximo admitido de tres. Se corrigió la receta del corpus. El controlador de partida también pasó a guardar el punto de ruta de ZScript antes de acceder a su componente.
+
+### Motor y muestras
+
+Tres partidas de la semilla 12345 completaron BPR001 y llegaron a BPR002 desde el inicio, con movimiento y **Usar**: Director, progresión sin secretos y progresión con todos los secretos. Los contadores nativos a la salida fueron 0/0, 0/2 y 2/2. La progresión recibió el mensaje de llave azul necesaria al probar la cerradura sin inventario, recogió las tarjetas azul y roja y cruzó los sectores del atajo y de la barrera tras accionar los mecanismos. El controlador solo mueve y orienta al jugador. Las pruebas no emplearon `warp`.
+
+El validador comprueba sobre la geometría realizada que la salida permanece inaccesible al suprimir cualquiera de los objetivos obligatorios y que todas las caídas permiten retornar con los mecanismos cerrados. CTest verifica que los casos mutados se rechazan. Los recorridos físicos comprueban que la ruta de aceptación termina con y sin secretos.
+
+Las ejecuciones en memoria publicaron BPR001 y BPR002 sin crear WAD. El motor comparó el estado del RNG de simulación inmediatamente antes y después de cada publicación. Con `-procexport` y semillas de simulación 7654 y 9999 se crearon los mismos dos archivos por ejecución, con un SHA-256 idéntico por mapa.
+
+Las muestras de Ultimate Doom Builder están en `build-runtime-phase1.2.5/udb-samples/`. Usa la configuración Doom II/UDMF con el IWAD local `wads/Doom2.wad`. Se comprobó la cabecera PWAD y la presencia de `TEXTMAP`, `ENDMAP` y `MAPINFO` en ambos mapas.
+
+| Muestra | Tamaño | SHA-256 |
+|---|---:|---|
+| `BPR001-quest-12345.wad` | 86.799 bytes | `484E9D9EE32E2BFB31EA80A217FB7C6F4B15F0DEB05E39D6416CDB6B09251BBC` |
+| `BPR002-quest-12345.wad` | 99.673 bytes | `F3CD7606E1E52D8D11546FEB9A3C66B51F1A3C65654DFC58A04EEC8D0B34ADAE` |
+
+La regresión histórica conservó los hashes de la habitación, ROOT_L1, formas, multisector plano y vertical intenso, y ambos mapas de detalle y Director registrados arriba. Pasaron las sondas de colisión de ventana, entrada al patio, subida a plataforma, escaleras y ascensor. Doom II `MAP01` y BlooM original `BLM01` arrancaron con la generación desactivada y cerraron con código 0. Las dos puertas del Director bloquearon el movimiento antes del interruptor y se pudieron cruzar después.
+
+El aviso histórico `Key already bound to "bumplight"` también apareció con Doom II sin mods y en las cargas de PWAD. Los casos terminaron con código 0.
+
+UZDoom cargó ambos PWAD como archivos externos con `-file`, `+map BPR001` y `+map BPR002`, sin activar el proveedor. En cada mapa se comprobó la posición del jugador y el cierre con código 0. La apertura en la interfaz de Ultimate Doom Builder queda como comprobación de editor. [Registros de UZDoom](build-runtime-phase1.2.5/logs/final-quest-external.log)
+
+La ejecución continua de progresión en memoria completó BPR001 → BPR002 → MAP02 desde el inicio y sin `warp`. En BPR002 se comprobó además el rechazo de la cerradura roja con inventario vacío. El jugador cruzó el atajo y la barrera en ambos mapas y salió de los dos con el contador 0/2. La llegada a MAP02 se verificó en el primer tick del jugador. [Registro de la partida](build-runtime-phase1.2.5/walk-quest-memory-12345-7654/stdout.log)
+
+### Comandos y CI
+
+```powershell
+cmake --build build-bloom-phase124a --config RelWithDebInfo --parallel 12
+cmake --build build-procedural-tests --config Release --parallel 7
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+.\src\procedural\tests\run_progression_corpus.ps1
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode quest -Export -SimulationSeed 7654
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode secrets
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode director
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode quest -Export -SimulationSeed 9999
+.\src\procedural\tests\smoke_detail.ps1 -SkipClassic -RuntimeDirectory build-runtime-phase1.2.5
+.\src\procedural\tests\smoke_director.ps1 -RuntimeDirectory build-runtime-phase1.2.5
+.\build-runtime-phase1.2.5\check-pwads.ps1
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode quest -Both
+```
+
+Registros en `build-phase125-final-ctest.log`, `build-phase125-final-corpus.log` y `build-runtime-phase1.2.5/logs/final-*.log`. En GitHub, el núcleo procedural pasó para el commit base. La CI general de ese commit falló en Windows Debug con `C2664` por una colisión de la lambda `free` con la macro de diagnóstico del CRT. El símbolo se renombró a `availableSlot`. La fuente local se compiló específicamente en Debug. La CI remota solo cubre el commit base. [Núcleo procedural](https://github.com/Drugod/BlooM-Engine/actions/runs/46322526234) · [Windows Debug](https://github.com/Drugod/BlooM-Engine/actions/runs/46322526219/job/141541116147)
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

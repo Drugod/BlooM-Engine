@@ -168,7 +168,7 @@ using Occupancy = std::map<Point,int>;
 
 bool Route(Occupancy& occupied, std::set<Edge>& openings, const Footprint& from,
     const Footprint& to, bool horizontal, int seam, int width, int sector, uint64_t& rng, bool& bent,
-    int reserve, RouteStart& first, bool straightOnly = false)
+    int reserve, RouteStart& first, bool straightOnly = false, int endReserve = 0)
 {
     const auto starts = Ports(from, horizontal, true, width);
     const auto ends = Ports(to, horizontal, false, width);
@@ -193,14 +193,14 @@ bool Route(Occupancy& occupied, std::set<Edge>& openings, const Footprint& from,
         if (straightOnly || (preferStraight && attempt < 6))
             for (auto end : ends) if (end.start == a.start) { b = end; break; }
         if (straightOnly && a.start != b.start) continue;
-        if (b.plane - a.plane < width + reserve) continue;
+        if (b.plane - a.plane < width + reserve + endReserve) continue;
         Footprint strip;
         auto band = [&](int long1, int short1, int long2, int short2)
         {
             Fill(strip, horizontal ? Bounds{long1,short1,long2,short2} :
                 Bounds{short1,long1,short2,long2});
         };
-        const int turn = std::clamp(seam - width / 2 + (attempt % 5) - 2, a.plane + reserve, b.plane - width);
+        const int turn = std::clamp(seam - width / 2 + (attempt % 5) - 2, a.plane + reserve, b.plane - width - endReserve);
         band(a.plane, a.start, turn+width, a.start+width);
         band(turn, std::min(a.start,b.start), turn+width, std::max(a.start,b.start)+width);
         band(turn, b.start, b.plane, b.start+width);
@@ -272,8 +272,11 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         ShapeFamily family;
         const auto design = DesignFor(role(rooms.size()));
         const auto footprint = GenerateArchitecturalFootprint(grammar,family,design.shape);
-        const int scaleX = std::max(options.corridorWidth, options.roomSize + Draw(place, 2)+design.x);
-        const int scaleY = std::max(options.corridorWidth, options.roomSize + Draw(place, 2)+design.y);
+        int scaleX = std::max(options.corridorWidth, options.roomSize + Draw(place, 2)+design.x);
+        int scaleY = std::max(options.corridorWidth, options.roomSize + Draw(place, 2)+design.y);
+        if (role(rooms.size()) == RoomRole::Courtyard)
+            while (int(footprint.size())*scaleX*scaleY < 65)
+                ++(scaleX <= scaleY ? scaleX : scaleY);
         Footprint cells;
         for (auto [x,y] : footprint)
             Fill(cells, {x*scaleX, y*scaleY, (x+1)*scaleX, (y+1)*scaleY});
@@ -334,6 +337,13 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     auto& map = level.map;
     map.recipeVersion = RecipeVersion(options);
     map.actions = profile.actions;
+    if (plan.quest)
+    {
+        map.keys = profile.keys;
+        map.noJump = true;
+        level.quest.gates.resize(plan.quest->thresholds.size(),-1);
+        level.quest.returnRooms = {plan.gate->objective,plan.gate->hub};
+    }
     map.navigation = profile.navigation;
     map.navigation.minClearance = std::max(profile.navigation.minClearance,options.clearance);
     auto floors = RoomFloors(plan.topology, options);
@@ -343,6 +353,12 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         for (auto& floor : floors) floor = std::clamp(floor,-limit,limit);
         for (int id : {0,plan.gate->hub,plan.gate->exit,plan.gate->objective}) floors[id] = 0;
         for (auto [a,b] : plan.spatial.sightlines) floors[a] = floors[b] = 0;
+    }
+    if (plan.quest)
+    {
+        for (const auto& threshold : plan.quest->thresholds)
+            floors[threshold.link.first] = floors[threshold.link.second] = 0;
+        for (auto [a,b] : plan.quest->drops) floors[a] = floors[b] = 0;
     }
     auto addSector = [&](int floor, int ceiling, int tag = 0)
     {
@@ -360,6 +376,18 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     }
     std::set<Edge> openings;
     std::map<Edge,int> liftTriggers;
+    std::map<Edge,int> questSwitches;
+    std::map<int,int> questSectors;
+    std::set<Edge> dropEdges;
+    auto remote = [&](const Threshold& threshold)
+    {
+        return threshold.requirement >= 0 && plan.quest->objectives[threshold.requirement].kind == ObjectiveKind::Switch;
+    };
+    auto questTag = [&](int id)
+    {
+        const auto& threshold = plan.quest->thresholds[id];
+        return remote(threshold) ? 700+threshold.requirement : 800+id;
+    };
     int exitDoorSector = -1;
     constexpr int GateTag = 900;
     for (auto [from,to] : plan.topology.links)
@@ -375,25 +403,98 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         const bool lift = std::abs(delta) > profile.navigation.maxStep &&
             Draw(vertical,options.stairWeight+options.liftWeight) >= options.stairWeight;
         const int depth = delta == 0 ? 0 : lift ? options.liftCells : (steps-1)*options.treadCells;
-        const bool gate = plan.gate && (from == plan.gate->hub || to == plan.gate->hub) &&
+        const bool gate = !plan.quest && plan.gate && (from == plan.gate->hub || to == plan.gate->hub) &&
             (from == plan.gate->exit || to == plan.gate->exit || from == plan.gate->objective || to == plan.gate->objective);
         Require(!gate || (!direct && !delta), "A progression gate requires a separated level threshold.");
-        const int reserve = gate ? 2 : delta != 0 ? depth + 2 : 0;
+        std::vector<int> thresholds;
+        if (plan.quest)
+            for (int id = 0; id < int(plan.quest->thresholds.size()); ++id)
+                if (plan.quest->thresholds[id].link == LinkKey(from,to)) thresholds.push_back(id);
+        const int strips = thresholds.empty() ? 0 : 2*int(thresholds.size())-1;
+        const bool fromHub = !plan.gate || to != plan.gate->hub;
+        const auto drop = plan.quest ? std::find_if(plan.quest->drops.begin(),plan.quest->drops.end(),
+            [&](auto arrow) { return LinkKey(arrow.first,arrow.second) == LinkKey(from,to); }) :
+            std::vector<std::pair<int,int>>::const_iterator{};
+        const bool dropping = plan.quest && drop != plan.quest->drops.end();
+        const int stairCount = dropping ? profile.navigation.maxStep/options.stepHeight+1 : 0;
+        const bool dropStarts = dropping && drop->first == from;
+        Require(thresholds.empty() || (!direct && !delta),"Progression thresholds need a flat, separate corridor.");
+        Require(!dropping || (!direct && !delta && !strips),"Drop needs a separate route with equal landing heights.");
+        const int reserve = dropping ? (dropStarts ? stairCount+1 : 0) :
+            strips ? (fromHub ? strips : 0) : gate ? 2 : delta != 0 ? depth + 2 : 0;
+        const int endReserve = dropping ? (dropStarts ? 0 : stairCount+1) : fromHub ? 0 : strips;
         const int sector = direct ? -1 : int(map.sectors.size());
         bool bent = false;
         RouteStart route;
         Require(Route(occupied, openings, rooms[from], rooms[to], horizontal,
             horizontal ? columns[slot.first] : rows[slot.second], options.corridorWidth, sector, independent ? routing : rng, bent,
-            reserve, route),
+            reserve, route,false,endReserve),
             "Cannot route a connection without overlap.");
         level.corridors.push_back(sector);
-        const int ceiling = std::max(floors[from],floors[to]) + headroom;
+        const int ceiling = std::max(floors[from],floors[to]) + headroom+stairCount*options.stepHeight;
         if (!direct) addSector(floors[to],ceiling);
         if (options.verticality || plan.gate)
         {
             GeneratedLevel::Transition transition;
             transition.chain.push_back(from);
-            if (gate)
+            if (dropping)
+            {
+                const auto port = dropStarts ? route.port : route.end;
+                const int direction = dropStarts ? 1 : -1;
+                std::vector<int> chain;
+                for (int i = 0; i <= stairCount; ++i)
+                {
+                    const int along = port.plane+i*direction-int(!dropStarts);
+                    const int id = addSector(i*options.stepHeight,ceiling);
+                    chain.push_back(id);
+                    std::set<Edge> opening;
+                    OpenPort(opening,{port.plane+(i+1)*direction,port.start},horizontal,options.corridorWidth);
+                    openings.insert(opening.begin(),opening.end());
+                    if (i == stairCount) dropEdges.insert(opening.begin(),opening.end());
+                    for (int across = port.start; across < port.start+options.corridorWidth; ++across)
+                        occupied.at(horizontal ? Point{along,across} : Point{across,along}) = id;
+                }
+                chain.push_back(sector);
+                if (!dropStarts) std::reverse(chain.begin(),chain.end());
+                transition.chain.insert(transition.chain.end(),chain.begin(),chain.end());
+            }
+            else if (strips)
+            {
+                const auto port = fromHub ? route.port : route.end;
+                const int direction = fromHub ? 1 : -1;
+                std::vector<int> gateChain;
+                for (int i = 0; i < strips; ++i)
+                {
+                    const int at = port.plane+i*direction-int(!fromHub);
+                    const int id = i%2 == 0 ? thresholds[i/2] : -1;
+                    const bool door = id >= 0 && plan.quest->thresholds[id].kind == Mechanism::Door;
+                    const int outside = map.sectors[fromHub ? from : to].ceiling;
+                    const int section = addSector(floors[from],door ? std::min(i == 0 ? outside : ceiling,ceiling)-4 : ceiling,
+                        id >= 0 ? questTag(id) : 0);
+                    if (id >= 0)
+                    {
+                        map.sectors[section].closedDoor = door;
+                        map.sectors[section].raisedBarrier = !door;
+                        level.quest.gates[id] = section;
+                        if (plan.quest->thresholds[id].secretRoom >= 0) level.quest.optionalGates.push_back(section);
+                        if (plan.quest->thresholds[id].link == LinkKey(plan.gate->hub,plan.gate->objective))
+                            level.quest.shortcutGates.push_back(section);
+                        questSectors.emplace(section,id);
+                    }
+                    OpenPort(openings,{port.plane+(i+1)*direction,port.start},horizontal,options.corridorWidth);
+                    for (int across = port.start; across < port.start+options.corridorWidth; ++across)
+                    {
+                        auto& owner = occupied.at(horizontal ? Point{at,across} : Point{across,at});
+                        Require(owner == sector,"Progression threshold overlaps the route.");
+                        owner = section;
+                    }
+                    gateChain.push_back(section);
+                }
+                gateChain.push_back(sector);
+                if (!fromHub) std::reverse(gateChain.begin(),gateChain.end());
+                transition.chain.insert(transition.chain.end(),gateChain.begin(),gateChain.end());
+            }
+            else if (gate)
             {
                 const bool atStart = from == plan.gate->hub;
                 const auto port = atStart ? route.port : route.end;
@@ -460,7 +561,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
                     ++level.stairs;
                 }
             }
-            if (!direct && !gate) transition.chain.push_back(sector);
+            if (!direct && !gate && !strips && !dropping) transition.chain.push_back(sector);
             transition.chain.push_back(to);
             level.transitions.push_back(std::move(transition));
         }
@@ -483,7 +584,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     Require(hasExit, "Exit room has no free north wall.");
 
     std::optional<Edge> objective;
-    if (plan.gate)
+    if (plan.gate && !plan.quest)
         for (auto [x,y] : rooms[plan.gate->objective])
             if (!occupied.contains({x,y+1}) && rooms[plan.gate->objective].contains({x,y-1}))
             {
@@ -491,7 +592,56 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
                 level.objectiveApproach = {x*Unit+Unit/2,y*Unit+Unit/2};
                 break;
             }
-    Require(!plan.gate || objective.has_value(),"Objective has no usable switch wall.");
+    Require(!plan.gate || plan.quest || objective.has_value(),"Objective has no usable switch wall.");
+    std::set<Point> questSpots;
+    if (plan.quest)
+    {
+        auto position = [](Point point) { return Vertex{point.first*Unit+Unit/2,point.second*Unit+Unit/2}; };
+        for (int id = 0; id < int(plan.quest->objectives.size()); ++id)
+        {
+            const auto& request = plan.quest->objectives[id];
+            const auto& room = rooms.at(request.room);
+            Point cell{};
+            if (request.kind == ObjectiveKind::Switch)
+            {
+                bool found = false;
+                for (auto [x,y] : room)
+                {
+                    const auto edge = EdgeKey({x,y+1},{x+1,y+1});
+                    if (edge == exit || occupied.contains({x,y+1}) || !room.contains({x,y-1}) || questSpots.contains({x,y}))
+                        continue;
+                    questSwitches.emplace(edge,id);
+                    cell = {x,y};
+                    found = true;
+                    break;
+                }
+                Require(found,"Quest objective has no usable wall.");
+            }
+            else
+            {
+                const auto it = std::find_if(room.begin(),room.end(),[&](Point p) {
+                    return !questSpots.contains(p) && std::all_of(Directions.begin(),Directions.end(),
+                        [&](Point direction) { return room.contains(Add(p,direction)); });
+                });
+                Require(it != room.end() && request.token >= 0 && request.token < int(profile.keys.size()),
+                    "Quest pickup has no placement or game binding.");
+                cell = *it;
+                const auto p = position(cell);
+                map.things.push_back({p.x,p.y,0,profile.keys[request.token].thing});
+            }
+            questSpots.insert(cell);
+            level.quest.goals.push_back(position(cell));
+        }
+        for (auto [room,style] : plan.quest->secrets)
+        {
+            map.sectors[room].secret = true;
+            const auto& cells = rooms[room];
+            const auto point = *std::next(cells.begin(),cells.size()/2);
+            questSpots.insert(point);
+            level.quest.rewards.emplace_back(room,position(point));
+            if (style == SecretStyle::Raised) map.sectors[room].light = std::min(255,map.sectors[room].light+32);
+        }
+    }
     std::set<Edge> sightWindows;
     std::set<int> sightSectors;
     for (auto [from,to] : plan.spatial.sightlines)
@@ -515,7 +665,7 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
     openings.insert(sightWindows.begin(),sightWindows.end());
     auto detail = ApplyArchitectureDetails(map,rooms,level.topology.exitRoom,level.topology.links,
         occupied,openings,{sx,sy},exit,objective,options.detail,options.workCells,profile.palette,
-        independent ? StageSeed(realizationSeed,RandomStage::Detail) : rng,plan.topology.roles,plan.spatial.visualLinks);
+        independent ? StageSeed(realizationSeed,RandomStage::Detail) : rng,plan.topology.roles,plan.spatial.visualLinks,questSpots);
     for (const auto& edge : sightWindows) openings.erase(edge);
     detail.windows.insert(sightWindows.begin(),sightWindows.end());
     detail.sealed.insert(sightSectors.begin(),sightSectors.end());
@@ -571,10 +721,13 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
             const bool visual = detail.windows.contains(key);
             const bool isExit = key == exit;
             const bool isObjective = objective && key == *objective;
+            const auto questSwitch = questSwitches.find(key);
             Require(!passable || neighbor >= 0, "Portal faces the void.");
             Linedef line{vertex(a),vertex(b),int(map.sides.size()),isExit ? profile.actions.exit : 0,isExit,-1,!passable};
             line.visual = visual;
-            const std::string material = passable || visual ? "-" : isExit || isObjective ? profile.exitSwitch :
+            line.drop = dropEdges.contains(key);
+            const std::string material = passable || visual ? "-" :
+                isExit || isObjective || questSwitch != questSwitches.end() ? profile.exitSwitch :
                 detail.solidFacing.contains(adjacent) ? detail.solidFacing.at(adjacent) :
                 detail.trim.contains(sector) && neighbor < 0 ? detail.trim.at(sector) : profile.wall;
             const auto liftTrigger = liftTriggers.find(key);
@@ -589,6 +742,32 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
                 line.special = profile.actions.openDoor;
                 line.playerUse = true;
                 line.args = {GateTag,profile.actions.doorSpeed,0,0,0};
+            }
+            const auto nativeAction = [&](const Threshold& threshold)
+            {
+                return threshold.kind == Mechanism::Barrier ? profile.actions.lowerBarrier : profile.actions.openDoor;
+            };
+            const int changedSector = questSectors.contains(sector) ? sector : questSectors.contains(neighbor) ? neighbor : -1;
+            const Threshold* threshold = changedSector < 0 ? nullptr : &plan.quest->thresholds[questSectors.at(changedSector)];
+            if (questSwitch != questSwitches.end())
+            {
+                const int id = questSwitch->second;
+                const auto target = std::find_if(plan.quest->thresholds.begin(),plan.quest->thresholds.end(),
+                    [&](const Threshold& gate) { return gate.requirement == id; });
+                Require(target != plan.quest->thresholds.end(),"Quest switch has no controlled threshold.");
+                line.special = nativeAction(*target);
+                line.playerUse = true;
+                line.args = {700+id,profile.actions.doorSpeed,0,0,0};
+            }
+            if (threshold && passable && !remote(*threshold))
+            {
+                const int token = threshold->requirement < 0 ? -1 : plan.quest->objectives.at(threshold->requirement).token;
+                Require(token < 0 || (threshold->kind == Mechanism::Door && token < int(profile.keys.size())),
+                    "Native key binding is incompatible with the threshold.");
+                line.special = token < 0 ? nativeAction(*threshold) : profile.actions.lockedDoor;
+                line.playerUse = line.useBack = line.repeat = true;
+                line.args = {map.sectors[changedSector].tag,profile.actions.doorSpeed,0,
+                    token < 0 ? 0 : profile.keys[token].lock,0};
             }
             const int textureOffset = (b.first-a.first)*a.first*Unit + (b.second-a.second)*a.second*Unit;
             auto makeSide = [&](int id, int offset)
@@ -606,6 +785,16 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
                         if (map.sectors[id].closedDoor || map.sectors[otherId].closedDoor)
                             side.upper = id == exitDoorSector || otherId == exitDoorSector ?
                                 profile.palette.exitDoor : profile.palette.door;
+                        if (threshold)
+                        {
+                            const int token = threshold->requirement < 0 ? -1 : plan.quest->objectives[threshold->requirement].token;
+                            auto& texture = threshold->kind == Mechanism::Barrier ? side.lower : side.upper;
+                            if (token >= 0) texture = profile.keys.at(token).trim;
+                            else if (threshold->secretRoom >= 0) texture = profile.palette.frame;
+                            else if (threshold->link.first == level.topology.exitRoom || threshold->link.second == level.topology.exitRoom)
+                                texture = profile.palette.exitDoor;
+                            else texture = profile.palette.door;
+                        }
                     }
                 }
                 map.sides.push_back(std::move(side));
@@ -741,7 +930,9 @@ void ValidateLevelTopology(const GeneratedLevel& level, int minimumWidth)
                 map.sectors[lift].tag > 0, "A lift cannot be called from this landing.");
             liftCalls[lift].insert(lift == front ? back : front);
         }
-        else Require(std::abs(aSector.floor-bSector.floor) <= map.navigation.maxStep && line.special == 0,
+        else Require((line.drop || std::abs(aSector.floor-bSector.floor) <= map.navigation.maxStep) &&
+            (line.special == 0 || ((aSector.closedDoor || bSector.closedDoor || aSector.raisedBarrier || bSector.raisedBarrier) &&
+                (line.special == map.actions.openDoor || line.special == map.actions.lockedDoor || line.special == map.actions.lowerBarrier))),
             "Portal would require jumping or a one-way drop.");
         actual.insert(key);
         const auto& a = map.vertices[line.v1];
@@ -837,7 +1028,26 @@ GeneratedLevel RealizeLevelPlan(const RoomProfile& profile, const LevelOptions& 
         Require(hub > 0 && hub < rooms && exitRoom == exit && objective > 0 && objective < rooms &&
             hub != exit && objective != exit && objective != hub &&
             std::find(links.begin(),links.end(),LinkKey(hub,exit)) != links.end() &&
-            std::find(links.begin(),links.end(),LinkKey(hub,objective)) != links.end(), "Invalid progression gate.");
+            (plan.quest || std::find(links.begin(),links.end(),LinkKey(hub,objective)) != links.end()), "Invalid progression gate.");
+    }
+    if (plan.quest)
+    {
+        Require(plan.gate && plan.quest->objectives.size() <= 12 && plan.quest->thresholds.size() <= 24,
+            "Progression exceeds the supported state budget.");
+        for (const auto& goal : plan.quest->objectives)
+            Require(goal.room >= 0 && goal.room < rooms &&
+                (goal.prerequisites >> plan.quest->objectives.size()) == 0 &&
+                (goal.kind == ObjectiveKind::Switch ? goal.token == -1 : goal.token >= 0 && goal.token < int(profile.keys.size())),
+                "Invalid quest objective.");
+        for (const auto& threshold : plan.quest->thresholds)
+            Require(threshold.requirement >= -1 && threshold.requirement < int(plan.quest->objectives.size()) &&
+                threshold.secretRoom >= -1 && threshold.secretRoom < rooms &&
+                std::find(links.begin(),links.end(),threshold.link) != links.end(),"Invalid quest threshold.");
+        for (const auto& [room,style] : plan.quest->secrets)
+            Require(room > 0 && room < rooms,"Invalid secret room.");
+        for (auto [a,b] : plan.quest->drops)
+            Require(a >= 0 && a < rooms && b >= 0 && b < rooms && a != b &&
+                std::find(links.begin(),links.end(),LinkKey(a,b)) != links.end(),"Invalid one-way route.");
     }
     for (auto [a,b] : links)
         Require(a >= 0 && a < b && b < rooms && std::abs(slots[a].first-slots[b].first) +

@@ -3,6 +3,7 @@
 
 #include "proc_map.h"
 #include "proc_detail.h"
+#include "proc_progression.h"
 #include <optional>
 #include <utility>
 
@@ -77,6 +78,7 @@ struct LevelPlan
     ProgressionPlan topology;
     SpatialPlan spatial;
     std::optional<ProgressionGate> gate;
+    std::optional<QuestPlan> quest;
 };
 
 struct GeneratedLevel
@@ -101,6 +103,7 @@ struct GeneratedLevel
     std::map<DetailCell,int> designCells; // Only collected for Director candidates.
     Vertex objectiveApproach{};
     std::vector<ReservedVolume> reserved;
+    QuestPlacement quest;
 };
 
 void ValidateLevelOptions(const LevelOptions& options);

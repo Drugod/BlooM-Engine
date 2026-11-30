@@ -27,7 +27,7 @@ void MapProvider::Reset() { maps = {}; }
 
 WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout,
     const LevelOptions& options, LevelStats* stats, const std::function<void(const Map&,const MapDescriptor&)>& resolve,
-    const DirectorOptions& design)
+    const DirectorOptions& design,const QuestOptions& quest)
 {
     const auto slot = Slot(profile.mapName);
     if (slot >= maps.size() || maps[slot].bytes)
@@ -40,22 +40,26 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     case RoomLayout::Architectural: map = GenerateArchitecturalRoom(profile, seed).map; break;
     case RoomLayout::Multisector:
     case RoomLayout::Director:
+    case RoomLayout::Quest:
     {
         DesignReport report;
-        auto level = layout == RoomLayout::Director ? GenerateDirectedLevel(profile, options, design, seed,&report) :
+        QuestReport progression;
+        auto level = layout == RoomLayout::Quest ? GenerateQuest(profile,options,design,quest,seed,&progression) :
+            layout == RoomLayout::Director ? GenerateDirectedLevel(profile, options, design, seed,&report) :
             GenerateLevel(profile, options, seed);
         if (stats)
             *stats = {level.topology.rooms, int(level.topology.links.size()), int(level.map.sectors.size()),
                 int(level.map.lines.size()), level.attempts, level.bends,
                 int(std::count(level.corridors.begin(), level.corridors.end(), -1)), level.exitApproach,
                 level.stairs, level.lifts, int(level.map.vertices.size()), level.originalVertices, level.originalLines,
-                level.detailCounts,report};
+                level.detailCounts,report,progression};
         map = std::move(level.map);
         break;
     }
     }
     auto descriptor = DescribeMap(map,profile,seed,map.recipeVersion);
     if (layout == RoomLayout::Director) descriptor.title = "BlooM Engine - Director";
+    if (layout == RoomLayout::Quest) descriptor.title = "BlooM Engine - Progression";
     if (resolve) resolve(map,descriptor);
     auto bytes = std::make_shared<const WadBytes>(WriteWAD(map,descriptor));
     maps[slot] = {bytes,std::move(descriptor)};

@@ -2,6 +2,14 @@
 
 ## Base auditada
 
+### Progresión de FASE 1.2.5
+
+`proc_progression.h/.cpp` añade `QuestPlan`, `Objective` y `Threshold` sobre el plan del Director. Los objetivos tienen identidad, ubicación, tipo, opcionalidad y requisitos. La realización liga esos datos a pickups, interruptores y umbrales UDMF. Varios umbrales consecutivos forman una conjunción. Los tipos de thing, las cerraduras, las acciones y los materiales los suministra el perfil del juego.
+
+`ValidateQuest` reconstruye conexiones y activadores a partir de las líneas emitidas. Calcula qué objetivos y transformaciones pueden alcanzarse, comprueba la salida con cada requisito omitido y exige que todos los secretos puedan alcanzarse aparte del itinerario obligatorio. Los descensos unidireccionales exigen altura superior a la capacidad de escalón y un retorno permanente al inicio desde el lado bajo. El modo aplica la misma restricción de salto y agachado al descriptor de carga en memoria y a MAPINFO.
+
+`PlanProgressionWalk` reconstruye un recorrido de celdas y acciones desde el inicio usando la geometría emitida. Genera las muestras para las pruebas con movimiento y Usar y mide el recorrido elegido y el ahorro del atajo. Los candidatos pasan primero los requisitos obligatorios.
+
 ### Level Design Director de FASE 1.2.4b
 
 `proc_director.cpp` construye un grafo de progresión, lo embebe en `SpatialPlan` y amplía el grafo con reglas ponderadas. Las reglas añaden ramas, distribuidores, ciclos, enlaces entre recorridos, atajos y arenas con varios accesos. Los roles determinan la familia de planta, escala, alturas, iluminación y tratamiento del detalle antes de emitir UDMF. La realización utiliza las plantas y el enrutador existentes con una rejilla ampliada para este modo.

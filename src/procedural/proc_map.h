@@ -18,6 +18,7 @@ struct Linedef
     bool useBack = false, repeat = false;
     std::array<int, 5> args{};
     bool visual = false;  // Two-sided sight line with an impassable boundary.
+    bool drop = false;
 };
 struct Sidedef { int sector; std::string middle, upper, lower; int offsetX = 0; };
 struct Sector
@@ -26,6 +27,8 @@ struct Sector
     std::string floorTexture, ceilingTexture;
     int tag = 0;
     bool closedDoor = false; // ceiling is the validated height after opening.
+    bool raisedBarrier = false; // Serialized with floor at the ceiling until lowered.
+    bool secret = false;
 };
 struct Thing { int x, y, angle, type; };
 struct Navigation
@@ -37,6 +40,12 @@ struct MapActions
 {
     int playerStart = 1, exit = 243, lift = 206, liftSpeed = 32, liftWait = 105;
     int openDoor = 11, doorSpeed = 32;
+    int lockedDoor = 13, lowerBarrier = 21, secretSpecial = 1024;
+};
+struct KeyMaterial
+{
+    int thing, lock;
+    std::string trim;
 };
 struct GeometryLimits
 {
@@ -53,6 +62,8 @@ struct Map
     Navigation navigation;
     MapActions actions;
     int recipeVersion = 1;
+    std::vector<KeyMaterial> keys;
+    bool noJump = false;
 };
 struct MapDescriptor
 {
@@ -62,6 +73,7 @@ struct MapDescriptor
     uint64_t seed = 0;
     int recipeVersion = 1;
     bool noIntermission = false;
+    bool noJump = false;
 };
 // Typed prototype profile; game-specific names belong in the adapter, not the generator.
 struct RoomProfile
@@ -77,6 +89,7 @@ struct RoomProfile
     Navigation navigation;
     MapActions actions;
     std::string id = "experimental";
+    std::vector<KeyMaterial> keys;
 };
 uint64_t ParseSeed(const std::string& text);
 Map GenerateRoom(const RoomProfile& profile, uint64_t seed);

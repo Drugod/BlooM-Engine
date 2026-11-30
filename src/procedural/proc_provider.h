@@ -12,7 +12,7 @@ namespace BloomProc
 {
 using WadBytes = std::vector<uint8_t>;
 using WadHandle = std::shared_ptr<const WadBytes>;
-enum class RoomLayout { Rectangle, RootGrammar, Architectural, Multisector, Director };
+enum class RoomLayout { Rectangle, RootGrammar, Architectural, Multisector, Director, Quest };
 
 struct LevelStats
 {
@@ -21,6 +21,7 @@ struct LevelStats
     int stairs, lifts, vertices, originalVertices, originalLines;
     DetailCounts detailCounts;
     DesignReport design;
+    QuestReport quest;
 };
 
 // Owned by the main thread. Readers can retain bytes after a session reset.
@@ -33,7 +34,8 @@ public:
     void Reset();
     WadHandle Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout = RoomLayout::Rectangle,
         const LevelOptions& options = {}, LevelStats* stats = nullptr,
-        const std::function<void(const Map&,const MapDescriptor&)>& resolve = {}, const DirectorOptions& design = {});
+        const std::function<void(const Map&,const MapDescriptor&)>& resolve = {}, const DirectorOptions& design = {},
+        const QuestOptions& quest = {});
     WadHandle Find(std::string_view name) const;
     const MapDescriptor* Describe(std::string_view name) const;
 
