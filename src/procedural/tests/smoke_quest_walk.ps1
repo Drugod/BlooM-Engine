@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 param(
-    [ValidateSet('director','quest','secrets')][string]$Mode = 'quest',
+    [ValidateSet('director','quest','secrets','combat','combat-secrets')][string]$Mode = 'quest',
     [int]$Seed = 12345,
     [switch]$Both,
     [switch]$Export,
-    [int]$SimulationSeed = 7654
+    [int]$SimulationSeed = 7654,
+    [string]$RuntimeDirectory = 'build-runtime-phase1.2.5'
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path .).Path
-$rt = Join-Path $root 'build-runtime-phase1.2.5'
+$rt = Join-Path $root $RuntimeDirectory
 $format = if ($Export) { 'export' } else { 'memory' }
 $work = Join-Path $rt "walk-$Mode-$format-$Seed-$SimulationSeed"
 $stage = Join-Path $work 'resource'
@@ -17,6 +18,8 @@ $tests = Join-Path $root 'build-procedural-tests/Release/bloom_proc_tests.exe'
 $modeArg = switch ($Mode) {
     'director' {'--director-walk'}
     'secrets' {'--quest-secrets'}
+    'combat' {'--combat-walk'}
+    'combat-secrets' {'--combat-secrets'}
     default {'--quest-walk'}
 }
 $lines = & $tests $modeArg $Seed
@@ -31,8 +34,10 @@ foreach ($line in $lines) {
     $routes[[int]$map] += "return ($x,$y,$angle);"
 }
 $script = @('version "4.10"',(Get-Content "$root/src/procedural/tests/quest_driver.zs" -Raw),
-    'class BloomWalkRoutes : BloomWalkPlayer {',
-    'override Vector3 Waypoint(int route, int step) {')
+    'class BloomWalkRoutes : BloomWalkPlayer {')
+$combat = $Mode -like 'combat*'
+if ($combat) { $script += 'override bool CombatReplay() { return true; }' }
+$script += 'override Vector3 Waypoint(int route, int step) {'
 foreach ($map in 0,1) {
     $script += "if (route == $map) { switch (step) {"
     for ($i=0; $i -lt $routes[$map].Count; $i++) {
@@ -53,7 +58,7 @@ Compress-Archive -Path "$stage/*" -DestinationPath "$work/input.zip" -Force
 $pk3 = "$work/input.pk3"
 Copy-Item -LiteralPath "$work/input.zip" -Destination $pk3 -Force
 
-$modeFlag = if ($Mode -eq 'director') {'-procdirector'} else {'-procprogression'}
+$modeFlag = if ($combat) {'-proccombat -skill 2'} elseif ($Mode -eq 'director') {'-procdirector'} else {'-procprogression'}
 $exportFlag = if ($Export) {'-procexport'} else {''}
 $exe = Join-Path $rt 'uzdoom.exe'
 New-Item -ItemType Directory "$work/saves" -Force | Out-Null
@@ -71,12 +76,26 @@ try {
         $ready = Select-String -LiteralPath $out -Pattern $lastMap -Quiet
     } until ($ready -or [DateTime]::UtcNow -ge $limit)
     if (!$ready) { throw "Timed out walking to the exit. See $out and $err" }
-    $expected = if ($Mode -eq 'secrets') { '2/2' } elseif ($Mode -eq 'quest') { '0/2' } else { '0/0' }
+    $expected = if ($Mode -in 'secrets','combat-secrets') { '2/2' } elseif ($Mode -eq 'director') { '0/0' } else { '0/2' }
     $found = @(Select-String -LiteralPath $out -Pattern "BLOOM WALK EXIT BPR00[12] SECRETS $expected")
     $required = if ($Both) {2} else {1}
     if ($found.Count -ne $required) { throw "Wrong secret counter in $out" }
     $found
-    if ($Mode -ne 'director') {
+    if ($combat) {
+        $combats = @(Select-String -LiteralPath $out -Pattern 'BLOOM COMBAT EXIT BPR00[12] KILLS [1-9][0-9]*/[0-9]+ HEALTH [1-9]')
+        if ($combats.Count -ne $required) { throw 'The combat route did not survive both movement and native attacks.' }
+        $combats
+        if (!(Select-String -LiteralPath $out -Pattern 'BLOOM COMBAT SHOTGUN BPR001' -Quiet)) {
+            throw 'The player did not collect the planned weapon.'
+        }
+        if (!(Select-String -LiteralPath $out -Pattern 'BLOOM COMBAT ACTIVATED BPR00[12]' -Quiet)) {
+            throw 'No delayed monster group became active.'
+        }
+        if ($Mode -eq 'combat-secrets' -and !(Select-String -LiteralPath $out -Pattern '(?i)berserk' -Quiet)) {
+            throw 'The player did not collect a secret reward.'
+        }
+    }
+    if ($Mode -in 'quest','secrets') {
         if (!(Select-String -LiteralPath $out -Pattern 'BLOOM WALK LOCK PROBE BPR001' -Quiet)) {
             throw 'The route did not try the locked gate before taking a key.'
         }

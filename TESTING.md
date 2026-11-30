@@ -353,6 +353,57 @@ ctest --test-dir build-procedural-tests -C Release --output-on-failure
 
 Registros en `build-phase125-final-ctest.log`, `build-phase125-final-corpus.log` y `build-runtime-phase1.2.5/logs/final-*.log`. En GitHub, el núcleo procedural pasó para el commit base. La CI general de ese commit falló en Windows Debug con `C2664` por una colisión de la lambda `free` con la macro de diagnóstico del CRT. El símbolo se renombró a `availableSlot`. La fuente local se compiló específicamente en Debug. La CI remota solo cubre el commit base. [Núcleo procedural](https://github.com/Drugod/BlooM-Engine/actions/runs/46322526234) · [Windows Debug](https://github.com/Drugod/BlooM-Engine/actions/runs/46322526219/job/141541116147)
 
+## FASE 1.2.6 — Combat Director
+
+Base `e61c3b37d21108cfd523d70f5146a866d6fd9af2` en `trunk`. Motor Windows x64 `RelWithDebInfo` y núcleo `Release`. CTest **1/1** en 48,91 s, incluido el caso que elimina el destino de una activación y exige el rechazo del mapa. El ejecutable local tiene SHA-256 `AFF21B74BBEE0D00D78CACEC03AA0C763D077867FC5033B1E0CB67DA8785FD91`.
+
+| Perfil | Semillas válidas | Candidatos rechazados | Posiciones descartadas | Grupos de activación diferida | Máximo de Things | Media |
+|---|---:|---:|---:|---:|---:|---:|
+| Bajo | 256/256 | 0 | 470.537 | 675 | 63 | 49,1 ms |
+| Normal | 256/256 | 0 | 473.258 | 675 | 63 | 49,3 ms |
+| Alto | 256/256 | 0 | 581.850 | 675 | 74 | 54,7 ms |
+
+Los perfiles alternan 8, 12 y 20 habitaciones y los tres niveles de verticalidad. Los descartes son posiciones intermedias por holgura, separación o distancia a rutas, sin fallos definitivos. En cuatro semillas por perfil se compararon los bytes al repetir la receta. Esas mismas semillas mantuvieron las celdas de arquitectura al cambiar solo `-procpopseed`. El corpus eligió las diez familias previstas.
+
+La matriz de motor con la semilla 12345 contó **4, 8 y 12 monstruos** para los perfiles bajo, normal y alto en las dificultades nativas respectivas. En cada arranque en memoria se comprobó el RNG de simulación y el directorio de trabajo quedó sin WAD. Dos exportaciones de BPR001 con semillas de simulación 7654 y 9999 produjeron el mismo SHA-256, `3D6FC8C57DB309B6B647D71FB15B238023E0963BB81E1D203073F9676748FA33`. El PWAD externo abrió BPR001 con el mismo recuento de ocho monstruos y cerró con código 0.
+
+La partida final de la semilla 12345 completó `BPR001 → BPR002 → MAP02` sin `warp`, `god`, `noclip` ni comandos de eliminación. Se jugaron los mapas con `-skill 2`. Se probaron las cerraduras antes de conseguir las llaves, se activaron grupos dormidos en ambos mapas y se recogieron la escopeta, munición, botiquines y armadura. BPR001 terminó con 4/4 bajas, salud 39 y secretos 0/2. BPR002 terminó con 3/4 bajas, salud 85 y secretos 0/2. [Registro de la partida](build-runtime-phase1.2.6/walk-combat-export-12345-7654/stdout.log)
+
+El recorrido de recompensas completó BPR001 en memoria con las dos recogidas de Berserk, 2/2 secretos, 4/4 bajas y salud 100. Publicó BPR002 sin WAD. [Registro de recompensas](build-runtime-phase1.2.6/walk-combat-secrets-memory-12345-7654/stdout.log)
+
+Los corpus históricos también pasaron 1.280/1.280 mapas del Director y 1.024/1.024 de progresión. La compilación de referencia de FASE 0 conserva el SHA-256 `AB66458174FAF20387F9279F5FDA312CFBFD49135E6A422C92D49E21107048C3`.
+
+La regresión del motor conservó los hashes de habitación, ROOT_L1, formas, multisector plano, vertical intenso, detalle, Director y ambos PWAD del modo progresión de la FASE 1.2.5. Pasaron las sondas de ventana, patio, plataforma, escaleras y ascensor. Doom II `MAP01` y BlooM original `BLM01` arrancaron y cerraron con código 0 con procedural desactivado.
+
+Las muestras para Ultimate Doom Builder están en `build-runtime-phase1.2.6/udb-samples/`. Se verificaron la cabecera PWAD y los lumps del mapa UDMF. BPR002 también abrió sin proveedor procedural y registró la posición del jugador. La apertura en la interfaz del editor queda por comprobar con el IWAD local de Doom II.
+
+| Muestra | Bytes | SHA-256 |
+|---|---:|---|
+| `BPR001-combat-12345.wad` | 95.282 | `3D6FC8C57DB309B6B647D71FB15B238023E0963BB81E1D203073F9676748FA33` |
+| `BPR002-combat-12345.wad` | 90.170 | `5480921190A7B080493333A000D5750FD30E4D42047DF875DCD05AE56AE3A9C8` |
+
+En el mapa de 20 salas con semilla 12345, UZDoom cargó una patrulla y enumeró los dos nodos `PatrolPoint` esperados. [Registro](build-runtime-phase1.2.6/patrol-probe/12345.stdout.log)
+
+Los casos nativos usan un controlador de pruebas que orienta al jugador y emite movimiento, disparo y uso. La progresión, las colisiones, las armas, las recogidas y la IA siguen en el motor. Los corpus no simulan una partida para cada semilla. La economía solo estima consumo y daño. Las patrullas requieren un recorrido libre y la activación diferida requiere un umbral nativo disponible.
+
+```powershell
+cmake --build build-bloom-phase124a --config RelWithDebInfo --parallel 10
+cmake --build build-procedural-tests --config Release --parallel 5
+ctest --test-dir build-procedural-tests -C Release --output-on-failure
+0..2 | ForEach-Object { .\build-procedural-tests\Release\bloom_proc_tests.exe --combat-corpus $_ 256 }
+.\src\procedural\tests\run_progression_corpus.ps1 -OutputDirectory build-phase126-historical-final
+.\src\procedural\tests\smoke_combat.ps1
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode combat -Both -Export -RuntimeDirectory build-runtime-phase1.2.6
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode combat-secrets -RuntimeDirectory build-runtime-phase1.2.6
+.\src\procedural\tests\smoke_detail.ps1 -SkipClassic -RuntimeDirectory build-runtime-phase1.2.6
+.\src\procedural\tests\smoke_director.ps1 -RuntimeDirectory build-runtime-phase1.2.6
+.\src\procedural\tests\smoke_quest_walk.ps1 -Mode quest -Export -RuntimeDirectory build-runtime-phase1.2.6
+```
+
+Registros en `build-phase126-combat-final/`, `build-phase126-historical-final/`, `build-phase126-ctest-final.log` y `build-runtime-phase1.2.6/logs/`.
+
+El workflow del núcleo procedural pasó en GitHub para el commit base. La CI general de ese commit pasó Windows Release, macOS y Linux. En la última consulta, MinGW seguía en ejecución. Los cambios de esta fase se probaron localmente. [Núcleo procedural](https://github.com/Drugod/BlooM-Engine/actions/runs/46373338729) · [CI general](https://github.com/Drugod/BlooM-Engine/actions/runs/46373338791)
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

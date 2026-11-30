@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-param([ValidateRange(1,4096)][int]$Seeds = 256)
+param([ValidateRange(1,4096)][int]$Seeds = 256,[string]$OutputDirectory = 'build-phase125-corpus-final')
 $ErrorActionPreference = 'Stop'
 $test = (Resolve-Path 'build-procedural-tests/Release/bloom_proc_tests.exe').Path
-$folder = (New-Item -ItemType Directory -Path 'build-phase125-corpus-final' -Force).FullName
+$folder = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $cases = @(
     foreach ($kind in 'director','quest') {
         $last = if ($kind -eq 'director') { 4 } else { 3 }

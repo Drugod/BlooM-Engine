@@ -79,6 +79,7 @@ struct LevelPlan
     SpatialPlan spatial;
     std::optional<ProgressionGate> gate;
     std::optional<QuestPlan> quest;
+    std::vector<int> roomSpace; // Minimum footprint in grid cells for staged encounters.
 };
 
 struct GeneratedLevel

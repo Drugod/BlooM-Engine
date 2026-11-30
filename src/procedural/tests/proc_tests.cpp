@@ -3,6 +3,7 @@
 #include "../proc_provider.h"
 #include "../proc_grammar.h"
 #include "../proc_shapes.h"
+#include "../proc_doom_combat.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -562,6 +563,76 @@ static void RunProgressionCorpus(const BloomProc::RoomProfile& profile, bool que
     Check(valid == count,"Corpus rejected complete maps.");
 }
 
+static void RunCombatCorpus(const BloomProc::RoomProfile& profile,int variant,int count)
+{
+    using namespace BloomProc;
+    Check(variant >= 0 && variant <= 2 && count > 0,"Invalid combat corpus settings.");
+    const auto catalog = DoomCombatCatalog();
+    const auto started = std::chrono::steady_clock::now();
+    int passed = 0, rejected = 0, positions = 0, delayed = 0, maximumActors = 0;
+    std::array<int,size_t(EncounterKind::Count)> families{};
+    for (int i = 0; i < count; ++i)
+    {
+        try
+        {
+            LevelOptions options;
+            options.rooms = std::array{8,12,20}[i%3];
+            options.verticality = (i/3)%3;
+            options.detail.profile = 1+i%2;
+            CombatReport report;
+            CombatOptions combat;
+            combat.intensity = variant;
+            const auto level = GenerateCombat(profile,options,{},{},catalog,combat,i,nullptr,&report);
+            if (i%64 == 0)
+            {
+                const auto again = GenerateCombat(profile,options,{},{},catalog,combat,i);
+                Check(WriteWAD(level.map,profile,i) == WriteWAD(again.map,profile,i),"Combat replay changed.");
+                ++combat.populationSeed;
+                const auto alternate = GenerateCombat(profile,options,{},{},catalog,combat,i);
+                Check(alternate.designCells == level.designCells && alternate.map.sectors.size() == level.map.sectors.size(),
+                    "Population seed changed architecture.");
+            }
+            Check(report.threat[0] <= report.threat[1] && report.threat[1] <= report.threat[2] &&
+                report.threat[0] > 0 && report.encounters > 0,"Invalid combat tier budgets.");
+            ++passed;
+            rejected += report.rejectedCandidates;
+            positions += report.rejectedPositions;
+            delayed += report.delayed;
+            maximumActors = std::max(maximumActors,int(level.map.things.size()));
+            for (size_t j = 0; j < families.size(); ++j) families[j] += report.families[j];
+        }
+        catch (const std::exception& error) { std::cerr << "Combat seed " << i << ": " << error.what() << '\n'; }
+    }
+    std::cout << "Combat " << variant << ": " << passed << '/' << count << ", " << rejected << " rejected candidates, " <<
+        positions << " rejected positions, " << delayed << " delayed groups, max things " << maximumActors << ", mean " <<
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()/count << " ms. Families";
+    for (int family : families) std::cout << ' ' << family;
+    std::cout << '\n';
+    Check(passed == count,"Combat corpus rejected complete maps.");
+}
+
+static void TestCombat(const BloomProc::RoomProfile& profile)
+{
+    using namespace BloomProc;
+    LevelOptions options;
+    options.rooms = 8;
+    options.detail.profile = 1;
+    options.separation = 0;
+    const auto catalog = DoomCombatCatalog();
+    CombatReport report;
+    const auto seed = ProceduralRecipe{12345,2}.MapSeed(0);
+    auto level = GenerateCombat(profile,options,{},{},catalog,{},seed,nullptr,&report);
+    Check(report.delayed && report.threat[0] < report.threat[2] && report.ammoGranted[2] >= report.ammoEstimate[2],
+        "Missing native combat difficulty, activation or resources.");
+    const auto text = WriteUDMF(level.map,seed,2);
+    Check(text.find("dormant = true") != std::string::npos && text.find("playercross = true") != std::string::npos,
+        "Combat activation is missing from UDMF.");
+    for (auto& line : level.map.lines)
+        if (line.playerCross) { line.args[0] = 32766; break; }
+    Reject([&] { WriteUDMF(level.map,seed,2); });
+    std::cout << "Combat: native activation, difficulty tiers, resource budget and missing target rejection.\n";
+}
+
 static void TestQuest(const BloomProc::RoomProfile& profile)
 {
     using namespace BloomProc;
@@ -816,7 +887,13 @@ int main(int argc, char** argv)
             return 0;
         }
         const auto command = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
-        if (command == "--quest-walk" || command == "--director-walk" || command == "--quest-secrets")
+        if (command == "--combat-corpus" && argc == 4)
+        {
+            RunCombatCorpus(p,int(ParseSeed(argv[2])),int(ParseSeed(argv[3])));
+            return 0;
+        }
+        if (command == "--quest-walk" || command == "--director-walk" || command == "--quest-secrets" ||
+            command == "--combat-walk" || command == "--combat-secrets")
         {
             LevelOptions options;
             options.rooms = 8;
@@ -827,9 +904,12 @@ int main(int argc, char** argv)
             for (unsigned ordinal : {0,1})
             {
                 const auto effective = ProceduralRecipe{seed,2}.MapSeed(ordinal);
-                const auto level = command != "--director-walk" ? GenerateQuest(p,options,{},quest,effective) :
+                const auto level = (command == "--combat-walk" || command == "--combat-secrets") ?
+                    GenerateCombat(p,options,{},quest,DoomCombatCatalog(),{},effective) :
+                    command != "--director-walk" ? GenerateQuest(p,options,{},quest,effective) :
                     GenerateDirectedLevel(p,options,{},effective);
-                const auto replay = PlanProgressionWalk(level,nullptr,command=="--quest-secrets",command!="--director-walk");
+                const auto replay = PlanProgressionWalk(level,nullptr,
+                    command=="--quest-secrets" || command=="--combat-secrets",command!="--director-walk");
                 for (int sector : level.quest.shortcutGates)
                     std::cout << ordinal << " shortcut " << sector << '\n';
                 for (int sector : level.quest.gates)
@@ -915,6 +995,7 @@ int main(int argc, char** argv)
         TestPublicationAndPlans(p);
         TestDirector(p);
         TestQuest(p);
+        TestCombat(p);
         auto m = GenerateRoom(p, 12345);
         const auto a = WriteWAD(m, p, 12345);
         Check(a == WriteWAD(GenerateRoom(p, 12345), p, 12345), "Non-deterministic artifact");

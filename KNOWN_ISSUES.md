@@ -2,7 +2,7 @@
 
 ## Interpretación
 
-Los riesgos de diseño se registran aparte de los fallos reproducidos. «Verificado» indica lectura de código o ejecución con evidencia. La autorización actual cubre la FASE 1.2.5.
+Los riesgos de diseño se registran aparte de los fallos reproducidos. «Verificado» indica lectura de código o ejecución con evidencia. La autorización actual cubre la FASE 1.2.6.
 
 BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Esta dependencia de contenido no debe trasladarse al núcleo de BlooM Engine. El futuro catálogo usará los recursos finales cargados y respetará reemplazos. La habitación básica con Doom II sin BlooM está implementada; el catálogo general no.
 
@@ -20,6 +20,8 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
 | K08 | Captura automática fallida en Doom II; posteriormente hubo captura de BlooM MAP01; Escape detuvo control visual | Mantener separado lo visto, lo registrado y lo confirmado por el usuario |
 
 ## Riesgos arquitectónicos
+
+El Combat Director usa las dimensiones del perfil Doom II y verifica dimensiones y clases cargadas durante la publicación. Las sustituciones dinámicas de actores por eventos del nivel requieren validación futura. Los costes de munición, daño y amenaza adyacente son estimaciones. La economía cubre una familia de arma y munición obligatoria, y la activación por retorno depende de que el atajo tenga un umbral libre.
 
 Parte de los estilos de secreto de la FASE 1.2.5 comparten el mismo mecanismo nativo. La existencia de un segundo acceso depende del espacio de la rejilla. El reparto de recompensas queda pendiente. Los corpus cubren nueve perfiles y las pruebas físicas se concentran en la semilla 12345. [TESTING.md](TESTING.md)
 

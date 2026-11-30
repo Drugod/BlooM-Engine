@@ -2,11 +2,21 @@
 
 ## Estado y terminología
 
-Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.5. El prototipo usa el namespace `BloomProc`. El estado de validación de 1.2.5 se registra en [TESTING.md](TESTING.md).
+Contratos de diseño de FASE 0.3 y estado del prototipo hasta la FASE 1.2.6. El prototipo usa el namespace `BloomProc`. Las comprobaciones figuran en [TESTING.md](TESTING.md).
 
 ## Implementaciones existentes
 
-`-procedural -procprogression -seed 12345` activa la nueva receta. El lanzador acepta `quest` (dos llaves y dos interruptores obligatorios), `keys` (tres llaves) y `switches` (solo interruptores). El número de secretos reserva salas adicionales dentro del total solicitado. La exportación opcional usa el prefijo `quest-v1`. El runtime local está en `build-runtime-phase1.2.5/`.
+### Combat Director
+
+`Jugar-Procedural.bat 12345 combat` activa `-procedural -proccombat`. Las variantes `combat-low` y `combat-high` ajustan el presupuesto de composición y seleccionan una dificultad nativa. Desde la CLI, `-proccombatprofile 0|1|2` controla la composición, `-skill 2|3|4` selecciona los grupos UDMF y `-procpopseed` cambia solo la población. Se admiten las opciones existentes de progresión, incluidos los tamaños de seis a veinte habitaciones cuando hay espacio para los secretos pedidos. El runtime local es `build-runtime-phase1.2.6/`. `-procexport` usa el prefijo `combat-v1`.
+
+El plan de encuentros usa roles, objetivos, distancia y conexiones antes de realizar la geometría. Reserva superficie para maniobrar y deja libres inicio, salida y roles de descanso. Sobre la geometría realizada, el Director prefiere cobertura para emboscadas, visibilidad para el fuego a distancia, posiciones separadas y aproximaciones más largas en zonas verticales. Las patrullas aptas emiten nodos y `Thing_SetGoal`. Las emboscadas y los encuentros de objetivo pueden usar `Thing_Activate` al cruzar un umbral. Para reocupar el hub se busca un umbral libre en el retorno del atajo. La activación diferida depende de que exista ese umbral utilizable.
+
+El perfil experimental de Doom II enlaza las capacidades de los enemigos con sus números de editor. La economía prepara escopeta, cartuchos, botiquines y armadura, con una bonificación opcional en secretos. Las recargas obligatorias se sitúan en tramos ya accesibles de la ruta comprobada y el cálculo excluye secretos y botín de enemigos. La amenaza adyacente, la salud y la munición son estimaciones. La comprobación geométrica de acceso y holgura no predice puntería, desplazamiento de la IA ni supervivencia.
+
+### Progresión
+
+`-procedural -procprogression -seed 12345` activa esta receta. El lanzador acepta `quest` (dos llaves y dos interruptores obligatorios), `keys` (tres llaves) y `switches` (solo interruptores). El número de secretos reserva salas adicionales dentro del total solicitado. La exportación opcional usa el prefijo `quest-v1`.
 
 | Argumento | Configuración predeterminada |
 |---|---:|

@@ -232,11 +232,13 @@ void ValidateLevelMap(const Map& m)
 {
     ValidatePolicies(m);
     Require(m.sectors.size() >= 2 && m.sectors.size() <= GeometryLimits::sectors && !m.things.empty() &&
-        m.things.size() <= 1+m.keys.size() &&
+        m.things.size() <= 1+m.keys.size()+(m.populationActivation ? 512 : 0) &&
         !m.vertices.empty() && m.vertices.size() <= GeometryLimits::vertices && m.lines.size() <= GeometryLimits::lines &&
         m.sides.size() <= 2*GeometryLimits::lines, "Multisector map exceeds format bounds.");
     std::set<std::pair<int,int>> coordinates, edges;
     std::set<int> tags, doorTags, barrierTags, doorActions, barrierActions;
+    std::set<int> activationTags, dormantTags;
+    std::set<int> patrolPoints, patrolTargets;
     std::vector<int> doorCeilings(m.sectors.size(),4096);
     std::vector<std::set<int>> doorNeighbors(m.sectors.size());
     for (const auto& v : m.vertices)
@@ -323,8 +325,13 @@ void ValidateLevelMap(const Map& m)
             barrierTags.contains(l.args[0]) && (local || remote);
         if (door) doorActions.insert(l.args[0]);
         if (barrier) barrierActions.insert(l.args[0]);
-        Require((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
-            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift || door || barrier,
+        const bool activation = m.populationActivation > 0 && l.special == m.populationActivation &&
+            l.playerCross && !l.playerUse && !l.useBack && !l.repeat && !l.blocking && l.back >= 0 &&
+            !l.visual && !l.drop && l.args[0] > 0 && l.args[0] <= 32767 &&
+            std::all_of(l.args.begin()+1,l.args.end(),[](int arg) { return arg == 0; });
+        if (activation) activationTags.insert(l.args[0]);
+        Require(l.playerCross == activation && ((l.special == 0 && !l.playerUse && !l.repeat && !l.useBack) ||
+            (l.special == m.actions.exit && l.playerUse && l.back == -1 && !l.repeat && !l.useBack) || lift || door || barrier || activation),
             "Invalid multisector special.");
         exits += l.special == m.actions.exit;
     }
@@ -347,9 +354,32 @@ void ValidateLevelMap(const Map& m)
     {
         const auto& thing = m.things[i];
         Require(thing.x >= -24000 && thing.x <= 24000 && thing.y >= -24000 && thing.y <= 24000 &&
+            thing.angle >= 0 && thing.angle < 360,"Invalid actor coordinates.");
+        if (thing.population)
+        {
+            const bool node = m.patrolPoint && thing.type == m.patrolPoint;
+            Require(m.populationActivation && thing.type > 0 && thing.skills && thing.skills <= 31 &&
+                (thing.dormant || node ? thing.tid > 0 && thing.tid <= 32767 : thing.tid == 0),"Invalid population binding.");
+            if (thing.dormant) dormantTags.insert(thing.tid);
+            if (node)
+            {
+                Require(!thing.special && thing.args[0] > 0 && patrolPoints.insert(thing.tid).second,"Invalid patrol point.");
+                patrolTargets.insert(thing.args[0]);
+            }
+            else if (thing.special)
+            {
+                Require(m.patrolSpecial && thing.special == m.patrolSpecial && thing.args[0] == 0 &&
+                    thing.args[1] > 0 && !thing.dormant,"Invalid patrol actor.");
+                patrolTargets.insert(thing.args[1]);
+            }
+        }
+        else Require(thing.skills == 31 && !thing.tid && !thing.dormant && !thing.ambush &&
             placed.insert(thing.type).second && std::any_of(m.keys.begin(),m.keys.end(),
                 [&](const auto& key) { return key.thing == thing.type && key.lock > 0; }),"Invalid key placement.");
     }
+    Require(activationTags == dormantTags,"Population activation has no matching dormant group.");
+    Require(std::includes(patrolPoints.begin(),patrolPoints.end(),patrolTargets.begin(),patrolTargets.end()),
+        "Patrol links do not resolve to generated nodes.");
     ValidatePlanarGeometry(m);
 }
 
@@ -460,14 +490,26 @@ std::string WriteUDMF(const Map& m, uint64_t seed, int version)
         out << "blocking = " << (l.blocking ? "true" : "false") << "; special = " << l.special
             << "; playeruse = " << (l.playerUse ? "true" : "false") << "; ";
         if (l.useBack) out << "playeruseback = true; ";
+        if (l.playerCross) out << "playercross = true; ";
         if (l.repeat) out << "repeatspecial = true; ";
         for (size_t i = 0; i < l.args.size(); ++i)
             if (l.args[i]) out << "arg" << i << " = " << l.args[i] << "; ";
         out << "}\n";
     }
     for (const auto& t : m.things)
+    {
         out << "thing { x = " << t.x << "; y = " << t.y << "; angle = " << t.angle << "; type = " << t.type
-            << "; skill1 = true; skill2 = true; skill3 = true; skill4 = true; skill5 = true; single = true; }\n";
+            << "; ";
+        for (int skill = 0; skill < 5; ++skill)
+            if (t.skills & (1u<<skill)) out << "skill" << skill+1 << " = true; ";
+        if (t.tid) out << "id = " << t.tid << "; ";
+        if (t.dormant) out << "dormant = true; ";
+        if (t.ambush) out << "ambush = true; ";
+        if (t.special) out << "special = " << t.special << "; ";
+        for (size_t i = 0; i < t.args.size(); ++i)
+            if (t.args[i]) out << "arg" << i << " = " << t.args[i] << "; ";
+        out << "single = true; }\n";
+    }
     return out.str();
 }
 

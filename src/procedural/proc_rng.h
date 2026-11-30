@@ -18,7 +18,8 @@ inline uint64_t NextProceduralRandom(uint64_t& state)
 enum class RandomStage : uint64_t
 {
     Map = 1, Planning = 2, Grammar = 3, Placement = 4, Routing = 5,
-    Verticality = 6, Detail = 7, Materials = 8, Lighting = 9, Attempt = 10
+    Verticality = 6, Detail = 7, Materials = 8, Lighting = 9, Attempt = 10,
+    Population = 11, Economy = 12
 };
 inline uint64_t StageSeed(uint64_t seed, RandomStage stage, uint64_t id = 0)
 {

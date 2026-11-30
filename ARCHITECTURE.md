@@ -2,6 +2,12 @@
 
 ## Base auditada
 
+### Combat Director de FASE 1.2.6
+
+`proc_combat.h/.cpp` definen `CombatPlan`, `EnemyProfile`, `SupplyProfile`, `CombatOptions` y `CombatReport`. `PlanCombat` lee el grafo, los roles y los objetivos de `PlanQuest` para reservar huellas antes de `RealizeLevelPlan`. `GenerateCombat` valida y fija la geometría antes de intentar la población. Los reintentos de actores conservan esa geometría. Los dominios `Population` y `Economy` de SplitMix64 separan la composición y las recompensas de las semillas de arquitectura y del RNG de simulación.
+
+`proc_doom_combat.h` define el adaptador de Doom II. El posicionamiento usa las celdas realizadas, las alturas y la ruta de progresión, y comprueba holgura y separación antes de escribir Things. `proc_map.cpp` conserva la serialización histórica y emite filtros, TID, activaciones y nodos de patrulla cuando corresponden. `proc_startup.cpp` valida las clases cargadas antes de publicar. El proveedor conserva PWAD inmutables en memoria y reutiliza el cargador original. La IA, los disparos, los daños y las recogidas permanecen en UZDoom.
+
 ### Progresión de FASE 1.2.5
 
 `proc_progression.h/.cpp` añade `QuestPlan`, `Objective` y `Threshold` sobre el plan del Director. Los objetivos tienen identidad, ubicación, tipo, opcionalidad y requisitos. La realización liga esos datos a pickups, interruptores y umbrales UDMF. Varios umbrales consecutivos forman una conjunción. Los tipos de thing, las cerraduras, las acciones y los materiales los suministra el perfil del juego.

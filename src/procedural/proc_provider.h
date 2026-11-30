@@ -2,6 +2,7 @@
 #pragma once
 
 #include "proc_director.h"
+#include "proc_combat.h"
 #include <array>
 #include <filesystem>
 #include <functional>
@@ -12,7 +13,7 @@ namespace BloomProc
 {
 using WadBytes = std::vector<uint8_t>;
 using WadHandle = std::shared_ptr<const WadBytes>;
-enum class RoomLayout { Rectangle, RootGrammar, Architectural, Multisector, Director, Quest };
+enum class RoomLayout { Rectangle, RootGrammar, Architectural, Multisector, Director, Quest, Combat };
 
 struct LevelStats
 {
@@ -22,6 +23,7 @@ struct LevelStats
     DetailCounts detailCounts;
     DesignReport design;
     QuestReport quest;
+    CombatReport combat;
 };
 
 // Owned by the main thread. Readers can retain bytes after a session reset.
@@ -35,7 +37,7 @@ public:
     WadHandle Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout = RoomLayout::Rectangle,
         const LevelOptions& options = {}, LevelStats* stats = nullptr,
         const std::function<void(const Map&,const MapDescriptor&)>& resolve = {}, const DirectorOptions& design = {},
-        const QuestOptions& quest = {});
+        const QuestOptions& quest = {}, const CombatCatalog& catalog = {}, const CombatOptions& combat = {});
     WadHandle Find(std::string_view name) const;
     const MapDescriptor* Describe(std::string_view name) const;
 

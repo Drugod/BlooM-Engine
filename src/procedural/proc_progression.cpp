@@ -225,6 +225,7 @@ std::vector<WalkStep> PlanProgressionWalk(const GeneratedLevel& level,QuestRepor
         }
     for (auto it = std::next(map.things.begin()); it != map.things.end(); ++it)
     {
+        if (it->population) continue;
         const auto binding = std::find_if(map.keys.begin(),map.keys.end(),[&](const KeyMaterial& key) { return key.thing == it->type; });
         Require(binding != map.keys.end(),"Replay found a key without a binding.");
         events.push_back({index.at(Cell({it->x,it->y})),-1,binding->lock,0,false});
@@ -418,7 +419,7 @@ QuestReport ValidateQuest(const LevelPlan& plan,const GeneratedLevel& level)
             Require(remoteGoals.contains(id),"Quest switch was not emitted.");
         else
             Require(std::any_of(map.things.begin()+1,map.things.end(),[&](const auto& thing) {
-                return thing.x == point.x && thing.y == point.y && thing.type == map.keys.at(goal.token).thing;
+                return !thing.population && thing.x == point.x && thing.y == point.y && thing.type == map.keys.at(goal.token).thing;
             }),"Quest key was not emitted at its planned position.");
     }
     for (int id = 0; id < int(quest.thresholds.size()); ++id)

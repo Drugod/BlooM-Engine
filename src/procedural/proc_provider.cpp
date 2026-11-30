@@ -27,7 +27,7 @@ void MapProvider::Reset() { maps = {}; }
 
 WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLayout layout,
     const LevelOptions& options, LevelStats* stats, const std::function<void(const Map&,const MapDescriptor&)>& resolve,
-    const DirectorOptions& design,const QuestOptions& quest)
+    const DirectorOptions& design,const QuestOptions& quest,const CombatCatalog& catalog,const CombatOptions& combat)
 {
     const auto slot = Slot(profile.mapName);
     if (slot >= maps.size() || maps[slot].bytes)
@@ -41,10 +41,13 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     case RoomLayout::Multisector:
     case RoomLayout::Director:
     case RoomLayout::Quest:
+    case RoomLayout::Combat:
     {
         DesignReport report;
         QuestReport progression;
-        auto level = layout == RoomLayout::Quest ? GenerateQuest(profile,options,design,quest,seed,&progression) :
+        CombatReport population;
+        auto level = layout == RoomLayout::Combat ? GenerateCombat(profile,options,design,quest,catalog,combat,seed,&progression,&population) :
+            layout == RoomLayout::Quest ? GenerateQuest(profile,options,design,quest,seed,&progression) :
             layout == RoomLayout::Director ? GenerateDirectedLevel(profile, options, design, seed,&report) :
             GenerateLevel(profile, options, seed);
         if (stats)
@@ -52,7 +55,7 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
                 int(level.map.lines.size()), level.attempts, level.bends,
                 int(std::count(level.corridors.begin(), level.corridors.end(), -1)), level.exitApproach,
                 level.stairs, level.lifts, int(level.map.vertices.size()), level.originalVertices, level.originalLines,
-                level.detailCounts,report,progression};
+                level.detailCounts,report,progression,population};
         map = std::move(level.map);
         break;
     }
@@ -60,6 +63,7 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     auto descriptor = DescribeMap(map,profile,seed,map.recipeVersion);
     if (layout == RoomLayout::Director) descriptor.title = "BlooM Engine - Director";
     if (layout == RoomLayout::Quest) descriptor.title = "BlooM Engine - Progression";
+    if (layout == RoomLayout::Combat) descriptor.title = "BlooM Engine - Combat";
     if (resolve) resolve(map,descriptor);
     auto bytes = std::make_shared<const WadBytes>(WriteWAD(map,descriptor));
     maps[slot] = {bytes,std::move(descriptor)};

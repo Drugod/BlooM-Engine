@@ -19,6 +19,7 @@ struct Linedef
     std::array<int, 5> args{};
     bool visual = false;  // Two-sided sight line with an impassable boundary.
     bool drop = false;
+    bool playerCross = false;
 };
 struct Sidedef { int sector; std::string middle, upper, lower; int offsetX = 0; };
 struct Sector
@@ -30,7 +31,15 @@ struct Sector
     bool raisedBarrier = false; // Serialized with floor at the ceiling until lowered.
     bool secret = false;
 };
-struct Thing { int x, y, angle, type; };
+struct Thing
+{
+    int x, y, angle, type;
+    unsigned skills = 31;
+    int tid = 0;
+    bool population = false, dormant = false, ambush = false;
+    int special = 0;
+    std::array<int,5> args{};
+};
 struct Navigation
 {
     int radius = 16, height = 56, maxStep = 24;
@@ -64,6 +73,8 @@ struct Map
     int recipeVersion = 1;
     std::vector<KeyMaterial> keys;
     bool noJump = false;
+    int populationActivation = 0;
+    int patrolPoint = 0, patrolSpecial = 0;
 };
 struct MapDescriptor
 {

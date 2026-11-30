@@ -798,6 +798,7 @@ set (PCH_SOURCES
 	procedural/proc_detail.cpp
 	procedural/proc_director.cpp
 	procedural/proc_progression.cpp
+	procedural/proc_combat.cpp
 	procedural/proc_provider.cpp
 	procedural/proc_startup.cpp
 	d_defcvars.cpp

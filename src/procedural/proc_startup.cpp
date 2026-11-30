@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_startup.h"
+#include "proc_doom_combat.h"
 #include "proc_rng.h"
 #include "m_argv.h"
 #include "filesystem.h"
@@ -8,6 +9,7 @@
 #include "gamedata/g_mapinfo.h"
 #include "gamedata/info.h"
 #include "gamedata/a_keys.h"
+#include "actor.h"
 #include "i_system.h"
 #include "printf.h"
 #include "m_random.h"
@@ -30,6 +32,9 @@ FARG(procshapes, "Play", "Compose architectural footprints with -procedural", ""
 FARG(proclevel, "Play", "Generate a native multisector level with -procedural", "", "Connect rooms and corridors in memory.");
 FARG(procdirector, "Play", "Plan progression before generating architecture", "", "Generate a native Director level with -procedural (6 to 20 rooms).");
 FARG(procprogression, "Play", "Generate objectives, keys and secrets", "", "Use the native progression planner with -procedural.");
+FARG(proccombat, "Play", "Generate combat and resource economy", "", "Plan encounters with -procedural.");
+FARG(proccombatprofile, "Play", "Set combat intensity", "1", "0 low, 1 normal, 2 high.");
+FARG(procpopseed, "Play", "Set independent population seed", "0", "Unsigned seed offset for combat actors.");
 FARG(procobjectives, "Play", "Mandatory objective count", "4", "1 to 6, including keys.");
 FARG(prockeys, "Play", "Number of key objectives", "2", "0 to 3.");
 FARG(procsecrets, "Play", "Number of secret sectors", "2", "0 to 3, requiring additional rooms.");
@@ -86,6 +91,8 @@ RoomLayout Layout = RoomLayout::Rectangle;
 LevelOptions Options;
 DirectorOptions Director;
 QuestOptions Quest;
+CombatOptions Combat;
+CombatCatalog Catalog;
 
 int ReadOption(const FArg& option, const char* name, int fallback, int maximum)
 {
@@ -128,7 +135,8 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
-    const bool quest = Layout == RoomLayout::Quest;
+    const bool combat = Layout == RoomLayout::Combat;
+    const bool quest = Layout == RoomLayout::Quest || combat;
     const bool directed = Layout == RoomLayout::Director || quest;
     const bool level = Layout == RoomLayout::Multisector;
     if (directed)
@@ -145,7 +153,9 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
         if (quest)
             for (int value : {Quest.objectives,Quest.keys,Quest.secrets,Quest.dependencies,Quest.reuse,
                 Quest.shortcuts,Quest.optional,Quest.nonlinear,Quest.foreshadow}) key = StageSeed(key,RandomStage::Planning,value);
-        const auto path = folder / (std::string(quest ? "quest-v1-" : "director-v1-")+std::to_string(key)+"-"+descriptor.name+"-"+
+        if (combat) key = StageSeed(StageSeed(key,RandomStage::Population,Combat.populationSeed),
+            RandomStage::Economy,Combat.intensity);
+        const auto path = folder / (std::string(combat ? "combat-v1-" : quest ? "quest-v1-" : "director-v1-")+std::to_string(key)+"-"+descriptor.name+"-"+
             std::to_string(descriptor.seed)+".wad");
         ExportArtifact(path,bytes);
         Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
@@ -202,6 +212,22 @@ void ResolveMapResources(const Map& map, const MapDescriptor& descriptor)
     for (size_t i = 1; i < map.things.size(); ++i)
     {
         const int type = map.things[i].type;
+        if (map.things[i].population)
+        {
+            const auto* entry = DoomEdMap.CheckKey(type);
+            if (!entry || !entry->Type || entry->NoSkillFlags)
+                throw std::runtime_error("Missing or incompatible loaded population binding "+std::to_string(type));
+            const auto* defaults = GetDefaultByType(entry->Type->GetReplacement(nullptr,false));
+            const auto enemy = std::find_if(Catalog.enemies.begin(),Catalog.enemies.end(),[&](const auto& model) {
+                return model.type == type;
+            });
+            if (type != Catalog.patrolPoint &&
+                (enemy != Catalog.enemies.end() ?
+                    !(defaults->flags3 & MF3_ISMONSTER) || defaults->radius > enemy->radius || defaults->Height > enemy->height :
+                    !(defaults->flags & MF_SPECIAL) || (defaults->flags & MF_SOLID)))
+                throw std::runtime_error("Loaded actor exceeds its procedural contract "+std::to_string(type));
+            continue;
+        }
         const auto binding = std::find_if(map.keys.begin(),map.keys.end(),[&](const auto& key) { return key.thing == type; });
         if (!DoomEdMap.CheckKey(type) || binding == map.keys.end() || !P_IsLockDefined(binding->lock))
             throw std::runtime_error("Missing loaded key binding "+std::to_string(type));
@@ -218,7 +244,7 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     auto candidate = Provider;
     LevelStats stats{};
     const auto start = std::chrono::steady_clock::now();
-    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director,Quest);
+    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director,Quest,Catalog,Combat);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
@@ -232,7 +258,7 @@ void Publish(const RoomProfile& profile, uint64_t seed)
         Printf("BlooM Director: detour %d, shortcut %d, score %d, valid candidates %d, sightlines %d. View: %d %d. Objective: %d %d\n",
             stats.design.detour,stats.design.shortcut,stats.design.score,stats.design.candidates,
             stats.design.sightlines,stats.design.view.x,stats.design.view.y,stats.design.objective.x,stats.design.objective.y);
-    if (Layout == RoomLayout::Quest)
+    if (Layout == RoomLayout::Quest || Layout == RoomLayout::Combat)
     {
         const auto& q = stats.quest;
         Printf("BlooM Quest: main %d, optional %d, decisions %d, visible %d, shortcut savings %d, reused %d, secrets %d; "
@@ -240,7 +266,28 @@ void Publish(const RoomProfile& profile, uint64_t seed)
             q.secrets,q.candidates,q.rejected,std::to_string(q.structure).c_str());
         if (!q.rejection.empty()) Printf("BlooM Quest: last rejection: %s\n",q.rejection.c_str());
     }
-    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director || Layout == RoomLayout::Quest)
+    if (Layout == RoomLayout::Combat)
+    {
+        const auto& c = stats.combat;
+        Printf("BlooM Combat: %d encounters, %d optional, %d delayed, %d patrols, peak adjacent threat %d, rewards %d (+%d optional), "
+            "threat %d/%d/%d, estimated ammo %d/%d/%d, available ammo %d/%d/%d, estimated damage %d/%d/%d; "
+            "%d rejected positions, %d/%d rejected candidates, %.2f ms planning, %.2f ms population.\n",
+            c.encounters,c.optional,c.delayed,c.patrols,c.peakNeighborThreat,c.rewards,c.optionalRewards,c.threat[0],c.threat[1],c.threat[2],
+            c.ammoEstimate[0],c.ammoEstimate[1],c.ammoEstimate[2],c.ammoGranted[0],c.ammoGranted[1],c.ammoGranted[2],
+            c.healthEstimate[0],c.healthEstimate[1],c.healthEstimate[2],
+            c.rejectedPositions,c.rejectedCandidates,c.candidates,c.planMs,c.populateMs);
+        auto list = [](const auto& values) {
+            std::string result;
+            for (int value : values) { if (!result.empty()) result += '/'; result += std::to_string(value); }
+            return result;
+        };
+        Printf("BlooM Combat: families %s, roles %s, intensity %s.\n",
+            list(c.families).c_str(),list(c.roles).c_str(),list(c.intensityCurve).c_str());
+        for (auto [type,count] : c.enemies) Printf("BlooM Combat enemy %d: %d.\n",type,count);
+        for (auto [type,count] : c.supplies) Printf("BlooM Combat supply %d: %d.\n",type,count);
+        if (!c.rejection.empty()) Printf("BlooM Combat: last rejection: %s\n",c.rejection.c_str());
+    }
+    if (Layout == RoomLayout::Multisector || Layout == RoomLayout::Director || Layout == RoomLayout::Quest || Layout == RoomLayout::Combat)
     {
         Printf("BlooM procedural: %d rooms, %d connections, %d sectors, %d linedefs, %d bends, %d direct, %d attempts, %.2f ms. Exit approach: %d %d\n",
             stats.rooms, stats.connections, stats.sectors, stats.lines, stats.bends, stats.direct, stats.attempts,
@@ -292,15 +339,30 @@ bool PrepareSession(const char* iwadAutoname)
         const bool rootGrammar = Args->CheckParm(FArg_procgrammar) != 0;
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
         const bool multisector = Args->CheckParm(FArg_proclevel) != 0;
-        const bool quest = Args->CheckParm(FArg_procprogression) != 0;
+        const bool combat = Args->CheckParm(FArg_proccombat) != 0;
+        const bool quest = Args->CheckParm(FArg_procprogression) != 0 || combat;
         const bool directed = Args->CheckParm(FArg_procdirector) != 0;
-        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(quest) > 1)
+        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(combat) +
+            int(Args->CheckParm(FArg_procprogression) != 0) > 1)
             throw std::runtime_error("Choose one procedural layout.");
-        Layout = quest ? RoomLayout::Quest : directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
+        Layout = combat ? RoomLayout::Combat : quest ? RoomLayout::Quest : directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
             rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         Options = {};
         Director = {};
         Quest = {};
+        Combat = {};
+        Catalog = {};
+        if (combat)
+        {
+            Combat.intensity = ReadOption(FArg_proccombatprofile,"-proccombatprofile",Combat.intensity,2);
+            if (Args->CheckParm(FArg_procpopseed))
+            {
+                const auto* value = Args->CheckValue(FArg_procpopseed);
+                if (!value) throw std::runtime_error("-procpopseed requires a value.");
+                Combat.populationSeed = ParseSeed(value);
+            }
+            Catalog = DoomCombatCatalog();
+        }
         if (directed || quest)
         {
             Options.recipeVersion = 2;

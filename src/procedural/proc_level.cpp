@@ -277,6 +277,9 @@ GeneratedLevel Realize(const RoomProfile& profile, const LevelOptions& options, 
         if (role(rooms.size()) == RoomRole::Courtyard)
             while (int(footprint.size())*scaleX*scaleY < 65)
                 ++(scaleX <= scaleY ? scaleX : scaleY);
+        if (!plan.roomSpace.empty())
+            while (int(footprint.size())*scaleX*scaleY < plan.roomSpace.at(rooms.size()))
+                ++(scaleX <= scaleY ? scaleX : scaleY);
         Footprint cells;
         for (auto [x,y] : footprint)
             Fill(cells, {x*scaleX, y*scaleY, (x+1)*scaleX, (y+1)*scaleY});
