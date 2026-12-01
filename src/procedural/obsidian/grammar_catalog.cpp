@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "grammar_catalog.h"
-#include "../../common/thirdparty/rapidjson/document.h"
+#include "rapidjson_config.h"
 
 #include <algorithm>
 #include <stdexcept>

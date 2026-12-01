@@ -14,7 +14,7 @@ El código nuevo vive en `src/procedural/obsidian/`. `v20_random` reproduce el e
 
 `brush`, `csg_overlap` y `csg_reach` construyen un BSP de regiones, conservan las caras de origen, emparejan límites y propagan la alcanzabilidad entre volúmenes. `doom_sector` resuelve propiedades de sectores y pisos adicionales a partir de esos volúmenes. La integración de `CSG_Shade`, la construcción de linedefs y la consolidación de sectores forman el siguiente enlace hacia la salida Doom.
 
-El escritor UDMF/PWAD, el proveedor y el cargador de UZDoom mantienen su interfaz. La ejecución 1.2.8 sigue utilizando su Grower y su RNG procedural. El flujo v20 necesitará asignación real de chunks, regiones y materiales antes de entregar un mapa propio al proveedor. [Cobertura y dependencias](OBSIDIAN_COVERAGE.md)
+El escritor UDMF/PWAD, el proveedor y el cargador de UZDoom mantienen su interfaz. La ejecución 1.2.8 sigue utilizando su Grower y su RNG procedural. El flujo v20 (`-obsidian-v20`) es independiente de ese realizador. `MapProvider::PrepareV20` llama a `Obsidian::V20::Generate` (`src/procedural/obsidian/v20_generate.h`), que ejecuta el port nativo sobre los datos incrustados y devuelve lumps de mapa Doom en formato clásico. El proveedor los publica como PWAD inmutable, con `MAPINFO`, y el cargador original construye los nodos. Todo el código procedural que usa rapidjson incluye `rapidjson_config.h`, con la misma configuración que el serializador del motor, para evitar una violación ODR. [Cobertura y dependencias](OBSIDIAN_COVERAGE.md)
 
 ### Grower global en FASE 1.2.8
 

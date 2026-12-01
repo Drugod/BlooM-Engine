@@ -3668,6 +3668,8 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 		FixMacHexen(fileSystem);
 		FindStrifeTeaserVoices(fileSystem);
 	};
+	// BlooM: data WADs of the -obsidian-v20 session, after the IWAD and before user PWADs
+	for (auto file : BloomProc::SessionResourceFiles()) allwads.emplace_back(file, false);
 	allwads.insert(
 		allwads.end(),
 		std::make_move_iterator(pwads.begin()),

@@ -1,3 +1,8 @@
+#include <cstring>
+#include "../obsidian/csg/doom_output.h"
+#include <cstdlib>
+#include <filesystem>
+#include "../obsidian/csg/csg_main.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../obsidian/brush.h"
 #include "../obsidian/doom_sector.h"
@@ -7,6 +12,13 @@
 #include "../obsidian/seed.h"
 #include "../obsidian/stair_prefabs.h"
 #include "../obsidian/v20_data.h"
+#include "../obsidian/v20_grower.h"
+#include "../obsidian/v20_level.h"
+#include "../obsidian/v20_prepare.h"
+#include "../obsidian/v20_generate.h"
+#include "../obsidian/v20_quest.h"
+#include "../obsidian/v20_replay.h"
+#include "../obsidian/rapidjson_config.h"
 #include "../obsidian/v20_random.h"
 
 #ifdef BLOOM_TEST_OBSIDIAN_V20
@@ -25,6 +37,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <tuple>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -1232,10 +1245,756 @@ void TestDataStore(const char* exportPath)
 	std::cout << "PASS: " << store.TableCount() << " v20 data tables with pairs order and shared identity\n";
 }
 
+// Number of xoshiro256+ steps after the build reseed that precede the three
+// gui.random_int() samples written by the build-stage probe.
+uint64_t LocateFixtureRandom(const V20::Store& store)
+{
+	rapidjson::Document rng;
+	const auto section = store.Section("rng");
+	rng.Parse<rapidjson::kParseFullPrecisionFlag>(section.data(), section.size());
+	Check(!rng.HasParseError() && rng.HasMember("samples") && rng["samples"].Size() == 3, "Fixture has no RNG samples");
+	const uint64_t seed = std::stoull(std::string(rng["seed"].GetString()));
+	double samples[3];
+	for (unsigned i = 0; i < 3; ++i) samples[i] = rng["samples"][i].GetDouble();
+	auto asLua = [](uint64_t value) { return double(int64_t(value)); }; // lua_pushinteger
+	V20Random random(seed);
+	double window[3] = { asLua(random.Unsigned()), asLua(random.Unsigned()), asLua(random.Unsigned()) };
+	for (uint64_t steps = 0; steps < 400'000'000; ++steps)
+	{
+		if (window[0] == samples[0] && window[1] == samples[1] && window[2] == samples[2]) return steps;
+		window[0] = window[1];
+		window[1] = window[2];
+		window[2] = asLua(random.Unsigned());
+	}
+	throw std::runtime_error("Fixture RNG position not found");
+}
+
+void TestBuildFixture(const char* path)
+{
+	std::ifstream input(path, std::ios::binary);
+	Check(bool(input), "Cannot open v20 build fixture");
+	const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	const auto store = V20::Store::Parse(text);
+	const auto level = store->Root("LEVEL");
+	Check(level.IsTable() && store->Root("SEEDS").IsTable(), "Fixture lacks LEVEL or SEEDS");
+	const uint64_t steps = LocateFixtureRandom(*store);
+	std::cout << "PASS: build fixture with " << store->TableCount() << " tables, level "
+		<< level.AsTable()->Get("name").AsString() << ", RNG at step " << steps << " after reseed\n";
+}
+
+std::string ReadFile(const char* path)
+{
+	std::ifstream input(path, std::ios::binary);
+	Check(bool(input), "Cannot open v20 stage file");
+	return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+}
+
+// Runs one ported v20 stage from a recorded entry state, replaying the recorded
+// pairs() order, and compares state and RNG with the exit of the same v20 run.
+
+namespace
+{
+// Doom map lumps of the v20 export.wad written by the same run.
+struct WadMapLumps
+{
+	std::map<std::string, std::vector<uint8_t>> lumps;
+};
+
+bool ReadWadMap(const std::string& path, WadMapLumps& out)
+{
+	std::ifstream in(path, std::ios::binary);
+	if (!in) return false;
+	std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	if (data.size() < 12) return false;
+	auto u32 = [&](size_t at) { return uint32_t(data[at]) | uint32_t(data[at + 1]) << 8 | uint32_t(data[at + 2]) << 16 | uint32_t(data[at + 3]) << 24; };
+	const uint32_t count = u32(4), dir = u32(8);
+	bool in_map = false;
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		const size_t e = dir + size_t(i) * 16;
+		const uint32_t pos = u32(e), size = u32(e + 4);
+		std::string name(reinterpret_cast<const char*>(&data[e + 8]), 8);
+		name = name.substr(0, name.find('\0'));
+		if (!in_map)
+		{
+			if ((name.size() == 5 && name.rfind("MAP", 0) == 0) || (name.size() == 4 && name[0] == 'E' && name[2] == 'M')) in_map = true;
+			continue;
+		}
+		if (name == "THINGS" || name == "LINEDEFS" || name == "SIDEDEFS" || name == "VERTEXES" || name == "SECTORS")
+			out.lumps[name] = std::vector<uint8_t>(data.begin() + pos, data.begin() + pos + size);
+		if (name == "BEHAVIOR" || name == "BLOCKMAP") break;
+	}
+	return !out.lumps.empty();
+}
+
+std::string Name8Text(const std::array<char, 8>& a)
+{
+	std::string s(a.data(), 8);
+	return s.substr(0, s.find('\0'));
+}
+
+int CompareMapOutput(V20::Context& c, const std::string& wadPath)
+{
+	WadMapLumps wad;
+	if (!ReadWadMap(wadPath, wad))
+	{
+		std::cout << "DIFF cannot read map lumps from " << wadPath << '\n';
+		return 1;
+	}
+	namespace D = V20::Csg::Doom;
+	// gui.property("error_tex"/"error_flat") from Level_make_level
+	const V20::Value error_mat = c.Global("GAME")["MATERIALS"]["_ERROR"];
+	V20::Csg::dummy_wall_tex = error_mat["t"].AsString();
+	V20::Csg::dummy_plane_tex = (error_mat["f"].IsString() ? error_mat["f"] : error_mat["t"]).AsString();
+	D::BeginLevel();
+	V20::Csg::CSG_DOOM_Write();
+	const D::MapOutput& out = D::Output();
+
+	int failures = 0;
+	auto check_count = [&](const char* lump, size_t native, size_t record) {
+		const size_t v20 = wad.lumps[lump].size() / record;
+		if (native != v20 && !(std::string(lump) == "VERTEXES" && native <= v20))
+		{
+			std::cout << "DIFF map " << lump << ": native " << native << ", v20 " << v20 << '\n';
+			++failures;
+			return false;
+		}
+		return true;
+	};
+	auto raw = [&](const char* lump, size_t index, size_t record) { return wad.lumps[lump].data() + index * record; };
+
+	// Sector contents, in output order. The backend numbers sectors when a
+	// linedef first references them (csg_doom.cc WriteLinedefs), so the v20
+	// overlap ambiguity of the lines can also renumber sectors: the sectors
+	// must be equal as a set; their order is reported.
+	auto sector_text = [](const D::raw_sector_t& v) {
+		return std::to_string(v.floor_h) + "/" + std::to_string(v.ceil_h) + "/" + Name8Text(v.floor_tex) + "/" + Name8Text(v.ceil_tex) + "/" +
+			   std::to_string(v.light) + "/" + std::to_string(v.special) + "/" + std::to_string(v.tag);
+	};
+	std::vector<std::string> native_sectors, v20_sectors;
+	for (const auto& n : out.sectors) native_sectors.push_back(sector_text(n));
+	for (size_t i = 0; i < wad.lumps["SECTORS"].size() / sizeof(D::raw_sector_t); ++i)
+	{
+		D::raw_sector_t v;
+		std::memcpy(&v, raw("SECTORS", i, sizeof(v)), sizeof(v));
+		v20_sectors.push_back(sector_text(v));
+	}
+	bool sectors_identical = native_sectors == v20_sectors;
+	if (!sectors_identical && check_count("SECTORS", out.sectors.size(), sizeof(D::raw_sector_t)))
+	{
+		auto a = native_sectors, b = v20_sectors;
+		std::sort(a.begin(), a.end());
+		std::sort(b.begin(), b.end());
+		size_t moved = 0;
+		for (size_t i = 0; i < native_sectors.size(); ++i) moved += native_sectors[i] != v20_sectors[i];
+		if (a == b)
+			std::cout << "map sectors equal as a set, " << moved << " renumbered" << std::endl;
+		else
+		{
+			std::cout << "DIFF map SECTORS content" << std::endl;
+			++failures;
+		}
+	}
+	{
+		// native map as a PWAD next to the dump, for geometric comparisons
+		std::vector<std::pair<std::string, std::vector<uint8_t>>> lumps;
+		auto bytes = [](const auto& v) {
+			const uint8_t* p = reinterpret_cast<const uint8_t*>(v.data());
+			return std::vector<uint8_t>(p, p + v.size() * sizeof(v[0]));
+		};
+		for (const char* name : { "MAP01", "THINGS", "LINEDEFS", "SIDEDEFS", "VERTEXES", "SEGS", "SSECTORS", "NODES", "SECTORS", "REJECT", "BLOCKMAP" })
+			lumps.push_back({ name, {} });
+		lumps[1].second = bytes(out.things);
+		lumps[2].second = bytes(out.linedefs);
+		lumps[3].second = bytes(out.sidedefs);
+		lumps[4].second = bytes(out.vertexes);
+		lumps[8].second = bytes(out.sectors);
+		std::ofstream f(wadPath.substr(0, wadPath.size() - 10) + "native-map.wad", std::ios::binary);
+		auto put32 = [&](uint32_t v) { f.put(char(v)).put(char(v >> 8)).put(char(v >> 16)).put(char(v >> 24)); };
+		uint32_t pos = 12;
+		for (auto& l : lumps) pos += uint32_t(l.second.size());
+		f.write("PWAD", 4);
+		put32(uint32_t(lumps.size()));
+		put32(pos);
+		for (auto& l : lumps) f.write(reinterpret_cast<const char*>(l.second.data()), std::streamsize(l.second.size()));
+		uint32_t at = 12;
+		for (auto& l : lumps)
+		{
+			put32(at);
+			put32(uint32_t(l.second.size()));
+			char name[8] = {};
+			std::memcpy(name, l.first.data(), std::min<size_t>(8, l.first.size()));
+			f.write(name, 8);
+			at += uint32_t(l.second.size());
+		}
+	}
+
+	// THINGS must be identical.
+	if (check_count("THINGS", out.things.size(), sizeof(D::raw_thing_t)) && !out.things.empty() &&
+		std::memcmp(out.things.data(), wad.lumps["THINGS"].data(), out.things.size() * sizeof(D::raw_thing_t)) != 0)
+	{
+		std::cout << "DIFF map THINGS content\n";
+		++failures;
+	}
+
+	// LINEDEFS/SIDEDEFS/VERTEXES: byte identical, or else geometrically
+	// equivalent. v20 orders coincident snags by partition address
+	// (HandleOverlaps), so two v20 runs with the same backend input differ
+	// in which texture wins on coincident walls and in where colinear lines
+	// stay split, one-sided and two-sided (measured with identical backend
+	// input: seed 777 18/19 lines, seed 1001 21/20). The native backend uses
+	// creation order, one of the orders v20 can produce. Sectors and things
+	// must be identical; at most 1% of the lines may differ.
+	const bool lines_identical = out.linedefs.size() * sizeof(D::raw_linedef_t) == wad.lumps["LINEDEFS"].size() &&
+								 out.sidedefs.size() * sizeof(D::raw_sidedef_t) == wad.lumps["SIDEDEFS"].size() &&
+								 std::memcmp(out.linedefs.data(), wad.lumps["LINEDEFS"].data(), wad.lumps["LINEDEFS"].size()) == 0 &&
+								 std::memcmp(out.sidedefs.data(), wad.lumps["SIDEDEFS"].data(), wad.lumps["SIDEDEFS"].size()) == 0 &&
+								 out.vertexes.size() * sizeof(D::raw_vertex_t) <= wad.lumps["VERTEXES"].size() &&
+								 (out.vertexes.empty() || std::memcmp(out.vertexes.data(), wad.lumps["VERTEXES"].data(), out.vertexes.size() * sizeof(D::raw_vertex_t)) == 0);
+	size_t only_native = 0, only_v20 = 0, two_sided = 0;
+	if (!lines_identical)
+	{
+		using Key = std::tuple<int, int, int, int, int, int, int, std::string, std::string>;
+		// sides name their sector by its contents (renumbering is not a difference)
+		auto key_of = [](const D::raw_linedef_t& L, const D::raw_vertex_t* V, size_t nv, const D::raw_sidedef_t* S, size_t ns,
+						 const std::vector<std::string>& sectors) {
+			auto side = [&](uint16_t i) {
+				if (i == 0xFFFF || i >= ns) return std::string("-");
+				const D::raw_sidedef_t& s = S[i];
+				const std::string sector = s.sector < sectors.size() ? sectors[s.sector] : std::to_string(s.sector);
+				return Name8Text(s.upper_tex) + "/" + Name8Text(s.lower_tex) + "/" + Name8Text(s.mid_tex) + "/[" + sector + "]/" +
+					   std::to_string(s.y_offset);
+			};
+			const D::raw_vertex_t a = L.start < nv ? V[L.start] : D::raw_vertex_t{ 0, 0 };
+			const D::raw_vertex_t b = L.end < nv ? V[L.end] : D::raw_vertex_t{ 0, 0 };
+			return Key(a.x, a.y, b.x, b.y, L.flags, L.type, L.tag, side(L.sidedef1), side(L.sidedef2));
+		};
+		auto collect = [&](const D::raw_linedef_t* L, size_t nl, const D::raw_vertex_t* V, size_t nv, const D::raw_sidedef_t* S, size_t ns,
+						   const std::vector<std::string>& sectors) {
+			std::map<Key, int> m;
+			for (size_t i = 0; i < nl; ++i) ++m[key_of(L[i], V, nv, S, ns, sectors)];
+			return m;
+		};
+		auto lump_ptr = [&](const char* lump) { return wad.lumps[lump].data(); };
+		const auto native_lines = collect(out.linedefs.data(), out.linedefs.size(), out.vertexes.data(), out.vertexes.size(), out.sidedefs.data(), out.sidedefs.size(), native_sectors);
+		const auto v20_lines = collect(reinterpret_cast<const D::raw_linedef_t*>(lump_ptr("LINEDEFS")), wad.lumps["LINEDEFS"].size() / sizeof(D::raw_linedef_t),
+									   reinterpret_cast<const D::raw_vertex_t*>(lump_ptr("VERTEXES")), wad.lumps["VERTEXES"].size() / sizeof(D::raw_vertex_t),
+									   reinterpret_cast<const D::raw_sidedef_t*>(lump_ptr("SIDEDEFS")), wad.lumps["SIDEDEFS"].size() / sizeof(D::raw_sidedef_t), v20_sectors);
+		auto subtract = [&](const std::map<Key, int>& a, const std::map<Key, int>& b, size_t& count, const char* label) {
+			int shown = 0;
+			for (const auto& [k, n] : a)
+			{
+				const auto it = b.find(k);
+				const int extra = n - (it == b.end() ? 0 : it->second);
+				if (extra <= 0) continue;
+				count += size_t(extra);
+				if (std::get<8>(k) != "-") two_sided += size_t(extra);
+				if (shown++ < 4)
+					std::cout << "  " << label << " (" << std::get<0>(k) << ',' << std::get<1>(k) << ")-(" << std::get<2>(k) << ',' << std::get<3>(k) << ") "
+							  << std::get<7>(k) << " | " << std::get<8>(k) << '\n';
+			}
+		};
+		subtract(native_lines, v20_lines, only_native, "native");
+		subtract(v20_lines, native_lines, only_v20, "v20   ");
+		const size_t limit = std::max<size_t>(32, out.linedefs.size() / 100);
+		std::cout << "map linedefs: " << only_native << " only native, " << only_v20 << " only v20, " << two_sided << " two-sided (limit " << limit << ")\n";
+		if (only_native > limit || only_v20 > limit)
+		{
+			std::cout << "DIFF map LINEDEFS beyond the v20 overlap ambiguity\n";
+			++failures;
+		}
+	}
+	if (!failures)
+	{
+		std::cout << (lines_identical && sectors_identical ? "map output identical: " : sectors_identical ? "map output equivalent (sectors and things identical): " : "map output equivalent (sectors equal as a set, things identical): ") << out.sectors.size()
+				  << " sectors, " << out.linedefs.size() << " linedefs, " << out.sidedefs.size() << " sidedefs, " << out.vertexes.size() << " vertexes, "
+				  << out.things.size() << " things\n";
+	}
+	return failures;
+}
+}
+
+
+// ob_build_setup random parts: the post-setup state of the exit dump with the
+// generator stream rewound to the setup entry; the level plans and prefab
+// probabilities are recomputed and compared, as is the stream position.
+int TestSetupRandom(const char* entryPath, const char* exitPath, const char* pairsPath)
+{
+	const auto entry = V20::Store::Parse(ReadFile(entryPath));
+	const auto exit = V20::Store::Parse(ReadFile(exitPath));
+	const std::string log = ReadFile(pairsPath);
+	auto c = V20::ContextFromDump(*exit);
+	c->random = BloomProc::Obsidian::V20Random(V20::DumpSeed(*entry));
+	const uint64_t steps = V20::LocateSamples(*entry) + 3;
+	for (uint64_t i = 0; i < steps; ++i) c->random.Word();
+	V20::ReplayOrder replay(log, *entry);
+	V20::SetOrderProvider(&replay);
+	V20::Factory_plan_levels(*c);
+	V20::Fab_calc_all_probs(*c);
+	V20::SetOrderProvider(nullptr);
+
+	int failures = 0;
+	for (const auto& difference : V20::CompareWithDump(*c, *exit))
+	{
+		std::cout << "DIFF " << difference << std::endl;
+		++failures;
+	}
+	const auto samples = V20::Samples(*exit);
+	for (size_t i = 0; i < samples.size(); ++i)
+		if (c->RandomInt() != samples[i])
+		{
+			std::cout << "DIFF RNG sample " << i << std::endl;
+			++failures;
+		}
+	size_t skipped = 0;
+	for (const auto& [site, count] : replay.Unconsumed()) skipped += count;
+	std::cout << (failures ? "FAIL: " : "PASS: ") << "ob_build_setup random parts (" << replay.Consumed() << " pairs() replayed, " << skipped
+			  << " recorded calls of the unported deterministic setup skipped)" << std::endl;
+	return failures ? 1 : 0;
+}
+
+
+// Native generation without a v20 run (v20_generate.cpp): the data state at
+// the start of Level_make_all (any -EntryAt make_all dump; only data is used
+// from it) and a fresh generator stream from the seed. Writes a PWAD with
+// every level. V20_OPTIONS="length=few;theme=hell" overrides OB_CONFIG.
+// every lump of a WAD by name (the last one wins)
+std::map<std::string, std::vector<uint8_t>> ReadWadLumps(const std::string& path)
+{
+	std::map<std::string, std::vector<uint8_t>> out;
+	const std::string text = ReadFile(path.c_str());
+	const std::vector<uint8_t> data(text.begin(), text.end());
+	if (data.size() < 12) return out;
+	auto u32 = [&](size_t at) { return uint32_t(data[at]) | uint32_t(data[at + 1]) << 8 | uint32_t(data[at + 2]) << 16 | uint32_t(data[at + 3]) << 24; };
+	const uint32_t count = u32(4), dir = u32(8);
+	for (uint32_t i = 0; i < count; ++i)
+	{
+		const size_t e = dir + size_t(i) * 16;
+		const uint32_t pos = u32(e), size = u32(e + 4);
+		std::string name(reinterpret_cast<const char*>(&data[e + 8]), 8);
+		name = name.substr(0, name.find('\0'));
+		out[name] = std::vector<uint8_t>(data.begin() + pos, data.begin() + pos + size);
+	}
+	return out;
+}
+
+// gui.wad_logo_gfx of DOOM.make_cool_gfx against the lumps of a v20
+// export.wad. The colormaps come from rand.shuffle at the end of the build,
+// so each of the 720 orders of the six candidate colormaps is tried; a
+// match of all nine lumps validates the patch and flat writers.
+int TestLogoCheck(const char* wadPath)
+{
+	const auto wad = ReadWadLumps(wadPath);
+	auto c = V20::ContextFromData(V20::Store::DoomMakeAll(), 0);
+	const V20::Value LGC = c->Global("DOOM")["LEVEL_GFX_COLORS"];
+	auto list = [&](const V20::Value& v) {
+		std::vector<int> out;
+		for (size_t i = 1; i <= v.AsTable()->Length(); ++i) out.push_back(int(v.AsTable()->Get(double(i)).AsNumber()));
+		return out;
+	};
+	std::vector<std::vector<int>> colmaps = { { 0, 2, 191, 189, 187, 235, 233, 223, 221, 219, 216, 213, 210 },
+		{ 0, 7, 127, 126, 125, 124, 123, 122, 120, 118, 116, 113 },
+		{ 0, 2, 188, 185, 184, 183, 182, 181, 180, 179, 178, 177, 176, 175, 174, 173, 172 }, list(LGC["gold"]), list(LGC["silver"]), list(LGC["iron"]) };
+	struct Call
+	{
+		const char *lump, *kind, *image;
+		int W, H, map;
+	};
+	const Call calls[] = { { "WALL52_1", "p", "PILL", 128, 128, 1 }, { "WALL53_1", "p", "BOLT", 128, 128, 2 }, { "WALL55_1", "p", "RELIEF", 128, 128, 3 },
+		{ "WALL52_2", "p", "CARVE", 128, 128, 5 }, { "O_PILL", "f", "PILL", 64, 64, 1 }, { "O_BOLT", "f", "BOLT", 64, 64, 2 },
+		{ "O_RELIEF", "f", "RELIEF", 64, 64, 3 }, { "O_CARVE", "f", "CARVE", 64, 64, 4 }, { "O_BLACK", "f", "CARVE", 64, 64, 5 } };
+	std::vector<int> order = { 0, 1, 2, 3, 4, 5 };
+	int matches = 0;
+	do
+	{
+		V20::Sky::State s;
+		V20::Sky::SetColormap(s, 1, colmaps[size_t(order[0])]);
+		V20::Sky::SetColormap(s, 2, colmaps[size_t(order[1])]);
+		V20::Sky::SetColormap(s, 3, colmaps[size_t(order[2])]);
+		V20::Sky::SetColormap(s, 4, list(LGC["iron"]));
+		V20::Sky::SetColormap(s, 5, list(LGC["black"]));
+		int same = 0;
+		for (const Call& call : calls)
+		{
+			const auto lump = V20::Gfx::LogoGfx(s, call.lump, call.kind, call.image, call.W, call.H, call.map);
+			const auto found = wad.find(call.lump);
+			if (found != wad.end() && found->second == lump.data) ++same;
+		}
+		if (same == int(std::size(calls)))
+		{
+			++matches;
+			std::cout << "order " << order[0] << order[1] << order[2] << ": all " << same << " logo lumps byte-identical" << std::endl;
+		}
+	} while (std::next_permutation(order.begin(), order.end()));
+	std::cout << (matches ? "PASS" : "FAIL") << ": logo graphics of " << wadPath << std::endl;
+	return matches ? 0 : 1;
+}
+
+int GenerateNative(const char* dataPath, const char* seedText, const char* outPath)
+{
+	// "embedded": the data compiled into the port (Store::DoomMakeAll)
+	std::unique_ptr<V20::Store> loaded;
+	if (std::string_view(dataPath) != "embedded") loaded = V20::Store::Parse(ReadFile(dataPath));
+	const V20::Store& data = loaded ? *loaded : V20::Store::DoomMakeAll();
+	V20::GenerateOptions options;
+	options.seed = std::strtoull(seedText, nullptr, 10);
+	if (const char* root = std::getenv("V20_RESOURCE_ROOT")) options.resourceRoot = root;
+	else options.resourceRoot = "build-phase127-reference/portable";
+	if (const char* text = std::getenv("V20_OPTIONS"))
+	{
+		std::string list(text);
+		size_t start = 0;
+		while (start < list.size())
+		{
+			size_t end = list.find(';', start);
+			if (end == std::string::npos) end = list.size();
+			const std::string item = list.substr(start, end - start);
+			const size_t eq = item.find('=');
+			if (eq != std::string::npos) options.config.emplace_back(item.substr(0, eq), item.substr(eq + 1));
+			start = end + 1;
+		}
+	}
+	if (const char* text = std::getenv("V20_PARAMS"))
+	{
+		std::string list(text);
+		size_t start = 0;
+		while (start < list.size())
+		{
+			size_t end = list.find(';', start);
+			if (end == std::string::npos) end = list.size();
+			const std::string item = list.substr(start, end - start);
+			const size_t eq = item.find('=');
+			if (eq != std::string::npos) options.param.emplace_back(item.substr(0, eq), item.substr(eq + 1));
+			start = end + 1;
+		}
+	}
+	const auto game = V20::Generate(data, options);
+
+	// all levels in one PWAD: concatenate the per-map directories
+	std::vector<std::pair<std::string, std::vector<uint8_t>>> lumps;
+	for (const auto& level : game.levels)
+	{
+		const auto wad = level.prebuiltFile.empty() ? V20::WriteMapWad(level.map, level.name) : V20::TransferMapWad(level.prebuiltFile, level.prebuiltMap, level.name);
+		auto u32 = [&](size_t at) { return uint32_t(wad[at]) | uint32_t(wad[at + 1]) << 8 | uint32_t(wad[at + 2]) << 16 | uint32_t(wad[at + 3]) << 24; };
+		const uint32_t count = u32(4), dir = u32(8);
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			const size_t e = dir + size_t(i) * 16;
+			std::string name(reinterpret_cast<const char*>(&wad[e + 8]), 8);
+			name = name.substr(0, name.find('\0'));
+			lumps.push_back({ name, std::vector<uint8_t>(wad.begin() + u32(e), wad.begin() + u32(e) + u32(e + 4)) });
+		}
+		const auto& out = level.map;
+		std::cout << level.name << ": " << out.sectors.size() << " sectors, " << out.linedefs.size() << " linedefs, " << out.sidedefs.size()
+				  << " sidedefs, " << out.vertexes.size() << " vertexes, " << out.things.size() << " things" << std::endl;
+	}
+	for (const auto& patch : game.skyPatches)
+	{
+		std::cout << "sky patch " << patch.name << " " << patch.width << "x" << patch.height << std::endl;
+		// palette indices, row major, for inspection
+		std::ofstream raw(std::string(outPath) + "." + patch.name + ".raw", std::ios::binary);
+		raw.write(reinterpret_cast<const char*>(patch.pixels.data()), std::streamsize(patch.pixels.size()));
+	}
+	// generated graphics as v20 writes them: plain lumps (TITLEPIC, INTERPIC)
+	// before the maps, then the patch and flat sections (Doom::WriteSections)
+	std::vector<std::pair<std::string, std::vector<uint8_t>>> front, patches, flats;
+	for (const auto& patch : game.skyPatches) patches.push_back({ patch.name, V20::Sky::DoomPatch(patch) });
+	for (const auto& g : game.graphics)
+		(g.section == 'P' ? patches : g.section == 'F' ? flats : front).push_back({ g.name, g.data });
+	lumps.insert(lumps.begin(), front.begin(), front.end());
+	if (!patches.empty())
+	{
+		lumps.push_back({ "PP_START", {} });
+		lumps.insert(lumps.end(), patches.begin(), patches.end());
+		lumps.push_back({ "PP_END", {} });
+	}
+	if (!flats.empty())
+	{
+		lumps.push_back({ "FF_START", {} });
+		lumps.insert(lumps.end(), flats.begin(), flats.end());
+		lumps.push_back({ "F_END", {} });
+	}
+	std::ofstream f(outPath, std::ios::binary);
+	auto put32 = [&](uint32_t v) { f.put(char(v)).put(char(v >> 8)).put(char(v >> 16)).put(char(v >> 24)); };
+	uint32_t pos = 12;
+	for (auto& l : lumps) pos += uint32_t(l.second.size());
+	f.write("PWAD", 4);
+	put32(uint32_t(lumps.size()));
+	put32(pos);
+	for (auto& l : lumps) f.write(reinterpret_cast<const char*>(l.second.data()), std::streamsize(l.second.size()));
+	uint32_t at = 12;
+	for (auto& l : lumps)
+	{
+		put32(at);
+		put32(uint32_t(l.second.size()));
+		char name[8] = {};
+		std::memcpy(name, l.first.data(), std::min<size_t>(8, l.first.size()));
+		f.write(name, 8);
+		at += uint32_t(l.second.size());
+	}
+	std::cout << "generated " << outPath << " from seed " << options.seed << std::endl;
+	return 0;
+}
+
+int TestStage(std::string_view stage, const char* entryPath, const char* exitPath, const char* pairsPath)
+{
+	const auto entry = V20::Store::Parse(ReadFile(entryPath));
+	const auto exit = V20::Store::Parse(ReadFile(exitPath));
+	const std::string log = ReadFile(pairsPath);
+	auto c = V20::ContextFromDump(*entry);
+	// gui.begin_level() runs before Level_build_it
+	V20::Csg::CSG_begin_level();
+	// v20 resources (wad-fab prefabs) of the reference install
+	if (const char* root = std::getenv("V20_RESOURCE_ROOT")) c->resourceRoot = root;
+	else c->resourceRoot = "build-phase127-reference/portable";
+	c->traceGrower = true;
+	V20::ReplayOrder replay(log, *entry);
+	V20::SetOrderProvider(&replay);
+	V20::Table* LEVEL = c->Global("LEVEL").IsTable() ? c->Global("LEVEL").AsTable() : nullptr;
+	struct TraceWriter
+	{
+		V20::Context& c;
+		std::string path;
+		~TraceWriter()
+		{
+			std::ofstream out(path, std::ios::binary);
+			for (const auto& line : c.trace) out << line << "\n";
+		}
+	} traceWriter{ *c, std::string(exitPath) + ".native-grower-trace.log" };
+	std::vector<double> randomValues;
+	c->randomLog = &randomValues;
+	struct RandomWriter
+	{
+		std::vector<double>& values;
+		std::string path;
+		~RandomWriter()
+		{
+			std::ofstream out(path, std::ios::binary);
+			char buffer[40];
+			for (const double v : values)
+			{
+				std::snprintf(buffer, sizeof(buffer), "%.17g", v);
+				out << buffer << "\n";
+			}
+		}
+	} randomWriter{ randomValues, std::string(exitPath) + ".native-random.log" };
+	std::vector<std::string> backendLines;
+	c->backendLog = &backendLines;
+	if (stage.starts_with("Level_build_it@"))
+	{
+		c->stopAfter = std::string(stage.substr(std::string_view("Level_build_it@").size()));
+		try
+		{
+			V20::Level_build_it(*c, LEVEL, c->Global("SEEDS").AsTable());
+			throw std::runtime_error("Stage cut not reached");
+		}
+		catch (const V20::Context::StopStage&) {}
+	}
+	else if (stage.starts_with("Level_make_all@"))
+	{
+		// Episode and level preparation from the end of ob_build_setup (dump
+		// taken with -EntryAt make_all) up to a statement of Level_make_all,
+		// or into Level_make_level / Level_build_it.
+		c->stopAfter = std::string(stage.substr(std::string_view("Level_make_all@").size()));
+		// "<statement>#N": the N-th execution (later levels)
+		if (const size_t hash = c->stopAfter.rfind('#'); hash != std::string::npos)
+		{
+			c->stopAfterCount = std::stoi(c->stopAfter.substr(hash + 1));
+			c->stopAfter.resize(hash);
+		}
+		try
+		{
+			V20::Level_make_all(*c);
+			throw std::runtime_error("Stage cut not reached");
+		}
+		catch (const V20::Context::StopStage&) {}
+	}
+	else if (stage == "Level_init") V20::Level_init(*c, LEVEL);
+	else if (stage.starts_with("Area_create_rooms@"))
+	{
+		// Level_build_it up to a statement inside Area_create_rooms.
+		V20::Level_init(*c, LEVEL);
+		c->stopAfter = std::string(stage.substr(std::string_view("Area_create_rooms@").size()));
+		try
+		{
+			V20::Area_create_rooms(*c, LEVEL, c->Global("SEEDS").AsTable());
+			if (!c->stopAfter.empty() && c->stopAfter != "Area_create_rooms(LEVEL, SEEDS)")
+				throw std::runtime_error("Stage cut not reached");
+		}
+		catch (const V20::Context::StopStage&) {}
+	}
+	else throw std::runtime_error("Unknown v20 stage " + std::string(stage));
+	V20::SetOrderProvider(nullptr);
+
+	int failures = 0;
+	const auto differences = V20::CompareWithDump(*c, *exit);
+	for (const auto& difference : differences) std::cout << "DIFF " << difference << '\n';
+	failures += int(differences.size());
+	const auto samples = V20::Samples(*exit);
+	for (size_t i = 0; i < samples.size(); ++i)
+	{
+		const double native = c->RandomInt();
+		if (native != samples[i])
+		{
+			std::cout << "DIFF RNG sample " << i << ": native " << native << ", v20 " << samples[i] << '\n';
+			++failures;
+		}
+	}
+	{
+		// gui.add_brush / gui.add_entity, when the capture recorded them
+		const std::string recordedPath = (std::filesystem::path(exitPath).parent_path() / "v20-backend.log").string();
+		std::ifstream recorded(recordedPath, std::ios::binary);
+		if (recorded)
+		{
+			std::vector<std::string> v20Lines;
+			for (std::string line; std::getline(recorded, line);)
+			{
+				if (!line.empty() && line.back() == '\r') line.pop_back();
+				v20Lines.push_back(line);
+			}
+			std::ofstream native(std::string(exitPath) + ".native-backend.log", std::ios::binary);
+			for (const auto& line : backendLines) native << line << "\n";
+			const size_t common = std::min(v20Lines.size(), backendLines.size());
+			size_t first = common;
+			for (size_t i = 0; i < common; ++i)
+				if (v20Lines[i] != backendLines[i])
+				{
+					first = i;
+					break;
+				}
+			if (first != common || v20Lines.size() != backendLines.size())
+			{
+				std::cout << "DIFF backend output: " << backendLines.size() << " native calls, " << v20Lines.size() << " v20 calls";
+				if (first < common) std::cout << ", first difference at call " << first + 1 << "\n  native " << backendLines[first].substr(0, 300) << "\n  v20    " << v20Lines[first].substr(0, 300);
+				std::cout << '\n';
+				++failures;
+			}
+			else
+				std::cout << "backend output: " << backendLines.size() << " calls identical\n";
+		}
+	}
+	{
+		// Doom map written by the CSG backend, when the capture kept the WAD
+		const std::string wadPath = (std::filesystem::path(exitPath).parent_path() / "export.wad").string();
+		if ((stage == "Level_build_it@Item_add_pickups(LEVEL)" || stage == "Level_make_all@Item_add_pickups(LEVEL)") && std::filesystem::exists(wadPath)) failures += CompareMapOutput(*c, wadPath);
+		// generated sky patches (gui.fsky_write) against the same run's WAD
+		// (only a capture that let v20 finish the WAD has the patch section)
+		const auto wad = std::filesystem::exists(wadPath) ? ReadWadLumps(wadPath) : std::map<std::string, std::vector<uint8_t>>{};
+		// generated pictures (gui.title_write: INTERPIC, TITLEPIC)
+		for (const auto& line : c->log)
+			if (line.rfind("title background: ", 0) == 0) std::cout << line << '\n';
+		if (wad.count("PP_START"))
+			for (const auto& g : c->gfxLumps)
+			{
+				if (g.section) continue;
+				const auto found = wad.find(g.name);
+				if (found != wad.end() && found->second == g.data)
+				{
+					std::cout << "picture " << g.name << ": byte-identical (" << g.data.size() << " bytes)\n";
+					continue;
+				}
+				size_t diff = 0;
+				if (found != wad.end())
+					for (size_t i = 0; i < std::min(found->second.size(), g.data.size()); ++i) diff += found->second[i] != g.data[i];
+				std::cout << "DIFF picture " << g.name << (found == wad.end() ? " missing from the v20 WAD" : " differs: " + std::to_string(diff) + " bytes")
+						  << '\n';
+				std::ofstream(std::filesystem::path(exitPath).parent_path() / ("native-" + g.name + ".lmp"), std::ios::binary)
+					.write(reinterpret_cast<const char*>(g.data.data()), std::streamsize(g.data.size()));
+				++failures;
+			}
+		if (!c->sky.patches.empty() && wad.count("PP_START"))
+		{
+			for (const auto& patch : c->sky.patches)
+			{
+				const auto found = wad.find(patch.name);
+				if (found != wad.end() && found->second == V20::Sky::DoomPatch(patch))
+					std::cout << "sky patch " << patch.name << ": byte-identical (" << found->second.size() << " bytes)\n";
+				else
+				{
+					std::cout << "DIFF sky patch " << patch.name << (found == wad.end() ? " missing from the v20 WAD\n" : " differs\n");
+					++failures;
+				}
+			}
+		}
+	}
+	for (const auto& [site, count] : replay.Unconsumed())
+	{
+		std::cout << "DIFF " << count << " recorded pairs() not reproduced at " << site << '\n';
+		++failures;
+	}
+	std::cout << (failures ? "FAIL: " : "PASS: ") << "v20 stage " << stage << " (" << replay.Consumed()
+		<< " pairs() replayed, state and RNG compared with the same v20 run)\n";
+	return failures ? 1 : 0;
+}
+
+#ifdef _WIN32
+// Crash diagnostics for the corpus: print the faulting stack with DbgHelp.
+#define NOMINMAX
+#include <windows.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+namespace
+{
+LONG WINAPI PrintCrashStack(EXCEPTION_POINTERS* info)
+{
+	HANDLE process = GetCurrentProcess();
+	SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+	SymInitialize(process, nullptr, TRUE);
+	CONTEXT context = *info->ContextRecord;
+	STACKFRAME64 frame{};
+	frame.AddrPC.Offset = context.Rip;
+	frame.AddrPC.Mode = AddrModeFlat;
+	frame.AddrFrame.Offset = context.Rbp;
+	frame.AddrFrame.Mode = AddrModeFlat;
+	frame.AddrStack.Offset = context.Rsp;
+	frame.AddrStack.Mode = AddrModeFlat;
+	std::fprintf(stderr, "CRASH: exception 0x%08lx\n", info->ExceptionRecord->ExceptionCode);
+	for (int depth = 0; depth < 40; ++depth)
+	{
+		if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr))
+			break;
+		char buffer[sizeof(SYMBOL_INFO) + 512] = {};
+		auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+		symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+		symbol->MaxNameLen = 511;
+		DWORD64 displacement = 0;
+		IMAGEHLP_LINE64 line{};
+		line.SizeOfStruct = sizeof(line);
+		DWORD lineDisplacement = 0;
+		const bool named = SymFromAddr(process, frame.AddrPC.Offset, &displacement, symbol);
+		const bool lined = SymGetLineFromAddr64(process, frame.AddrPC.Offset, &lineDisplacement, &line);
+		std::fprintf(stderr, "  #%d %s %s:%lu\n", depth, named ? symbol->Name : "?", lined ? line.FileName : "?", lined ? line.LineNumber : 0);
+	}
+	std::fflush(stderr);
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+}
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+	SetUnhandledExceptionFilter(PrintCrashStack);
+#endif
 	try
 	{
+		if (argc == 5 && std::string_view(argv[1]) == "--generate") return GenerateNative(argv[2], argv[3], argv[4]);
+		if (argc == 3 && std::string_view(argv[1]) == "--logo-check") return TestLogoCheck(argv[2]);
+		if (argc == 5 && std::string_view(argv[1]) == "--setup-random") return TestSetupRandom(argv[2], argv[3], argv[4]);
+		if (argc == 6 && std::string_view(argv[1]) == "--stage")
+			return TestStage(argv[2], argv[3], argv[4], argv[5]);
+		if (argc == 3 && std::string_view(argv[1]) == "--locate")
+		{
+			// xoshiro256+ position (draws since the seed) of a v20 dump
+			const auto dump = V20::Store::Parse(ReadFile(argv[2]));
+			std::cout << V20::LocateSamples(*dump) << std::endl;
+			return 0;
+		}
+		if (argc == 3 && std::string_view(argv[1]) == "--build-fixture")
+		{
+			TestBuildFixture(argv[2]);
+			return 0;
+		}
 		if (argc == 3 && std::string_view(argv[1]) == "--data-export")
 		{
 			TestDataStore(argv[2]);

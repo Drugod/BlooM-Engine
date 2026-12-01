@@ -2,55 +2,25 @@
 #include "v20_data.h"
 
 #include <cmath>
-#include <functional>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <unordered_set>
 
-#include "../../common/thirdparty/rapidjson/document.h"
+#include "rapidjson_config.h"
 
 namespace BloomProc::Obsidian::V20
 {
-Value Value::Boolean(bool value)
+const std::string* Intern(std::string_view text)
 {
-	Value result;
-	result.kind = Kind::Boolean;
-	result.boolean = value;
-	return result;
-}
-
-Value Value::Number(double value)
-{
-	Value result;
-	result.kind = Kind::Number;
-	result.number = value == 0 ? 0.0 : value; // -0 and 0 are the same key
-	return result;
-}
-
-Value Value::String(std::string_view value)
-{
-	Value result;
-	result.kind = Kind::String;
-	result.text = std::make_shared<const std::string>(value);
-	return result;
-}
-
-Value Value::Function(std::string_view location)
-{
-	Value result;
-	result.kind = Kind::Function;
-	result.text = std::make_shared<const std::string>(location);
-	return result;
-}
-
-Value Value::Of(Table* table)
-{
-	Value result;
-	if (table)
+	struct Pool
 	{
-		result.kind = Kind::Table;
-		result.table = table;
-	}
-	return result;
+		std::mutex lock;
+		std::unordered_set<std::string> strings;
+	};
+	static Pool pool;
+	std::lock_guard guard(pool.lock);
+	return &*pool.strings.emplace(text).first;
 }
 
 bool Value::AsBoolean() const
@@ -77,19 +47,9 @@ Table* Value::AsTable() const
 	return table;
 }
 
-bool Value::operator==(const Value& other) const
+Value Value::operator[](const Value& key) const
 {
-	if (kind != other.kind) return false;
-	switch (kind)
-	{
-	case Kind::Nil: return true;
-	case Kind::Boolean: return boolean == other.boolean;
-	case Kind::Number: return number == other.number;
-	case Kind::String:
-	case Kind::Function: return *text == *other.text;
-	case Kind::Table: return table == other.table;
-	}
-	return false;
+	return kind == Kind::Table ? Index(table, key) : Value{};
 }
 
 size_t Value::Hash() const
@@ -99,8 +59,8 @@ size_t Value::Hash() const
 	case Kind::Nil: return 0;
 	case Kind::Boolean: return boolean ? 1 : 2;
 	case Kind::Number: return std::hash<double>{}(number);
-	case Kind::String: return std::hash<std::string_view>{}(*text);
-	case Kind::Function: return ~std::hash<std::string_view>{}(*text);
+	case Kind::String: return std::hash<const void*>{}(text);
+	case Kind::Function: return ~std::hash<const void*>{}(text);
 	case Kind::Table: return std::hash<const void*>{}(table);
 	}
 	return 0;
@@ -125,33 +85,110 @@ void Table::Set(const Value& key, const Value& value)
 			if (entry.live) --live;
 			entry.live = false;
 			entry.value = {};
-			return;
 		}
-		if (!entry.live) ++live;
-		entry.live = true;
-		entry.value = value;
-		return;
+		else
+		{
+			if (!entry.live) ++live;
+			entry.live = true;
+			entry.value = value;
+		}
 	}
-	if (value.IsNil()) return;
-	index.emplace(key, entries.size());
-	entries.push_back({ key, value, true });
-	++live;
+	else if (!value.IsNil())
+	{
+		index.emplace(key, entries.size());
+		entries.push_back({ key, value, true });
+		++live;
+	}
+	// Keep the border of the 1..n sequence.
+	if (key.IsNumber())
+	{
+		const double n = key.AsNumber();
+		if (n >= 1 && n == std::floor(n))
+		{
+			const size_t k = size_t(n);
+			if (value.IsNil() && k <= border) border = k - 1;
+			else if (!value.IsNil() && k == border + 1)
+				while (!Get(double(border + 1)).IsNil()) ++border;
+		}
+	}
 }
 
-size_t Table::Length() const
+void Table::Insert(size_t position, const Value& value)
 {
-	size_t length = 0;
-	while (!Get(Value::Number(double(length + 1))).IsNil()) ++length;
-	return length;
+	const size_t length = border;
+	if (position < 1 || position > length + 1) throw std::runtime_error("v20 table.insert position out of bounds");
+	for (size_t i = length; i >= position; --i) Set(double(i + 1), Get(double(i)));
+	Set(double(position), value);
 }
 
-std::vector<std::pair<Value, Value>> Table::Pairs() const
+Value Table::Remove(size_t position)
 {
-	std::vector<std::pair<Value, Value>> result;
+	const size_t length = border;
+	if (length == 0) return {};
+	if (position < 1 || position > length) throw std::runtime_error("v20 table.remove position out of bounds");
+	const Value removed = Get(double(position));
+	for (size_t i = position; i < length; ++i) Set(double(i), Get(double(i + 1)));
+	Set(double(length), Value{});
+	return removed;
+}
+
+Entries Table::Pairs() const
+{
+	Entries result;
 	result.reserve(live);
 	for (const Entry& entry : entries)
 		if (entry.live) result.emplace_back(entry.key, entry.value);
 	return result;
+}
+
+Value Index(const Table* table, const Value& key)
+{
+	for (int depth = 0; table && depth < 100; ++depth)
+	{
+		Value value = table->Get(key);
+		if (!value.IsNil() || !table->metatable) return value;
+		const Value handler = table->metatable->Get("__index");
+		if (handler.IsTable()) { table = handler.AsTable(); continue; }
+		if (handler.IsFunction() && handler.AsString().starts_with("scripts/util.lua:"))
+		{
+			// table.INHERIT_META: if t.__parent then return t.__parent[k] end
+			const Value parent = table->Get("__parent");
+			if (!parent.IsTable()) return {};
+			table = parent.AsTable();
+			continue;
+		}
+		if (handler.IsNil()) return {};
+		throw std::runtime_error("unsupported v20 __index " + handler.AsString());
+	}
+	return {};
+}
+
+namespace
+{
+thread_local OrderProvider* orderProvider = nullptr;
+}
+
+void SetOrderProvider(OrderProvider* provider)
+{
+	orderProvider = provider;
+}
+
+Entries Pairs(std::string_view site, const Table* table)
+{
+	if (!table) throw std::runtime_error("v20 pairs() on nil at " + std::string(site));
+	return orderProvider ? orderProvider->Pairs(site, *table) : table->Pairs();
+}
+
+void SkipPairs(std::string_view site)
+{
+	if (orderProvider) orderProvider->Skip(site);
+}
+
+void Store::SetRoot(std::string_view name, const Value& value)
+{
+	for (auto& [rootName, rootValue] : roots)
+		if (rootName == name) { rootValue = value; return; }
+	roots.emplace_back(std::string(name), value);
 }
 
 Table* Store::NewTable()
@@ -219,7 +256,7 @@ std::unique_ptr<Store> Store::Parse(std::string_view jsonl)
 	last.Parse<rapidjson::kParseFullPrecisionFlag>(lines.back().data(), lines.back().size());
 	if (last.HasParseError() || !last.HasMember("end")) throw std::runtime_error("v20 data has no end marker");
 	const unsigned count = last["end"].GetUint();
-	if (lines.size() != size_t(count) + 3) throw std::runtime_error("v20 data table count mismatch");
+	if (lines.size() < size_t(count) + 3) throw std::runtime_error("v20 data table count mismatch");
 
 	std::vector<Table*> byId(count + 1, nullptr);
 	for (unsigned id = 1; id <= count; ++id) byId[id] = store->NewTable();
@@ -256,7 +293,24 @@ std::unique_ptr<Store> Store::Parse(std::string_view jsonl)
 			hooks.hooks.emplace_back(hook.name.GetString(), hook.value["$f"].GetString());
 		store->modules.push_back(std::move(hooks));
 	}
+	// Further single-member sections (scalars, rng, ...) are kept as JSON text.
+	for (size_t i = size_t(count) + 2; i + 1 < lines.size(); ++i)
+	{
+		const std::string_view line = lines[i];
+		const size_t open = line.find('"'), close = line.find('"', open + 1);
+		if (open != 1 || close == std::string_view::npos || line.substr(close, 2) != "\":")
+			throw std::runtime_error("invalid v20 data section");
+		store->sections.emplace_back(std::string(line.substr(2, close - 2)),
+			std::string(line.substr(close + 2, line.size() - close - 3)));
+	}
 	return store;
+}
+
+std::string_view Store::Section(std::string_view name) const
+{
+	for (const auto& [sectionName, json] : sections)
+		if (sectionName == name) return json;
+	return {};
 }
 
 namespace
@@ -276,4 +330,36 @@ const Store& Store::DoomReference()
 	}();
 	return *store;
 }
+
+namespace
+{
+constexpr const char* MakeAllPieces[] = {
+#include "data_doom2_boom_v20_make_all.inc"
+};
+}
+
+namespace
+{
+const std::string& MakeAllText()
+{
+	static const std::string text = []
+	{
+		std::string joined;
+		size_t size = 0;
+		for (const char* piece : MakeAllPieces) size += std::char_traits<char>::length(piece);
+		joined.reserve(size);
+		for (const char* piece : MakeAllPieces) joined += piece;
+		return joined;
+	}();
+	return text;
+}
+}
+
+const Store& Store::DoomMakeAll()
+{
+	static const std::unique_ptr<Store> store = Parse(MakeAllText());
+	return *store;
+}
+
+std::unique_ptr<Store> Store::DoomMakeAllCopy() { return Parse(MakeAllText()); }
 }

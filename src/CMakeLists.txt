@@ -814,6 +814,74 @@ set (PCH_SOURCES
 	procedural/obsidian/grammar_catalog.cpp
 	procedural/obsidian/stair_prefabs.cpp
 	procedural/obsidian/growth_state.cpp
+	procedural/obsidian/v20_data.cpp
+	procedural/obsidian/v20_util.cpp
+	procedural/obsidian/v20_level.cpp
+	procedural/obsidian/v20_luastr.cpp
+	procedural/obsidian/v20_naming.cpp
+	procedural/obsidian/v20_episode.cpp
+	procedural/obsidian/v20_prepare.cpp
+	procedural/obsidian/v20_title.cpp
+	procedural/obsidian/v20_sky.cpp
+	procedural/obsidian/v20_gfx.cpp
+	procedural/obsidian/v20_factory.cpp
+	procedural/obsidian/v20_generate.cpp
+	procedural/obsidian/v20_replay.cpp
+	procedural/obsidian/v20_obsidian.cpp
+	procedural/obsidian/v20_grower.cpp
+	procedural/obsidian/v20_seed.cpp
+	procedural/obsidian/v20_prefab.cpp
+	procedural/obsidian/v20_grower_pass.cpp
+	procedural/obsidian/v20_grower_rooms.cpp
+	procedural/obsidian/v20_grower_all.cpp
+	procedural/obsidian/v20_area.cpp
+	procedural/obsidian/v20_area_junctions.cpp
+	procedural/obsidian/v20_connect.cpp
+	procedural/obsidian/v20_area_chunks.cpp
+	procedural/obsidian/v20_quest.cpp
+	procedural/obsidian/v20_level_build.cpp
+	procedural/obsidian/v20_quest_major.cpp
+	procedural/obsidian/v20_quest_order.cpp
+	procedural/obsidian/v20_quest_zones.cpp
+	procedural/obsidian/v20_quest_themes.cpp
+	procedural/obsidian/v20_quest_items.cpp
+	procedural/obsidian/v20_monster_pacing.cpp
+	procedural/obsidian/v20_room_build.cpp
+	procedural/obsidian/v20_layout.cpp
+	procedural/obsidian/v20_layout_lighting.cpp
+	procedural/obsidian/v20_layout_traps.cpp
+	procedural/obsidian/v20_layout_decor.cpp
+	procedural/obsidian/v20_room_doors.cpp
+	procedural/obsidian/v20_room_heights.cpp
+	procedural/obsidian/v20_cave.cpp
+	procedural/obsidian/v20_grid.cpp
+	procedural/obsidian/v20_trans.cpp
+	procedural/obsidian/v20_room_sky.cpp
+	procedural/obsidian/v20_cave_build.cpp
+	procedural/obsidian/v20_scenic.cpp
+	procedural/obsidian/v20_room_border.cpp
+	procedural/obsidian/v20_layout_corners.cpp
+	procedural/obsidian/v20_render.cpp
+	procedural/obsidian/v20_wadfab.cpp
+	procedural/obsidian/ajpoly/aj_map.cc
+	procedural/obsidian/ajpoly/aj_poly.cc
+	procedural/obsidian/ajpoly/aj_util.cc
+	procedural/obsidian/ajpoly/aj_wad.cc
+	procedural/obsidian/v20_brush.cpp
+	procedural/obsidian/v20_fabricate.cpp
+	procedural/obsidian/v20_render_chunk.cpp
+	procedural/obsidian/csg/csg_main.cpp
+	procedural/obsidian/csg/csg_spots.cpp
+	procedural/obsidian/csg/csg_bsp.cpp
+	procedural/obsidian/csg/csg_shade.cpp
+	procedural/obsidian/csg/csg_doom.cpp
+	procedural/obsidian/csg/doom_output.cpp
+	procedural/obsidian/v20_render_area.cpp
+	procedural/obsidian/v20_render_spots.cpp
+	procedural/obsidian/v20_player.cpp
+	procedural/obsidian/v20_monster_fill.cpp
+	procedural/obsidian/v20_fight.cpp
+	procedural/obsidian/v20_items.cpp
 	procedural/proc_provider.cpp
 	procedural/proc_startup.cpp
 	d_defcvars.cpp

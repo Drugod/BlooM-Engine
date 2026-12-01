@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proc_provider.h"
+#include "obsidian/v20_generate.h"
 #include "proc_grammar.h"
 #include "proc_shapes.h"
 #include <algorithm>
@@ -73,6 +74,64 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     if (resolve) resolve(map,descriptor);
     auto bytes = std::make_shared<const WadBytes>(WriteWAD(map,descriptor));
     maps[slot] = {bytes,std::move(descriptor)};
+    return bytes;
+}
+
+WadHandle MapProvider::PrepareV20(const RoomProfile& profile, uint64_t seed, const ObsidianV20Settings& settings, LevelStats* stats,
+    const std::string& skyName, std::vector<uint8_t>* skyLump, std::vector<GeneratedGraphic>* graphics)
+{
+    const auto slot = Slot(profile.mapName);
+    if (slot >= maps.size() || maps[slot].bytes)
+        throw std::logic_error("Invalid or already published procedural map identity.");
+    namespace V20 = Obsidian::V20;
+    V20::GenerateOptions options;
+    options.seed = seed;
+    options.resourceRoot = settings.resources;
+    options.config = settings.config;
+    options.param = settings.param;
+    // the engine keeps its own title and intermission pictures
+    options.drawTitles = false;
+    options.config.emplace_back("length", "single");
+    const auto data = V20::Store::DoomMakeAllCopy();
+    const auto game = V20::Generate(*data, options);
+    if (game.levels.size() != 1) throw std::runtime_error("Obsidian v20 did not produce exactly one level.");
+    const auto& level = game.levels.front();
+
+    MapDescriptor descriptor{profile.mapName, profile.nextMap, "RSKY1"};
+    if (skyLump) skyLump->clear();
+    if (!skyName.empty() && skyLump)
+        for (const auto& patch : game.skyPatches)
+            if (patch.name == level.skyPatch)
+            {
+                *skyLump = V20::Sky::DoomPatch(patch);
+                descriptor.sky = skyName;
+            }
+    if (graphics)
+    {
+        graphics->clear();
+        for (const auto& g : game.graphics)
+            if (g.section == 'P' || g.section == 'F') graphics->push_back({g.section, g.name, g.data});
+    }
+    descriptor.seed = seed;
+    descriptor.profileId = "obsidian-v20";
+    std::string title = level.description.empty() ? std::string("BlooM Engine - Obsidian v20") : level.description;
+    title.erase(std::remove_if(title.begin(), title.end(), [](char ch) { return ch == '"' || ch == '\\' || ch == '\r' || ch == '\n'; }), title.end());
+    if (title.size() > 80) title.resize(80);
+    descriptor.title = title;
+    // the level-name patches of the intermission (DOOM.make_level_gfx) are not
+    // rasterised yet; skip the intermission as the v2 procedural recipes do
+    descriptor.noIntermission = true;
+    const std::string mapinfo = "map " + descriptor.name + " \"" + descriptor.title + "\"\n{\n next = \"" + descriptor.destination +
+        "\"\n sky1 = \"" + descriptor.sky + "\"\n nointermission\n}\n";
+    auto bytes = std::make_shared<const WadBytes>(V20::WriteMapWad(level.map, descriptor.name, {{"MAPINFO", mapinfo}}));
+    if (stats)
+    {
+        *stats = {};
+        stats->sectors = int(level.map.sectors.size());
+        stats->lines = int(level.map.linedefs.size());
+        stats->vertices = int(level.map.vertexes.size());
+    }
+    maps[slot] = {bytes, std::move(descriptor)};
     return bytes;
 }
 

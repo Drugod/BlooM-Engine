@@ -4,7 +4,7 @@
 // Copyright (C) 2013-2017 Andrew Apted and 2019-2022 MsrSgtShooterPerson.
 // Upstream GPL-2.0-or-later, used under the GPLv3 option.
 #include "stair_prefabs.h"
-#include "../../common/thirdparty/rapidjson/document.h"
+#include "rapidjson_config.h"
 
 #include <algorithm>
 #include <stdexcept>

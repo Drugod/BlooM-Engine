@@ -566,12 +566,396 @@ ctest --test-dir build-procedural-tests -C Release --output-on-failure
 
 La primera comprobación de ida y vuelta falló en el byte 1.578.141, porque rapidjson redondeaba un `double` sin `kParseFullPrecisionFlag`. Con ese indicador, el almacén nativo se vuelve a serializar byte a byte igual que el volcado. La carga completa más la nueva serialización tardó 218 ms en Release. Compilación MSVC Release de `obsidian_v20_tests` con código 0 y batería completa superada.
 
+La sonda ampliada (`-Stage setup|build`) también vuelca, a la entrada de `Level_build_it`, `LEVEL`, `SEEDS`, todas las tablas globales en mayúsculas, los escalares globales y tres muestras de `gui.random_int()`. Son 154.868 tablas y 12,9 MB. `obsidian_v20_tests --build-fixture` carga la captura y busca el paso de xoshiro256+ que reproduce las muestras desde la semilla 12345. Dos ejecuciones dieron 1.651.833 y 992.955 pasos. La comparación sin orden (`canon.py`, del espacio temporal de la sesión) mostró 157 diferencias, todas en `GAME.FACTORY`, la descripción del episodio, `monster_level` y `weapon_quota`. Las dos exportaciones `setup` con la sonda ampliada difirieron solo en `GAME.FACTORY`. Detalle en [OBSIDIAN_COVERAGE.md](OBSIDIAN_COVERAGE.md).
+
 ```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --build-fixture build-phase129-reference/data-export/v20-build.jsonl
 .\src\procedural\tests\export_obsidian_v20_data.ps1 -IncludeOutput src/procedural/obsidian/data_doom2_boom_v20.inc
 cmake --build build-procedural-tests --config Release --target obsidian_v20_tests --parallel 4
-.\build-procedural-tests\Release\obsidian_v20_tests.exe --data-export build-phase129-reference/data-export/v20-data.jsonl
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --data-export build-phase129-reference/data-export/v20-data.jsonl  # volcado de la primera sonda, origen del .inc
 .\build-procedural-tests\Release\obsidian_v20_tests.exe
 ```
+
+### Validación por etapas: `Level_init`
+
+`export_obsidian_v20_data.ps1 -Stage build -StopAfter 'Level_init(LEVEL)'` vuelca, en una sola ejecución de v20, el estado a la entrada de `Level_build_it` y las muestras del RNG. Después registra cada `pairs()` en `v20-pairs.log`, con la línea original y el orden de las claves, y vuelca el estado y otras tres muestras tras `Level_init`. `obsidian_v20_tests --stage Level_init` carga la entrada en un `Context` y sitúa el RNG en la posición localizada. Ejecuta el port C++ (`v20_level.cpp`) reproduciendo el registro y compara todas las tablas alcanzables con la salida, emparejando su identidad. Por último comprueba que las tres muestras siguientes del RNG coinciden.
+
+Cinco ejecuciones independientes de v20, con 176, 192 y 208 de `sky_light` y modos de transformación `linear` y `random`, pasaron sin diferencias de estado ni de RNG. En las cinco, v20 registró `Liquid: skipped for level (by style)`, así que la rama de `rand.key_by_probs` no se ha ejercitado todavía en esta etapa. `Level_choose_skybox` lanza `NotPorted` fuera de `zdoom_skybox = disable`, el valor del perfil de referencia.
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -StopAfter 'Level_init(LEVEL)' -OutputDirectory build-phase129-reference/stage-level-init/run1
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage Level_init build-phase129-reference/stage-level-init/run1/v20-build.jsonl build-phase129-reference/stage-level-init/run1/v20-exit.jsonl build-phase129-reference/stage-level-init/run1/v20-pairs.log
+```
+
+### Validación por etapas: Grower hasta `Grower_decide_extents`
+
+`-StopFile grower.lua -StopAfter 'Grower_decide_extents(LEVEL)'` corta dentro de `Grower_create_rooms`. El port C++ ejecuta `Level_init` y `Area_create_rooms` (elección de gramática) hasta ese corte, con `Grower_setup_caves`, `Grower_calc_rule_probs` (incluido el absurdificador) y `ob_match_game`/`ob_match_port`. La prueba pasó sin diferencias de estado ni de RNG y reprodujo 377 `pairs()`: uno en `util.lua:775` (`rand.key_by_probs` al elegir líquido), uno sobre las 728 reglas en `grower.lua:869` y 375 sobre estilos de regla en `grower.lua:802`. Es la primera verificación que ejercita el registro y la repetición de orden.
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -StopAfter 'Grower_decide_extents(LEVEL)' -StopFile grower.lua -OutputDirectory build-phase129-reference/stage-grower/run1
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage 'Area_create_rooms@Grower_decide_extents(LEVEL)' build-phase129-reference/stage-grower/run1/v20-build.jsonl build-phase129-reference/stage-grower/run1/v20-exit.jsonl build-phase129-reference/stage-grower/run1/v20-pairs.log
+```
+
+### Validación por etapas: primera habitación (`Grower_begin_trunks`)
+
+El corte `Grower_begin_trunks(LEVEL, SEEDS)` ejercita el pase gramatical completo portado (`v20_grower_pass.cpp`, `grower.lua:1624-3757`). Incluye selección de reglas, transformaciones, emparejamiento e instalación de patrones, diagonales, simetrías, chunks, escaleras con `Fab_pick`, agrupaciones de formas y reglas auxiliares. Ejercita también las funciones de habitación, crecimiento, ramificación, poda y troncos (`v20_grower_rooms.cpp`).
+
+La primera ejecución divergió en `util.lua:491`: el original copia la transformación `T` con `table.copy`, y el port la representa como estructura C++. `SkipPairs` consume ese registro sin cambiar el comportamiento de producción. Tras la corrección pasaron 6 de 6 ejecuciones independientes de v20, sin diferencias de estado ni de RNG, con 2.417, 5.678 y 20.616 `pairs()` repetidos según la ejecución.
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -StopAfter 'Grower_begin_trunks(LEVEL, SEEDS)' -StopFile grower.lua -OutputDirectory build-phase129-reference/stage-trunks/run1
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage 'Area_create_rooms@Grower_begin_trunks(LEVEL, SEEDS)' build-phase129-reference/stage-trunks/run1/v20-build.jsonl build-phase129-reference/stage-trunks/run1/v20-exit.jsonl build-phase129-reference/stage-trunks/run1/v20-pairs.log
+```
+
+### Validación por etapas: `Grower_grow_all_rooms` y `Grower_create_rooms` completo
+
+`-TraceGrower` añade a la captura las decisiones del Grower (selección, fallo y aplicación de reglas, creación y eliminación de conexiones preliminares, subhabitaciones) y el port escribe la misma traza (`<exit>.native-grower-trace.log`). Las trazas y la sonda de salida se insertan en la línea de su anclaje para no desplazar los números de línea de los sitios `pairs()`. La primera versión de la sonda añadía líneas y desalineaba los sitios. Una edición dejó retornos de carro sueltos en el script, que rompieron la continuación de `Start-Process` sin error de sintaxis. El archivo se normalizó a LF.
+
+Divergencias encontradas y corregidas:
+
+1. `kill_surplus_rooms` evalúa `R.prelim_conn_num(R, LEVEL)` otra vez y `table.tostr(R, 2)` dentro de un `gui.printf`. Las trazas de decisiones coincidían en 508 líneas y solo difería el número de conexiones.
+2. `gui.debugf(... table.tostr(LEVEL.shape_transform_possiblities, 2))` en `grower.lua:4564`: el texto se descarta, pero el argumento recorre tablas. Se portó `table.tostr` (`util.lua:418`).
+
+Resultado: 3 de 3 ejecuciones distintas pasan hasta `Grower_grow_all_rooms`, con 240.334, 268.620 y 516.419 `pairs()` repetidos. 3 de 3 pasan hasta el final de `Grower_create_rooms` (corte en `area.lua`), con 331.220 `pairs()`. Estas tres ejecuciones cayeron en la misma posición del RNG.
+
+```powershell
+powershell -NoProfile -File src/procedural/tests/export_obsidian_v20_data.ps1 -Stage build -StopAfter 'Grower_create_rooms(LEVEL, SEEDS)' -StopFile area.lua -OutputDirectory build-phase129-reference/stage-create/run1
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage 'Area_create_rooms@Grower_create_rooms(LEVEL, SEEDS)' build-phase129-reference/stage-create/run1/v20-build.jsonl build-phase129-reference/stage-create/run1/v20-exit.jsonl build-phase129-reference/stage-create/run1/v20-pairs.log
+```
+
+### Validación por etapas: bordes, uniones, esquinas y conexiones
+
+Todas pasaron a la primera, con capturas independientes de v20 cortadas en `area.lua`:
+
+| Corte | Ejecuciones | `pairs()` repetidos |
+|---|---|---|
+| `Area_divvy_up_borders(LEVEL, SEEDS)` | 3/3 | 287.761, 323.694 y 332.053 |
+| `Area_closet_edges(LEVEL, SEEDS)` | 2/2 | 288.399 y 332.707 |
+| `Connect_finalize(LEVEL, SEEDS)` | 2/2 | 288.401 y 332.709 |
+
+El corte `Area_create_rooms(LEVEL, SEEDS)` en `level.lua` cubre la primera etapa completa de `Level_build_it`, incluido `Area_locate_chunks`. Pasó 3/3, con 272.995 y 763.578 `pairs()` repetidos.
+
+`majority_func` recorre una tabla indexada por objetos habitación. Su orden en v20 depende de direcciones de memoria y la repetición lo reproduce con el identificador `o<id>` de cada clave.
+
+### Validación por etapas: misiones (inicio y misiones principales)
+
+`Level_build_it@<sentencia>` ejecuta el `Level_build_it` nativo (`v20_level_build.cpp`) hasta una sentencia de cualquier etapa portada. Con `-StopFile quest.lua`, `Quest_create_initial_quest(LEVEL)` pasó 2/2 y `Quest_add_major_quests(LEVEL)` pasó 4/4, con 289.050 a 819.470 `pairs()` repetidos. Las raíces que la sonda de salida no puede resolver en el corte (`SEEDS` dentro de `quest.lua`) se omiten en la comparación.
+
+`-TraceRandom` registra cada valor de `gui.random`/`gui.random_int` con sus dos líneas llamadoras, y el port escribe sus valores en `<exit>.native-random.log`. Como ambos usan el mismo flujo xoshiro, la primera posición distinta indica dónde cambia el número de tiradas. En `Quest_add_major_quests` coincidieron las primeras 20.349 tiradas, y la siguiente de v20 venía de `pick_goal`. La causa fue un error del port: se había incluido como activa la comprobación `rand.odds(LOCK_PROBS[unused])`, que en v20 está comentada (`quest.lua:1055-1060`).
+
+### Validación por etapas: `Quest_make_quests` completo
+
+Cada subetapa se verificó por separado con `-StopFile quest.lua`:
+
+| Corte | Ejecuciones |
+|---|---|
+| `Quest_find_backtracks` | 3/3 |
+| `Quest_big_secrets` | 3/3 |
+| `Quest_room_themes` | 3/3 |
+| `Quest_nice_items` | 3/3 |
+
+Después se cortó en `level.lua` tras `Quest_make_quests(LEVEL)`, que cubre también `Monster_pacing` y `Monster_assign_bosses`: pasaron 4/4, con 277.913, 320.290 y 778.539 `pairs()` repetidos. Con esto las dos primeras etapas de `Level_build_it` (`Area_create_rooms` y `Quest_make_quests`) reproducen v20 en estado y RNG.
+
+### Validación por etapas: `Room_build_all` (parcial)
+
+Cortes con `-StopFile room.lua` y `Level_build_it@<sentencia>`:
+
+| Corte | Ejecuciones |
+|---|---|
+| `Area_building_facades(LEVEL)` | 2/2 |
+| `Layout_place_all_importants(LEVEL, SEEDS)` | 3/3 |
+| `Layout_indoor_lighting` y `Autodetail_get_level_svolume` | 2/2 |
+| `Layout_add_traps(LEVEL)` | 4/4 (misma posición RNG; repetir con semillas variadas) |
+| `Layout_decorate_rooms(LEVEL, 1, SEEDS)` | 3/3 |
+| `Room_prepare_hallways(LEVEL)`, que cubre también `Room_reckon_door_tex`, `Room_prepare_skies` y `Room_reckon_doors` | 3/3 |
+| `Room_floor_ceil_heights(LEVEL, SEEDS)` | 4/4 con semilla 12345 (parques en llanura) y 5/5 con las semillas 42, 777, 13699, 19287 y 48371 (con colinas en 777 y 13699) |
+| `Room_set_sky_heights(LEVEL)`, con cuevas `Cave_build_a_cave` | 2/2, 4/4 con la semilla 42 y 6/6 con las configuraciones 1001 a 1006 (cuevas en modo walkway con y sin antorchas) |
+| `Layout_decorate_rooms(LEVEL, 2, SEEDS)` | 5/5 |
+| `Layout_scenic_vistas(LEVEL, SEEDS)` | 6/6 (`simple_fence`, `watery_drop`, `ocean`, `no_vista`) |
+| `Room_border_up(LEVEL, SEEDS)` (muros, vallas, barandillas, vigas y ventanas) | 6/6 |
+| `Layout_outdoor_shadows(LEVEL, SEEDS)`, que cubre también el autodetalle, `Room_add_cage_rails` y `Layout_handle_corners` | 6/6 |
+| `Render_set_all_properties(LEVEL)`, con el hook `level_layout_finished` | 3/3 y 326 llamadas al backend idénticas |
+| `Render_all_chunks(LEVEL, SEEDS)`, con `Fabricate`, prefabs WAD (AJ-Polygonator) y `brushlib` | 7/7, con 2.873 a 4.369 llamadas a `gui.add_brush`/`gui.add_entity` idénticas por nivel |
+| `Render_all_areas(LEVEL, SEEDS)` (aristas, uniones, esquinas, sumideros, suelos, techos, celdas de cueva, depósitos, skybox y fabs escénicos), con el backend CSG adaptado (`csg/csg_main`) | 9/9, con 10.603 a 21.090 llamadas al backend idénticas |
+| `Room_build_all(LEVEL, SEEDS)` completo (corte en `level.lua`), con `Render_triggers`, `Render_determine_spots` (`csg/csg_spots`), el sol y la cámara | 4/4, con 11.961 a 25.095 llamadas al backend idénticas |
+| `Monster_make_battles(LEVEL, SEEDS)` completo (corte en `level.lua`): modelo de jugador, paletas, colocación de monstruos, jaulas, trampas, decoración y simulador de combate | 4/4, con 12.144 a 24.869 llamadas al backend idénticas |
+| **`Level_build_it` completo** (corte tras `Item_add_pickups(LEVEL)` en `level.lua`), con el reparto de salud y munición | **6/6** (semillas 777, 42, 13699, 1003, 1004, 19287), con 10.039 a 19.871 llamadas al backend idénticas |
+
+Con esto, todo el Lua que v20 ejecuta dentro de `Level_build_it` está portado a C++ y reproduce v20 en estado, RNG y salida hacia el backend. Quedan fuera de esta validación la preparación previa (`ob_build_setup`, `Level_make_all`, nombres, temas y cielo, que hoy llegan por el volcado de entrada) y el backend que convierte los brushes en el mapa Doom.
+
+Para variar los niveles se pasa `-Configuration build-phase128-reference/<semilla>/settings.cfg`. El volcado de entrada incluye los globales de tabla en mayúsculas más `Trans`, porque `Trans.TRANSFORM` forma parte del estado que usan los decorados de parque.
+
+Las configuraciones adicionales `build-phase129-reference/cfg/1001` a `1006` usan los temas `hell`, `urban` y `tech`. El registro de `pairs()` identifica las claves de tabla sin `id`, como los blobs de cueva, por su rectángulo de celdas (`c<cx1>,<cy1>,<cx2>,<cy2>`).
+
+Límites actuales:
+- Los ríos de parque con puente se detienen con `NotPorted("Fabricate")` porque falta el renderizador de prefabs.
+- Los modos de lago y cascada de `cave.lua` no se portan porque v20 nunca los selecciona.
+- Las capturas no han incluido aún cuevas con escalones o líquidos ni ríos de parque.
+- La captura registra en `v20-backend.log` cada argumento de `gui.add_brush`/`gui.add_entity` (árbol con claves ordenadas). La prueba compara esas líneas con las del port, que guarda `<exit>.native-backend.log`. `gui.trace_ray` está portado, pero ninguna captura ha ejercitado todavía la iluminación de cuevas con antorchas.
+
+### Validación del backend Doom (`csg_bsp`, `csg_shade`, `csg_doom`, `g_doom`)
+
+El backend de v20 está adaptado en `src/procedural/obsidian/csg/`. El cambio se limita al espacio de nombres, los registros y las aserciones, y la escritura se hace en memoria. Usa `gnu_sort::sort`, que emula el introsort de libstdc++ (GCC 14) con el que se compiló la referencia. Con `-ContinueAfterStop`, la captura deja que v20 termine el WAD (`export.wad`). Si existe ese archivo, la prueba `Level_build_it@Item_add_pickups(LEVEL)` ejecuta `CSG_DOOM_Write` con los brushes y entidades del propio port y lo compara con los lumps del mapa de v20. También escribe el mapa nativo en `native-map.wad`.
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -Configuration build-phase128-reference/777/settings.cfg `
+  -StopAfter 'Item_add_pickups(LEVEL)' -StopFile level.lua -ContinueAfterStop -OutputDirectory build-phase129-reference/stage-map/s777
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage 'Level_build_it@Item_add_pickups(LEVEL)' `
+  build-phase129-reference/stage-map/s777/v20-build.jsonl build-phase129-reference/stage-map/s777/v20-exit.jsonl build-phase129-reference/stage-map/s777/v20-pairs.log
+```
+
+v20 no produce un mapa único con la misma entrada:
+
+- `csg_bsp.cc::HandleOverlaps` ordena los snags por la dirección de memoria de su partición (`on_node`). `region_c::SortBrushes` desempata por la dirección del brush.
+- Se hicieron dos ejecuciones de v20 con `v20-backend.log` idéntico, es decir, con exactamente los mismos brushes y entidades:
+  - semilla 777: 10.047 frente a 10.048 linedefs, con 18/19 líneas distintas;
+  - semilla 1001: 21/20 líneas distintas, incluidas algunas de dos caras.
+- En ambas los sectores y things fueron idénticos.
+- Las diferencias consisten en qué textura gana en paredes coincidentes y en dónde quedan partidas líneas colineales.
+
+El port sustituye esas direcciones por el orden de creación (`serial` de brush y de partición), que es uno de los órdenes posibles en v20. Así su salida es reproducible: tres ejecuciones dieron lo mismo; antes del cambio, cada ejecución daba un resultado distinto. Criterio de la prueba:
+
+- `THINGS` idénticos byte a byte y `SECTORS` idénticos, o iguales como conjunto si la numeración cambia (véase la semilla 2010 más abajo);
+- `LINEDEFS`/`SIDEDEFS`, comparados como conjuntos geométricos (extremos, flags, especial, tag, texturas, sector y desplazamiento vertical de cada lado), con un máximo del 1 % de líneas distintas.
+
+Para comparar byte a byte haría falta una variante de v20 compilada con el mismo desempate. No hay GCC/MinGW instalado y no se ha autorizado instalarlo.
+
+| Captura (`build-phase129-reference/stage-map/`) | Resultado |
+|---|---|
+| `s777`, `s777b` (misma semilla, dos ejecuciones) | PASS: 1.709 sectores y 330 things idénticos; 19/17 y 18/17 líneas distintas de 10.049 |
+| `s42` | PASS: 1.315 sectores; 22/19 de 8.720 |
+| `s13699`, `s13699b` (posición RNG distinta, mapas distintos) | PASS: 2.265 y 1.723 sectores; 5/7 y 31/28 líneas |
+| `s19287`, `s19287b` | PASS: 2.359 y 1.866 sectores; 15/15 y 4/3 líneas |
+| `s1003` (tema `urban`) | PASS: 2.714 sectores; 7/6 de 14.725 |
+| `s1004` | PASS: 2.070 sectores; 29/30 de 12.435 |
+| `s1001`, `s1001b` (tema `hell`, misma entrada al backend) | PASS: 2.124 sectores y 701 things; 20/19 y 21/19 de 12.804 |
+
+Resultado: 11/11. En cada captura también se reprodujeron sin diferencias el estado, el RNG y las 11.191–21.640 llamadas al backend. La diferencia máxima fue del 0,33 % de las líneas. `VERTEXES` se compara solo como prefijo, porque v20 añade después los vértices de su constructor de nodos. Quedan pendientes la construcción de nodos, el formato Hexen/UDMF, los hooks `end_level`/`all_done` y los lumps que no son del mapa.
+
+### Validación por etapas: preparación del episodio y del nivel (`Level_make_all`)
+
+Con `-EntryAt make_all`, el volcado de entrada se toma justo antes de `status = Level_make_all()` en `obsidian.lua`, es decir, al final de `ob_build_setup`. Se inserta en la misma línea para no desplazar los sitios de `pairs()`. Las raíces del volcado incluyen ahora `namelib`, porque su caché de nombres se conserva entre niveles. La prueba `--stage 'Level_make_all@<sentencia>'` ejecuta el `Level_make_all` nativo (`v20_prepare.cpp`) hasta una sentencia de `level.lua`. Con `'function Level_build_it(LEVEL, SEEDS)'` llega hasta la entrada del primer `Level_build_it`; con una sentencia de `Level_build_it`, sigue dentro de él.
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -EntryAt make_all -Configuration build-phase128-reference/777/settings.cfg `
+  -StopAfter 'Episode_plan_game()' -StopFile level.lua -TraceRandom -OutputDirectory build-phase129-reference/stage-make/s777-plan
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage 'Level_make_all@Episode_plan_game()' `
+  build-phase129-reference/stage-make/s777-plan/v20-build.jsonl build-phase129-reference/stage-make/s777-plan/v20-exit.jsonl build-phase129-reference/stage-make/s777-plan/v20-pairs.log
+```
+
+| Corte (`build-phase129-reference/stage-make/s777-*`) | Resultado |
+|---|---|
+| `ob_invoke_hook("get_levels")` (`DOOM.get_levels`, `MUSIC_SWAP.get_levels`) | PASS, 11 `pairs()` |
+| `Level_choose_themes()` | PASS, 18 |
+| `ob_invoke_hook("get_levels_after_themes")` (generador de cielos) | PASS, 37 |
+| `Episode_plan_game()` (nombres, tamaños, armas, monstruos y jefes) | PASS, 97.910 |
+| `Title_generate()` | PASS, 99.238 |
+| `function Level_build_it(LEVEL, SEEDS)` (`Level_make_level`: copia de nivel, `Seed_init`, `THEME`, estilos, `Fab_update_skip_prob`, `PREFABS`) | PASS, 207.311 |
+
+Durante la validación se comprobó que el C++ de v20 también consume el xoshiro compartido:
+
+- `tx_forge.cc::TX_SpectralSynth` y `tx_skies.cc` en `gui.fsky_add_clouds/stars/hills`;
+- `gui.title_draw_clouds`, que hace una síntesis de 512×512.
+
+Por eso esas rutinas están portadas en `v20_sky.cpp`. El primer intento del cielo coincidía en estado, pero no en la posición del RNG. El parámetro `seed` que reciben no se usa en v20.
+
+### Cadena completa: de `Level_make_all` al mapa Doom
+
+Una sola ejecución nativa recorre la preparación, `Level_build_it` y el backend Doom. Se compara con una captura de v20 que empieza en `Level_make_all`, corta tras `Item_add_pickups(LEVEL)` y deja que v20 termine el WAD:
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -EntryAt make_all -Configuration build-phase128-reference/777/settings.cfg `
+  -StopAfter 'Item_add_pickups(LEVEL)' -StopFile level.lua -ContinueAfterStop -OutputDirectory build-phase129-reference/stage-chain/s777
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --stage 'Level_make_all@Item_add_pickups(LEVEL)' `
+  build-phase129-reference/stage-chain/s777/v20-build.jsonl build-phase129-reference/stage-chain/s777/v20-exit.jsonl build-phase129-reference/stage-chain/s777/v20-pairs.log
+```
+
+| Captura (`build-phase129-reference/stage-chain/`) | `pairs()` | Llamadas al backend | Mapa (sectores/things idénticos; linedefs solo nativas/solo v20) |
+|---|---|---|---|
+| `s777` | 1.128.474 | 17.440 | 1.950 sectores, 288 things; 36/33 de 11.237 |
+| `s42` | 807.078 | 13.375 | 1.899, 268; 21/19 de 11.034 |
+| `s13699` | 1.555.033 | 21.335 | 1.527, 803; 17/20 de 10.526 |
+| `s19287` | 1.498.213 | 23.696 | 4.721, 588; 34/32 de 19.081 |
+| `s1003` (`urban`) | 1.167.333 | 23.615 | 2.987, 651; 48/44 de 15.477 |
+| `s1004` | 1.816.653 | 22.465 | 2.563, 620; 21/21 de 14.164 |
+| `s1001` (`hell`) | 1.298.744 | 21.143 | 3.062, 376; 39/36 de 15.084 |
+
+Resultado: 7/7 PASS en estado, RNG, llamadas al backend y mapa, dentro del criterio de linedefs del backend. Desde el final de `ob_build_setup`, todo lo que v20 ejecuta para producir el primer mapa está portado a C++. El rasterizado de TITLEPIC/INTERPIC, que no consume RNG, se añadió después (véase «Gráficos generados»). Quedan fuera de esta validación:
+
+- `ob_build_setup` (hoy el volcado de entrada aporta los datos y la posición del RNG);
+- los hooks `end_level`/`all_done`;
+- la construcción de nodos;
+- la integración en el motor.
+
+### Partes aleatorias de `ob_build_setup` y generación nativa sin v20
+
+El generador xoshiro256+ empieza en la posición 0 al entrar en `ob_build_setup` (captura `-EntryAt setup`). En la semilla 777, la configuración consume 9.211 valores:
+
+- 8.797 los consume `DOOM.factory_setup`, a través de `DOOM.get_factory_levels` y `scripts/094/planner.lua::std_decide_quests`. Son los planes Oblige v2 de `GAME.FACTORY.all_levels`, que se calculan aunque ese modo esté desactivado.
+- 83 los consume el `calc_prob` de `Fab_load_all_definitions`, que fija `use_prob` de los prefabs.
+- Con la semilla 777, la posición a la entrada de `Level_make_all` fue 15.774, 8.261 y 12.123 en tres ejecuciones, porque el orden de `pairs()` cambia el número de reintentos del planificador.
+
+Ambas partes están portadas en `v20_factory.cpp`. La prueba siguiente parte del estado posterior a la configuración, rebobina el flujo a la entrada, recalcula los planes y las probabilidades reproduciendo el orden de v20 y compara el estado y la posición final del generador:
+
+```powershell
+.\src\procedural\tests\export_obsidian_v20_data.ps1 -Stage build -EntryAt setup -Configuration build-phase128-reference/777/settings.cfg `
+  -StopAfter 'gui.property("spot_high_h", PARAM.spot_high_h)' -StopFile obsidian.lua -TraceRandom -OutputDirectory build-phase129-reference/stage-setup/s777-end
+.\build-procedural-tests\Release\obsidian_v20_tests.exe --setup-random `
+  build-phase129-reference/stage-setup/s777-end/v20-build.jsonl build-phase129-reference/stage-setup/s777-end/v20-exit.jsonl build-phase129-reference/stage-setup/s777-end/v20-pairs.log
+```
+
+Resultado: PASS, con 298 `pairs()` reproducidos. Se omitieron 9.091 registros de la parte determinista de la configuración (fusión de módulos, carga de prefabs y gramáticas), cuyo resultado llega como datos.
+
+`obsidian_v20_tests.exe --generate <datos> <semilla> <salida.wad>` genera sin ejecutar v20. Toma como datos el estado de entrada de `Level_make_all` de cualquier captura; de ella solo usa los datos, no el orden registrado ni la posición del generador. Después siembra el flujo desde cero, ejecuta las partes aleatorias de la configuración y `Level_make_all` completo con el orden de tablas del port, incluidos `end_level`, `gui.end_level` (backend CSG) y `all_done`, y escribe un PWAD con los lumps del mapa sin nodos.
+
+| Comprobación | Resultado |
+|---|---|
+| Semillas 1–20 y 777 (`build-phase129-reference/generated/native-<semilla>.wad`) | 21/21 generadas sin `NotPorted`, en 4–9 s cada una; entre 1.101 y 6.137 sectores y entre 6.527 y 24.472 linedefs por mapa |
+| Reproducibilidad | Dos ejecuciones de la semilla 777 dan el mismo PWAD byte a byte (SHA-256 `56D2FBD2…`) |
+| Carga en UZDoom de referencia (`build-phase0-x64`, SHA-256 `AB664581…`), Doom II, `+map MAP01` (`smoke_obsidian_v20_port.ps1`) | Semillas 777, 1, 6 y 13: código de salida 0, el mapa arranca, posición del jugador registrada y capturas de vista inicial y automapa |
+
+Con `V20_OPTIONS="length=few;theme=<t>"` (sustituye entradas de `OB_CONFIG`) se generaron partidas de 4 mapas (MAP01–MAP04) con los temas y modos `tech` (semilla 4242), `hell`, `urban`, `jumble`, `epi` y `bit_mixed` (semilla 99), sin `NotPorted`. Así se ejercitan `end_level`, la caché de nombres y el estado de episodio entre niveles. UZDoom cargó MAP01 de `native-few-4242`, `native-hell-99` y `native-urban-99` con código 0 y capturas.
+
+UZDoom construye los nodos al cargar. Las texturas propias de Obsidian que se añaden con `wad_merge_sections` en `all_done` y el parche de cielo generado aún no se escriben en el PWAD; por eso la ventana de la semilla 777 muestra el cielo del IWAD. Estos mapas proceden del port, que es determinista. Su igualdad con v20 está validada por repetición en las etapas anteriores. Sin repetición, el orden de tablas es el del port, que es uno de los órdenes posibles en v20.
+
+### Integración en BlooM Engine (`-obsidian-v20`)
+
+El motor enlaza el port (`src/CMakeLists.txt`). `MapProvider::PrepareV20` genera un nivel (`length=single`) con los datos incrustados y una copia nueva de ellos en cada generación. Publica BPR001/BPR002 como PWAD en memoria con los lumps binarios del mapa y un `MAPINFO` con el título generado, el siguiente mapa y `sky1`. Compilación en `build-bloom-phase124a`, objetivo `zdoom`, `RelWithDebInfo`. El runtime está en `build-runtime-phase1.2.9-v20`, con `obsidian/games/doom/fabs` copiado de la instalación portable de referencia; la carpeta está ignorada por git.
+
+```powershell
+.\src\procedural\tests\smoke_obsidian_v20_engine.ps1 -Seed 777,1,6,13
+.\src\procedural\tests\smoke_obsidian_v20_engine.ps1 -Seed 99 -Config 'theme=hell'
+```
+
+| Ejecución | Resultado |
+|---|---|
+| Semilla 777 | "The Slige Colony": 5.432 sectores y 22.446 linedefs; 8,6 s de generación. Código 0, `simulation RNG unchanged`, capturas. El mapa coincide con el del port aislado |
+| Semillas 1, 6, 13 | 1.575, 6.137 y 1.101 sectores (iguales al port aislado), entre 5,1 y 9,7 s; código 0 y capturas |
+| Semilla 99, `theme=hell` y `theme=urban` | 2.947 y 3.057 sectores; código 0 y capturas |
+| Doom II MAP01 sin modo procedural, mismo ejecutable | Código 0 y posición registrada |
+
+La primera compilación cerraba con código 3 incluso en Doom II MAP01 (`Array expected for 'rngs'` en la reversión de predicción). La causa era una violación ODR: el código procedural incluía rapidjson sin la configuración del serializador del motor (`RAPIDJSON_48BITPOINTER_OPTIMIZATION 0` y otras tres macros). Con LTCG, el enlazador mezclaba las dos variantes. `src/procedural/obsidian/rapidjson_config.h` aplica la misma configuración. Tras el cambio, que también lee los números de los volcados con precisión completa, volvieron a pasar:
+
+- las cadenas `s777`, `s1001` y `s19287`;
+- `--setup-random`;
+- el PWAD de la semilla 777, idéntico byte a byte.
+
+Recursos de Obsidian: con `-procedural -obsidian-v20`, `BloomProc::SessionResourceFiles()` añade a la lista de `InitMultipleFiles` los seis WAD de datos que `DOOM.all_done` fusiona en v20. Son `doom_falls`, `lift_flat`, `metal_step`, `vine_dude`, `logos` e `invisible_wall`, se leen de `-obsidianres`/`games/doom/data` y se cargan después del IWAD y antes de los PWAD del usuario. Con la semilla 777 desapareció el aviso `Unknown floor texture 'LIFTFLAT'`. Sin modo procedural la lista está vacía: Doom II MAP01 terminó con código 0 y no se cargó ningún recurso de Obsidian. La semilla 643 (río con puente) también se generó y jugó en el motor.
+
+Pendientes:
+
+- (resuelto) Cielo generado: `MapProvider::PrepareV20` convierte el parche del episodio del nivel al formato de imagen de Doom (`Sky::DoomPatch`). `Publish` lo añade en memoria con `FileSystem::AddFromBuffer`, crea la textura con `TexMan.CreateTexture` y la registra con `TexMan.AddAlias("BLMSKY1"/"BLMSKY2")`, porque un lump de búfer no tiene nombre corto. El `MAPINFO` del mapa usa `sky1 = BLMSKY1`. El primer intento, sin alias, mostró el patrón de textura ausente. En la semilla 777 el cielo es de nubes oscuras con montañas negras y en la 1, de nubes anaranjadas con montañas; los parches volcados están en `build-phase129-reference/generated/sky*-RSKY1.png`;
+- (resuelto) el rasterizado de TITLEPIC/INTERPIC y los logotipos (véase «Gráficos generados»);
+- partidas de varios mapas dentro del motor más allá de BPR001/BPR002.
+
+### Partidas de varios niveles (`length = few`)
+
+`-StopAfterCount N` en el exportador corta en la N-ésima ejecución de `-StopAfter`. En la prueba se escribe `sentencia#N` (`Context::stopAfterCount`). Cortando en `function Level_build_it(LEVEL, SEEDS)` de un nivel posterior, la ejecución nativa genera los niveles anteriores completos, incluidos `end_level` (`DOOM.make_level_gfx`), `gui.end_level` (backend CSG) y la limpieza de `LEVEL`/`SEEDS`. Después compara el estado a la entrada del nivel N con el de v20.
+
+| Captura (`build-phase129-reference/stage-few/`, configuraciones en `cfg-few/`) | Resultado |
+|---|---|
+| `4242-tech-L2` (entrada del 2.º nivel) | PASS, 803.305 `pairs()` |
+| `4242-tech-L4` (entrada del 4.º nivel) | PASS, 2.400.783 |
+| `99-hell-L2` | PASS, 896.166 |
+| `99-hell-L3` | PASS, 1.537.932 |
+
+### Campaña completa, nivel prediseñado y parámetros
+
+- `Level_handle_prebuilt` (`level.lua:2563`) está portado. Elige una de las variantes de `GAME.PREBUILT_LEVELS` (en Doom II solo MAP30, con cinco WAD de Icon of Sin en `games/doom/data/boss2`) y registra `gui.wad_transfer_map`. `V20::TransferMapWad` copia los lumps de ese mapa.
+- `V20_OPTIONS="length=game" --generate embedded 31337` generó los 32 mapas en 3 min 47 s, con 3 episodios y los cielos RSKY1–RSKY3. MAP01–MAP29, MAP31 y MAP32 tienen entre 1.402 y 4.127 sectores; MAP30 es prediseñado. UZDoom de referencia cargó MAP20, MAP30 y MAP31 con código 0 y capturas (`smoke_obsidian_v20_port.ps1 -Map`).
+- `-obsidianparam "nombre=valor;..."` en el motor y `V20_PARAMS` en `--generate` sustituyen entradas de `PARAM`; el texto numérico se guarda como número. Con la semilla 777, `float_size=20` dio 529 sectores y `float_size=60`, 7.797. En el motor, `-obsidianparam "float_size=20"` publicó 529 sectores con código 0.
+- Transición en el motor: BPR001 → BPR002 en la misma partida con `-obsidian-v20 -seed 777`. La secuencia está en `build-runtime-phase1.2.9-v20/transition-777.cfg`. Sitúa al jugador con `warp -2208 2060` ante el interruptor de salida (linedef tipo 11 de (-2224,2084) a (-2192,2084)), gira con `+right` 29 tics y acciona `+use`. `PrepareTransition` generó y publicó BPR002 (semilla 778, "Administration Repository", 1.726 sectores, 5,2 s) con el RNG de simulación intacto, registró su cielo `BLMSKY2` y el motor cargó BPR002 con la posición del jugador y una captura. El primer intento se quedó en la pantalla de estadísticas, titulada "UNNAMED" porque los parches de nombre (`DOOM.make_level_gfx`) no se rasterizan. Como en las recetas procedurales v2, los mapas v20 llevan ahora `noIntermission` en el descriptor y `nointermission` en su `MAPINFO`.
+- `smoke_obsidian_v20_engine.ps1` borra la exportación previa de su carpeta. El motor se niega a sobrescribir una exportación distinta y, en modo ventana, ese error fatal deja abierto un diálogo.
+
+### Dependencias de la compilación (comportamiento indefinido y orden de evaluación)
+
+La primera tanda del corpus (binario `Release` antiguo, 3.097 semillas en `corpus/results-old-binary-partial.txt`) tuvo un fallo de segmentación con la semilla 2719. Para diagnosticarlo:
+
+- `obsidian_v20_tests.exe` instala un filtro de excepciones que imprime la pila simbolizada con DbgHelp;
+- el corpus se ejecuta con una compilación `RelWithDebInfo` (`build-procedural-tests-rwdi`), con PDB, desde `corpus/bin`.
+
+Se encontraron y corrigieron dos problemas:
+
+1. **Comportamiento indefinido heredado de v20 en `csg_doom.cc`.** `ProcessLightFX` añade a `sectors` dentro de un `for` de rango sobre `sectors`, y `RoundCorners` añade a `vertices` mientras los recorre. En v20 (libstdc++/MinGW) el final del recorrido queda fijado al empezar y la memoria antigua sigue intacta, así que solo se visitan los elementos iniciales. El port recorre por índice hasta el tamaño inicial: el mismo resultado, sin acceso inválido.
+2. **Orden de evaluación.** `v20_player.cpp` (`gen_quantity_set`) tenía `Int(total * Range(c, 0.3, 0.7) + c.Random())`. Lua evalúa de izquierda a derecha, pero C++ no especifica el orden de los operandos de `+`. La compilación `Release` coincidía con v20 y `RelWithDebInfo` no (fallaban las capturas `stage-mon3/s42` y `s13699`). Las dos extracciones se secuencian ahora en variables.
+
+Una búsqueda de sentencias con dos o más llamadas que consumen RNG no encontró más casos sin secuenciar. Una compilación con AddressSanitizer (`build-procedural-tests-asan`, `-fsanitize=address`, runtime de MSVC en el `PATH`) no detectó errores de memoria en `stage-mon3/s42`.
+
+`src/procedural/tests/validate_obsidian_v20.sh <exe>` reúne toda la validación por repetición:
+
+- cadenas completas y capturas de río;
+- partidas de varios niveles;
+- capturas de mapa y de monstruos;
+- los cortes de `Level_make_all`;
+- `--setup-random`.
+
+Resultado: `TOTAL: 45 passed, 0 failed` tanto con `RelWithDebInfo` como con `Release` (`build-phase129-validate-rwdi.log` y `build-phase129-validate-release.log`).
+
+### Tema psicodélico
+
+`Mat_prepare_trip` (`brush.lua:520`) está portado en `Level_do_styles`. La función recorre `GAME.MATERIALS`, baraja los materiales elegibles y crea `LEVEL.psycho_map`, que ya consultaban `Mat_lookup_tex/flat`. La captura `stage-chain/s3005-psycho` (`cfg-psycho/3005`, `theme = psycho`) pasa la cadena completa con 1.080.323 `pairs()`: 1.114 sectores y 422 things idénticos, y 18/16 linedefs distintas de 6.472.
+
+### Tamaños `Progressive`, `Episodic` y `Mix It Up`, y alcance del perfil
+
+La rama `Episodic`/`Progressive` de `std_decide_quests` (`094/planner.lua`) está portada. Con 4 mapas (`length=few`) y la semilla 77, el tamaño crece de nivel en nivel:
+
+- `Progressive`: 1.728 → 4.121 → 4.603 → 6.256 sectores;
+- `Episodic`: 905 → 6.271;
+- `Mix It Up`: tamaños variables.
+
+La captura `stage-few/77-prog-L3` (`cfg-few/77-prog`, `float_size = Progressive`) pasa a la entrada del tercer nivel con 3.597.801 `pairs()`.
+
+Alcance: los datos incrustados corresponden al perfil de referencia. Es decir, Doom II, Boom y los módulos activos `doom2`, `boom`, `music_swapper`, `sky_generator` y los de interfaz (`ui_arch`, `ui_mons`, `ui_pickups`…). Las opciones de esos módulos se pueden cambiar con `-obsidianconfig`/`-obsidianparam`. Quedan fuera los módulos desactivados en ese perfil, porque al activarlos cambian los datos que fusiona `ob_build_setup`:
+
+- `misc`: calles, modos lineal y naturaleza;
+- `historical_versions`: Oblige v2;
+- `debugger`: fuente del título;
+- los módulos solo ZDoom (gotchas, marines, skybox).
+
+Los `NotPorted` restantes corresponden a esos módulos, a Hexen, Strife o Quake, o a código muerto de v20 (lagos de cueva).
+
+### Corpus nativo de 4.096 semillas
+
+`build-phase129-reference/corpus/run_one.sh <semilla>` ejecuta `--generate` y registra una línea por semilla en `results-4096.txt`. Se lanza con `seq 1 4096 | xargs -P 4`. La primera pasada usó un binario anterior. De sus 3.097 semillas fallaron 6. En cinco (643, 770, 1068, 1099 y 2498) el error fue `NotPorted("Fabricate (park river bridge)")`. El puente del río de parque (`cave.lua:3324 add_the_bridge`) ya está portado: elige el prefab, aplica `Trans.spot_transform` y llama a `Fabricate`. Las semillas 643 (1.519 sectores) y 770 (2.868) generan su mapa, y UZDoom cargó la 643 con código 0 y capturas. Se capturaron 12 semillas con `liquids = heaps` y `outdoors = heaps` (`build-phase129-reference/cfg-river/<2001..2012>`, `-EntryAt make_all`, cadena completa con WAD, en `stage-river/`). La semilla 2002 tiene un río con puente en v20 (`has_river`, `is_bridge`). La cadena pasa con estado y RNG idénticos, 22.447 llamadas al backend idénticas, y 1.602 sectores y 510 things idénticos.
+
+La semilla 2010 mostró que la ambigüedad de v20 en líneas superpuestas también puede renumerar sectores. `csg_doom.cc` numera cada sector cuando una linedef lo referencia por primera vez, así que, con contenidos idénticos, los sectores 1190 y 1191 salieron intercambiados. Por eso se ajustó el criterio:
+
+- los sectores deben coincidir en orden o como conjunto (se informa de los renumerados);
+- cada lado de una linedef se identifica por el contenido de su sector, no por su índice.
+
+Resultado: 12/12 PASS. Las semillas 2001–2012 tienen entre 1.602 y 4.010 sectores y entre 1.329.736 y 1.985.200 `pairs()`; la diferencia máxima de linedefs es del 0,4 % (2010: 42/50 de 12.246).
+
+**Resultado final (verificado el 2026-12-01).** Se usó el puerto actual: `build-phase129-reference/corpus/bin/obsidian_v20_tests.exe`, copia idéntica (md5 `0314f3cd`) de `build-procedural-tests-rwdi/RelWithDebInfo`, compilado el 2026-12-01 a las 03:10. Se ejecutó `seq 1 4096 | xargs -P 3 -I{} bash build-phase129-reference/corpus/run_one2.sh {}`, con los datos v20 incrustados y la configuración por defecto de v20 (Doom II/Boom, un solo nivel `MAP01`). Los resultados están en `results-4096-v2.txt`:
+
+| Métrica | Valor |
+|---|---|
+| Semillas | 4.096 OK, 0 FAIL, ninguna traza en `crash/` |
+| Tiempo por mapa | mediana 6,7 s; media 6,9 s; mínimo 2,1 s; máximo 15,1 s (semilla 2986); p99 10,8 s |
+| Tiempo total | 7,9 h de CPU, unas 2,6 h de reloj con 3 procesos |
+| Sectores | media 1.964; mínimo 98 (semilla 2141); máximo 6.262 (semilla 2041) |
+| Linedefs y things | media de 11.169 linedefs; things entre 18 y 862, media 339 |
+
+Las 6 semillas que fallaron con el binario anterior generan su mapa con el actual. Las cinco primeras fallaban por `NotPorted("Fabricate (park river bridge)")`, y la 2719 por un segfault en `ProcessLightFX`, un comportamiento indefinido heredado de `csg_doom` que ya está corregido.
+
+Se comprobó también el determinismo. Se generaron dos veces seis semillas (1, 643, 2041, 2141, 2986 y 4096) y el WAD salió idéntico byte a byte (`md5sum`).
+
+Límite: el corpus solo demuestra que el puerto genera todas las semillas sin errores y de forma determinista. La equivalencia con v20 semilla a semilla se valida por repetición sobre las ejecuciones capturadas (`validate_obsidian_v20.sh`, 45/45), porque v20 no es determinista entre procesos (orden de `pairs()` y punteros). Por eso no se comparan los 4.096 WAD con salidas independientes de v20.
+
+### Gráficos generados (logotipos, TITLEPIC, INTERPIC y cielo)
+
+`v20_gfx.cpp` porta de `dm_extra.cc` los escritores de imágenes y planos de Doom (`CreatePatch`, `CreateFlat`), `gui.wad_logo_gfx`, `gui.wad_name_gfx`, el cargador TGA de `lib_tga.cc` y el pintor de títulos (`gui.title_*`: lienzo RGB al triple de resolución, plumas, modos de render, recorte de Cohen-Sutherland, Bresenham, nubes y conversión a paleta). `v20_title.cpp` añade al port de decisiones todo el dibujo de `title_gen.lua`: estrellas, rayos, muro con iluminación, cuevas, túnel, letras con transformaciones, contornos y crédito. Las imágenes TGA se leen de `resourceRoot` (`data/bg`, `data/masks`, `data/logo1.tga`). `Sky::DoomPatch` usa ahora `CreatePatch` y copia los píxeles de relleno de cada columna como v20.
+
+Comprobaciones (2026-12-01, `build-procedural-tests-dev/Release`):
+
+- `obsidian_v20_tests.exe --logo-check <export.wad>` prueba las 720 permutaciones del `rand.shuffle` de `DOOM.make_cool_gfx`. En las 7 exportaciones de `stage-chain` (`s777`, `s42`, `s1001`, `s1003`, `s1004`, `s13699`, `s19287`), una permutación reproduce byte a byte los 9 lumps (`WALL52_1`, `WALL53_1`, `WALL55_1`, `WALL52_2`, `O_PILL`, `O_BOLT`, `O_RELIEF`, `O_CARVE`, `O_BLACK`).
+- La prueba de cadena (`Level_make_all@Item_add_pickups(LEVEL)`) compara también INTERPIC, TITLEPIC y los parches de cielo con el WAD que escribió v20 en la misma ejecución. Resultado: INTERPIC, TITLEPIC (66.888 bytes cada uno) y RSKY1 (35.080 bytes) idénticos byte a byte en las 20 capturas con WAD completo (8 de `stage-chain` y 12 de `stage-river`). Los fondos cubiertos son espacio (11), rayos (6), cueva (13699), túnel (2002) y muro con lámparas (2003).
+- `validate_obsidian_v20.sh`: 47/47 PASS. La comparación de cielo y de imágenes solo se aplica a capturas cuyo WAD contiene `PP_START`, porque las capturas cortadas antes de terminar no tienen esa sección.
+- `--generate` escribe INTERPIC y TITLEPIC antes de los mapas y las secciones `PP_START`/`PP_END` y `FF_START`/`F_END` después, en el orden de `Doom::WriteSections`. La vista `build-phase129-reference/generated/native-2003-TITLEPIC.png` se obtuvo con la paleta del IWAD local, que no se versiona.
+
+v20 llama a los hooks de `ob_invoke_hook_with_table` como `func(mod, LEVEL)`, pero `DOOM.end_level` está declarado como `DOOM.end_level(LEVEL)`. Su `LEVEL` es, por tanto, el módulo del juego, que no tiene `patch` ni `description`, y v20 no escribe parches CWILVxx. Las exportaciones lo confirman. El port reproduce ese comportamiento; `NameGfx` está portado para el caso en que sí se llame.
+
+En el motor, `PrepareV20` desactiva el dibujo de títulos (`GenerateOptions::drawTitles = false`), porque las decisiones se mantienen y el dibujo no consume RNG. `Publish` registra los logotipos del primer mapa de la sesión. Los planos O_* se añaden como texturas `Flat`. Cada parche sustituye (`TexMan.ReplaceTexture`) las texturas de pared que el `TEXTURE1`/`TEXTURE2` cargado compone con ese único parche en el origen. En Doom II son CEMENT1, CEMENT2, CEMENT4 y CEMENT5. Evidencia: `smoke_obsidian_v20_engine.ps1 -Seed 2986,1,777,5` termina con código 0 y el registro `9 generated graphics, 4 textures replaced, 5 added`. La semilla 2986 usa `O_BLACK` en paredes y la 1 usa CEMENT5.
 
 ## Plan de pruebas futuro
 

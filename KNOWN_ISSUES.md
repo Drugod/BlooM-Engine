@@ -23,6 +23,14 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
 
 La FASE 1.2.7 tiene un modo `obsidian-native` experimental. Su adaptador puede conservar el contorno ortogonal de una mitad proyectada cuando el recorte afectaría a una ruta, un portal u otro sector. El portado global y la paridad arquitectónica con Obsidian siguen abiertos. [Cobertura](OBSIDIAN_AUDIT.md) · [Comparación](TESTING.md)
 
+FASE 1.2.9 (`-obsidian-v20`). El port nativo de Obsidian v20 reproduce v20 en estado, RNG y salida al backend. Hay cinco límites conocidos:
+
+- v20 no es determinista entre ejecuciones con la misma semilla. Influyen el orden de tablas de LuaJIT, las direcciones de memoria en el CSG (`HandleOverlaps`, `SortBrushes`) y el planificador Oblige v2 de `factory_setup`. Por eso la paridad se valida por repetición, y en el mapa se acepta hasta un 1 % de linedefs distintas, con sectores iguales como conjunto. El port fija un orden reproducible.
+- Perfil soportado: Doom II, Boom y los módulos activos del perfil de referencia. Activar módulos desactivados (`misc`, `historical_versions`, `debugger`, módulos ZDoom) o usar otros juegos y puertos requiere portar la fusión de módulos de `ob_build_setup` o incrustar sus datos.
+- El cielo generado de BPR002 se registra al preparar la transición (`AddFromBuffer`, `CreateTexture`, `AddAlias`), es decir, a mitad de sesión (véase R03). Solo añade una textura nueva con nombre propio y no recarga recursos.
+- Los logotipos generados (CEMENT1/2/4/5 y planos O_*) se registran una vez por sesión con los colores del primer mapa y sustituyen texturas del IWAD hasta que el proceso termina. Una partida no procedural iniciada después en el mismo proceso los vería. El motor no usa el TITLEPIC ni el INTERPIC generados.
+- Cada mapa tarda entre 5 y 10 s en generarse y bloquea la preparación del mapa. [Evidencias](TESTING.md)
+
 El Combat Director usa las dimensiones del perfil Doom II y verifica dimensiones y clases cargadas durante la publicación. Las sustituciones dinámicas de actores por eventos del nivel requieren validación futura. Los costes de munición, daño y amenaza adyacente son estimaciones. La economía cubre una familia de arma y munición obligatoria, y la activación por retorno depende de que el atajo tenga un umbral libre.
 
 Parte de los estilos de secreto de la FASE 1.2.5 comparten el mismo mecanismo nativo. La existencia de un segundo acceso depende del espacio de la rejilla. El reparto de recompensas queda pendiente. Los corpus cubren nueve perfiles y las pruebas físicas se concentran en la semilla 12345. [TESTING.md](TESTING.md)

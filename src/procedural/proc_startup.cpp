@@ -5,6 +5,8 @@
 #include "m_argv.h"
 #include "filesystem.h"
 #include "texturemanager.h"
+#include "gametexture.h"
+#include "image.h"
 #include "p_setup.h"
 #include "gamedata/g_mapinfo.h"
 #include "gamedata/info.h"
@@ -16,6 +18,7 @@
 #include "serializer.h"
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -35,6 +38,14 @@ FARG(procprogression, "Play", "Generate objectives, keys and secrets", "", "Use 
 FARG(proccombat, "Play", "Generate combat and resource economy", "", "Plan encounters with -procedural.");
 FARG_CUSTOM(obsidian_native, "-obsidian-native", "Play", false, "Use the native Obsidian grammar", "", "Compose architecture with -procedural.");
 FARG(procglobalgrower, "Play", "Use shared global seed growth with -obsidian-native", "", "Grow rooms and links without physical slots.");
+FARG_CUSTOM(obsidian_v20, "-obsidian-v20", "Play", false, "Generate with the native port of Obsidian v20", "",
+    "Doom II/Boom profile, one map per slot, from the embedded v20 data.");
+FARG(obsidianconfig, "Play", "Obsidian v20 options for -obsidian-v20", "",
+    "Semicolon-separated name=value pairs of an Obsidian config, for example theme=hell;size=36.");
+FARG(obsidianparam, "Play", "Obsidian v20 module parameters for -obsidian-v20", "",
+    "Semicolon-separated name=value pairs of PARAM, for example float_size=50;float_mons=1.5.");
+FARG(obsidianres, "Play", "Directory with the Obsidian v20 resources", "obsidian",
+    "Folder holding games/doom/fabs of an Obsidian v20 install (prefab maps).");
 FARG(proccombatprofile, "Play", "Set combat intensity", "1", "0 low, 1 normal, 2 high.");
 FARG(procpopseed, "Play", "Set independent population seed", "0", "Unsigned seed offset for combat actors.");
 FARG(procobjectives, "Play", "Mandatory objective count", "4", "1 to 6, including keys.");
@@ -91,6 +102,8 @@ bool Export = false;
 bool Active = false;
 RoomLayout Layout = RoomLayout::Rectangle;
 LevelOptions Options;
+ObsidianV20Settings V20Settings;
+bool V20GraphicsRegistered = false;
 DirectorOptions Director;
 QuestOptions Quest;
 CombatOptions Combat;
@@ -137,6 +150,13 @@ void ExportWad(const MapDescriptor& descriptor, const WadBytes& bytes)
 {
     const std::filesystem::path folder = "build-procedural-generated";
     std::filesystem::create_directories(folder);
+    if (Layout == RoomLayout::ObsidianV20)
+    {
+        const auto path = folder / ("obsidian-v20-" + descriptor.name + "-" + std::to_string(descriptor.seed) + ".wad");
+        ExportArtifact(path,bytes);
+        Printf("BlooM procedural: exported %s\n", path.generic_string().c_str());
+        return;
+    }
     const bool obsidian = Layout == RoomLayout::Obsidian;
     const bool combat = Layout == RoomLayout::Combat || obsidian;
     const bool quest = Layout == RoomLayout::Quest || combat;
@@ -240,6 +260,110 @@ void ResolveMapResources(const Map& map, const MapDescriptor& descriptor)
         throw std::runtime_error("Missing procedural destination " + descriptor.destination);
 }
 
+// Textures of the loaded TEXTURE1/TEXTURE2 (with the last PNAMES) made of a
+// single patch at the origin, by upper-case patch name.
+std::multimap<std::string, std::string> SinglePatchTextures()
+{
+    std::multimap<std::string, std::string> out;
+    const int pnamesLump = fileSystem.CheckNumForName("PNAMES");
+    if (pnamesLump < 0) return out;
+    const auto pnames = fileSystem.ReadFile(pnamesLump);
+    const size_t pnamesSize = pnames.size();
+    const uint8_t* pn = pnames.bytes();
+    auto i32 = [](const uint8_t* p) { return int32_t(uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24); };
+    auto i16 = [](const uint8_t* p) { return int16_t(uint16_t(p[0]) | uint16_t(p[1]) << 8); };
+    auto name8 = [](const uint8_t* p) {
+        std::string s;
+        for (int k = 0; k < 8 && p[k]; ++k) s += char(toupper(p[k]));
+        return s;
+    };
+    if (pnamesSize < 4) return out;
+    const int32_t patchCount = i32(pn);
+    if (patchCount < 0 || size_t(patchCount) * 8 + 4 > pnamesSize) return out;
+    for (const char* lumpName : {"TEXTURE1", "TEXTURE2"})
+    {
+        const int lump = fileSystem.CheckNumForName(lumpName);
+        if (lump < 0) continue;
+        const auto texdir = fileSystem.ReadFile(lump);
+        const uint8_t* d = texdir.bytes();
+        const size_t size = texdir.size();
+        if (size < 4) continue;
+        const int32_t count = i32(d);
+        if (count < 0 || size_t(count) * 4 + 4 > size) continue;
+        for (int32_t i = 0; i < count; ++i)
+        {
+            const int32_t at = i32(d + 4 + size_t(i) * 4);
+            // maptexture_t: name[8], masked, width, height, columndirectory,
+            // patchcount, then mappatch_t entries (originx, originy, patch, ...)
+            if (at < 0 || size_t(at) + 22 + 10 > size) continue;
+            const uint8_t* tex = d + at;
+            if (i16(tex + 20) != 1 || i16(tex + 22) != 0 || i16(tex + 24) != 0) continue;
+            const int16_t patch = i16(tex + 26);
+            if (patch < 0 || patch >= patchCount) continue;
+            out.emplace(name8(pn + 4 + size_t(patch) * 8), name8(tex));
+        }
+    }
+    return out;
+}
+
+// The patches and flats that Obsidian v20 writes into its WAD (logos of
+// DOOM.make_cool_gfx). A flat becomes a flat texture of that name (a
+// ZDoom-family port also accepts it on walls, as v20 maps use O_BLACK);
+// a patch replaces each wall texture that the loaded TEXTUREx lumps make
+// of that single patch, as the patch lump of the v20 WAD does.
+void RegisterV20Graphics(const std::vector<GeneratedGraphic>& graphics)
+{
+    std::multimap<std::string, std::string> walls;
+    bool wallsRead = false;
+    int replaced = 0, added = 0;
+    for (const auto& g : graphics)
+    {
+        const bool flat = g.section == 'F';
+        std::vector<uint8_t> copy = g.data;
+        const int lump = fileSystem.AddFromBuffer((g.name + ".lmp").c_str(), reinterpret_cast<char*>(copy.data()), int(copy.size()), -1, 0);
+        auto make = [&](ETextureType type) -> FGameTexture* {
+            auto image = FImageSource::GetImage(lump, flat);
+            return image ? MakeGameTexture(CreateImageTexture(image), g.name.c_str(), type) : nullptr;
+        };
+        if (flat)
+        {
+            const auto existing = TexMan.CheckForTexture(g.name.c_str(), ETextureType::Flat);
+            auto texture = make(ETextureType::Flat);
+            if (!texture) continue;
+            if (existing.isValid() && TexMan.GetGameTexture(existing)->GetUseType() == ETextureType::Flat)
+            {
+                TexMan.ReplaceTexture(existing, texture, true);
+                ++replaced;
+            }
+            else
+            {
+                TexMan.AddGameTexture(texture);
+                ++added;
+            }
+            continue;
+        }
+        if (!wallsRead)
+        {
+            walls = SinglePatchTextures();
+            wallsRead = true;
+        }
+        std::string key = g.name;
+        for (auto& ch : key) ch = char(toupper(static_cast<unsigned char>(ch)));
+        const auto range = walls.equal_range(key);
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            const auto id = TexMan.CheckForTexture(it->second.c_str(), ETextureType::Wall);
+            if (!id.isValid()) continue;
+            auto texture = make(ETextureType::Wall);
+            if (!texture) continue;
+            TexMan.ReplaceTexture(id, texture, true);
+            ++replaced;
+        }
+    }
+    if (!graphics.empty())
+        Printf("BlooM Obsidian v20: %zu generated graphics, %d textures replaced, %d added.\n", graphics.size(), replaced, added);
+}
+
 void Publish(const RoomProfile& profile, uint64_t seed)
 {
     // Scope the check to publication, excluding normal level initialization and gameplay.
@@ -248,15 +372,39 @@ void Publish(const RoomProfile& profile, uint64_t seed)
     auto candidate = Provider;
     LevelStats stats{};
     const auto start = std::chrono::steady_clock::now();
-    const auto bytes = candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director,Quest,Catalog,Combat);
+    std::vector<uint8_t> sky;
+    std::vector<GeneratedGraphic> graphics;
+    const std::string skyName = std::string("BLMSKY") + (profile.mapName == MapProvider::First ? "1" : "2");
+    const auto bytes = Layout == RoomLayout::ObsidianV20 ? candidate.PrepareV20(profile, seed, V20Settings, &stats, skyName, &sky, &graphics) :
+        candidate.Prepare(profile, seed, Layout, Options, &stats, ResolveMapResources,Director,Quest,Catalog,Combat);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (before != SimulationRngState())
         throw std::logic_error("Generation changed the simulation RNG state.");
     if (Export) ExportWad(*candidate.Describe(profile.mapName),*bytes);
     Provider = std::move(candidate);
+    if (!sky.empty())
+    {
+        // the generated sky of the Obsidian v20 level, in memory, as a texture of its own
+        const int lump = fileSystem.AddFromBuffer((skyName + ".lmp").c_str(), reinterpret_cast<char*>(sky.data()), int(sky.size()), -1, 0);
+        // a buffer lump has no short name, so the texture is reached through an alias
+        const auto created = TexMan.CreateTexture(lump, ETextureType::Override);
+        if (created.isValid()) TexMan.AddAlias(skyName.c_str(), created);
+        const auto found = TexMan.GetTextureID(skyName.c_str(), ETextureType::Wall, FTextureManager::TEXMAN_Overridable | FTextureManager::TEXMAN_ReturnFirst);
+        if (!created.isValid() || found != created)
+            Printf("BlooM Obsidian v20: the generated sky %s could not be registered; using the default sky.\n", skyName.c_str());
+    }
+    // one set of logos per session: the first level's, as one v20 run writes one set
+    if (!graphics.empty() && !V20GraphicsRegistered)
+    {
+        RegisterV20Graphics(graphics);
+        V20GraphicsRegistered = true;
+    }
     Printf("BlooM procedural: published %s in memory, seed %s, %zu bytes; simulation RNG unchanged.\n",
         profile.mapName.c_str(), std::to_string(seed).c_str(), bytes->size());
     if (Layout == RoomLayout::RootGrammar) Printf("BlooM procedural: native ROOT_L1 grammar.\n");
+    if (Layout == RoomLayout::ObsidianV20)
+        Printf("BlooM Obsidian v20: \"%s\", %d sectors, %d linedefs, %d vertexes, %.2f ms.\n",
+            Provider.Describe(profile.mapName)->title.c_str(), stats.sectors, stats.lines, stats.vertices, ms);
     if (Layout == RoomLayout::Architectural) Printf("BlooM procedural: native architectural grammar.\n");
     if (Layout == RoomLayout::Director)
         Printf("BlooM Director: detour %d, shortcut %d, score %d, valid candidates %d, sightlines %d. View: %d %d. Objective: %d %d\n",
@@ -327,6 +475,22 @@ void ResetSession()
     Provider.Reset();
 }
 
+std::vector<std::string> SessionResourceFiles()
+{
+    std::vector<std::string> files;
+    if (!Args->CheckParm(FArg_procedural) || !Args->CheckParm(FArg_obsidian_v20)) return files;
+    const char* res = Args->CheckValue(FArg_obsidianres);
+    const std::filesystem::path data = std::filesystem::path(res ? res : "obsidian") / "games" / "doom" / "data";
+    // games/doom/resources.lua DOOM.all_done (Doom II): gui.wad_merge_sections
+    for (const char* name : {"doom_falls.wad", "lift_flat.wad", "metal_step.wad", "vine_dude.wad", "logos.wad", "invisible_wall.wad"})
+    {
+        const auto path = data / name;
+        if (std::filesystem::is_regular_file(path)) files.push_back(path.generic_string());
+        else Printf("BlooM Obsidian v20: missing resource %s\n", path.generic_string().c_str());
+    }
+    return files;
+}
+
 bool PrepareSession(const char* iwadAutoname)
 {
     ResetSession();
@@ -351,15 +515,42 @@ bool PrepareSession(const char* iwadAutoname)
         const bool architecture = Args->CheckParm(FArg_procshapes) != 0;
         const bool multisector = Args->CheckParm(FArg_proclevel) != 0;
         const bool obsidian = Args->CheckParm(FArg_obsidian_native) != 0;
+        const bool obsidianV20 = Args->CheckParm(FArg_obsidian_v20) != 0;
         const bool combat = Args->CheckParm(FArg_proccombat) != 0 || obsidian;
         const bool quest = Args->CheckParm(FArg_procprogression) != 0 || combat;
         const bool directed = Args->CheckParm(FArg_procdirector) != 0;
-        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(obsidian) + int(Args->CheckParm(FArg_proccombat) != 0) +
+        if (int(rootGrammar) + int(architecture) + int(multisector) + int(directed) + int(obsidian) + int(obsidianV20) + int(Args->CheckParm(FArg_proccombat) != 0) +
             int(Args->CheckParm(FArg_procprogression) != 0) > 1)
             throw std::runtime_error("Choose one procedural layout.");
         Layout = obsidian ? RoomLayout::Obsidian : combat ? RoomLayout::Combat : quest ? RoomLayout::Quest : directed ? RoomLayout::Director : multisector ? RoomLayout::Multisector : architecture ? RoomLayout::Architectural :
             rootGrammar ? RoomLayout::RootGrammar : RoomLayout::Rectangle;
         Options = {};
+        V20Settings = {};
+        if (obsidianV20)
+        {
+            Layout = RoomLayout::ObsidianV20;
+            const char* res = Args->CheckValue(FArg_obsidianres);
+            V20Settings.resources = res ? res : "obsidian";
+            if (!std::filesystem::is_directory(std::filesystem::path(V20Settings.resources) / "games" / "doom" / "fabs"))
+                throw std::runtime_error("-obsidian-v20 needs the Obsidian v20 resources (games/doom/fabs) in " + V20Settings.resources);
+            auto readPairs = [](const char* value, const char* option, std::vector<std::pair<std::string, std::string>>& out)
+            {
+                if (!value) return;
+                std::string_view text(value);
+                while (!text.empty())
+                {
+                    const auto end = text.find(';');
+                    const auto item = text.substr(0, end);
+                    const auto eq = item.find('=');
+                    if (eq == std::string_view::npos || eq == 0) throw std::runtime_error(std::string(option) + " expects name=value pairs.");
+                    out.emplace_back(std::string(item.substr(0, eq)), std::string(item.substr(eq + 1)));
+                    if (end == std::string_view::npos) break;
+                    text.remove_prefix(end + 1);
+                }
+            };
+            readPairs(Args->CheckValue(FArg_obsidianconfig), "-obsidianconfig", V20Settings.config);
+            readPairs(Args->CheckValue(FArg_obsidianparam), "-obsidianparam", V20Settings.param);
+        }
         if (Args->CheckParm(FArg_procglobalgrower) && !obsidian)
             throw std::runtime_error("-procglobalgrower requires -obsidian-native.");
         Options.obsidianGlobal = obsidian && Args->CheckParm(FArg_procglobalgrower);

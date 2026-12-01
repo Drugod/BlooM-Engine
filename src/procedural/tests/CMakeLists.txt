@@ -13,7 +13,28 @@ add_executable(obsidian_v20_tests obsidian_v20_tests.cpp
     ../obsidian/seed.cpp ../obsidian/grammar.cpp ../obsidian/grammar_catalog.cpp
     ../obsidian/growth_state.cpp ../obsidian/stair_prefabs.cpp
     ../obsidian/csg_overlap.cpp ../obsidian/csg_reach.cpp ../obsidian/doom_sector.cpp
-    ../obsidian/v20_data.cpp)
+    ../obsidian/v20_data.cpp ../obsidian/v20_util.cpp ../obsidian/v20_level.cpp ../obsidian/v20_luastr.cpp ../obsidian/v20_naming.cpp ../obsidian/v20_episode.cpp ../obsidian/v20_prepare.cpp ../obsidian/v20_title.cpp ../obsidian/v20_sky.cpp ../obsidian/v20_gfx.cpp ../obsidian/v20_factory.cpp ../obsidian/v20_generate.cpp
+    ../obsidian/v20_replay.cpp ../obsidian/v20_obsidian.cpp ../obsidian/v20_grower.cpp ../obsidian/v20_seed.cpp ../obsidian/v20_prefab.cpp
+    ../obsidian/v20_grower_pass.cpp ../obsidian/v20_grower_rooms.cpp
+    ../obsidian/v20_grower_all.cpp ../obsidian/v20_area.cpp ../obsidian/v20_area_junctions.cpp
+    ../obsidian/v20_connect.cpp ../obsidian/v20_area_chunks.cpp
+    ../obsidian/v20_quest.cpp ../obsidian/v20_level_build.cpp
+    ../obsidian/v20_quest_major.cpp ../obsidian/v20_quest_order.cpp
+    ../obsidian/v20_quest_zones.cpp ../obsidian/v20_quest_themes.cpp
+    ../obsidian/v20_quest_items.cpp ../obsidian/v20_monster_pacing.cpp
+    ../obsidian/v20_room_build.cpp ../obsidian/v20_layout.cpp
+    ../obsidian/v20_layout_lighting.cpp ../obsidian/v20_layout_traps.cpp
+    ../obsidian/v20_layout_decor.cpp ../obsidian/v20_room_doors.cpp
+    ../obsidian/v20_room_heights.cpp ../obsidian/v20_cave.cpp
+    ../obsidian/v20_grid.cpp ../obsidian/v20_trans.cpp ../obsidian/v20_room_sky.cpp ../obsidian/v20_cave_build.cpp ../obsidian/v20_scenic.cpp ../obsidian/v20_room_border.cpp
+    ../obsidian/v20_layout_corners.cpp ../obsidian/v20_render.cpp
+    ../obsidian/v20_wadfab.cpp ../obsidian/ajpoly/aj_map.cc ../obsidian/ajpoly/aj_poly.cc
+    ../obsidian/ajpoly/aj_util.cc ../obsidian/ajpoly/aj_wad.cc
+    ../obsidian/v20_brush.cpp ../obsidian/v20_fabricate.cpp ../obsidian/v20_render_chunk.cpp
+    ../obsidian/csg/csg_main.cpp ../obsidian/csg/csg_spots.cpp
+    ../obsidian/csg/csg_bsp.cpp ../obsidian/csg/csg_shade.cpp ../obsidian/csg/csg_doom.cpp ../obsidian/csg/doom_output.cpp
+    ../obsidian/v20_render_area.cpp ../obsidian/v20_render_spots.cpp
+    ../obsidian/v20_player.cpp ../obsidian/v20_monster_fill.cpp ../obsidian/v20_fight.cpp ../obsidian/v20_items.cpp)
 add_test(NAME obsidian_v20_primitives COMMAND obsidian_v20_tests)
 
 set(OBSIDIAN_V20_SOURCE "" CACHE PATH "Optional pinned Obsidian source for test-only RNG comparison")
