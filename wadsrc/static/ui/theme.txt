@@ -1,23 +1,24 @@
-// currently I match the fallbacks in themedata.cpp
+// UZBloom: colours of the logo (black #000000, grey #808080, red #fa0101).
+// The accent also colours the progress bar of the start and loading screens.
 
-accent #237887
+accent #fa0101
 anchor Center
 scale Contain
 
 [light]
 
-main   #f1eee2 #000000
-header #f5f4ef #000000
-button #efe8cd #000000
-hover  #a4c2e9 #000000
-click  #7ca2e9 #000000
-border #586e75 #bdb8a7
+main   #f2f2f2 #000000
+header #ffffff #000000
+button #dcdcdc #000000
+hover  #ff8a8a #000000
+click  #fa0101 #ffffff
+border #808080 #c0c0c0
 
 [dark]
 
-main   #002033 #ffffff
-header #001017 #ffffff
-button #003747 #ffffff
-hover  #a4c2e9 #000000
-click  #7ca2e9 #000000
-border #536078 #2b3e5b
+main   #101010 #ffffff
+header #000000 #ffffff
+button #2a2a2a #ffffff
+hover  #fa0101 #ffffff
+click  #a00000 #ffffff
+border #808080 #3c3c3c

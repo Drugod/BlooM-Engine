@@ -1017,6 +1017,17 @@ La batería `smoke_uzbloom_campaign.ps1` repetida con este ejecutable pasó 7/7 
 
 Límites de estas pruebas: la elección en el menú se verificó con capturas y con `openmenu`; el recorrido completo con teclado (elegir dificultad y empezar) no está automatizado. Los portales del hub se probaron con `changemap`, no recorriéndolos. Hubo cierres intermitentes al arrancar con 0xC0000409 y sin ninguna salida: uno en una ejecución de la batería con `uzbloom.exe` (la repetición pasó completa) y dos con el ejecutable de la FASE 1.2.9 (uno de ellos en 12 arranques seguidos; `uzbloom.exe` pasó 12 de 12). Véase [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
+### Identidad visual (logotipo, icono y colores)
+
+`python branding/uzbloom/make_assets.py` (Pillow 12.3.0, Python 3.14.7) genera `graphics/bootlogo.png` (680×380), `ui/banner-dark.png` y `ui/banner-light.png` (500×200), `src/win32/icon1.ico` (16 a 256 px, 10 tamaños), `zdoom.icns`, `zdoom.xpm` y el SVG de freedesktop desde `branding/uzbloom/uzbloom-logo-source.png`, copia sin capas de `gfx/uzbloom_logo2.psd` (la diferencia con la imagen entregada es ruido de compresión: media < 0,2 por canal). `ui/theme.txt` usa el negro, el gris (`#808080`) y el rojo (`#fa0101`) del logotipo; la barra de la pantalla de carga procedural toma el acento del tema (`Theme::getAccent`).
+
+Comprobaciones con `uzbloom.exe` compilado tras el cambio (`build-bloom-phase124a`, `RelWithDebInfo`), en la copia `build-runtime-phase1.3-uzbloom-test`:
+
+- Captura de la ventana durante `-procgame 1 -seed 4242`: logotipo nuevo, barra roja, texto «Generating procedural map 1 of 7 - growing the layout» e icono nuevo en la barra de título.
+- Captura del lanzador con `-showlauncher`: cabecera negra con el banner nuevo y controles en negro y gris. El banner se ve escalado con la escala de pantalla del equipo de pruebas.
+- `smoke_uzbloom_campaign.ps1 -Seed 4242 -RuntimeDirectory build-runtime-phase1.3-uzbloom-test`: 7/7 con código 0; misma posición tras cargar (-1080, -512, 8).
+- No verificado: tema claro del lanzador en ejecución (solo vista previa del banner sobre blanco), iconos de macOS y Linux en sus sistemas.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

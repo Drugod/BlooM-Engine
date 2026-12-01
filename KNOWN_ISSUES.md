@@ -39,10 +39,10 @@ FASE 1.3 (`PROCINFO`, UZBloom). Límites conocidos:
 - Los textos del menú vienen de `PROCINFO`; los del `PROCINFO` del motor están en inglés y no hay entradas en `LANGUAGE`.
 - La intermisión de un jugador de UZDoom solo avanza con teclas; las pruebas automáticas usan `intermission = false`.
 - El texto de estado añadido a la pantalla de arranque genérica (`FGenericStartScreen::LoadingStatus`, «Loading graphics», «Init game engine»…) no se ha verificado visualmente: el arranque dura unos 2 s y Windows no muestra la ventana hasta el final.
-- El logotipo de la pantalla de carga es `BOOTLOGO` (el de UZDoom) hasta que se sustituya por el de UZBloom.
+- El logotipo, el icono y el tema del lanzador son ya los de UZBloom. Los banners del lanzador miden 500×200 (como los de UZDoom, el tamaño fija la altura de la cabecera) y se ven escalados en pantallas con más de 100 % de escala. El icono freedesktop es un SVG con una imagen PNG incrustada, no un vectorial. `credits/UZDoom Logo.txt` se conserva porque `branding/` sigue incluyendo los recursos de UZDoom.
 - Cierre intermitente al arrancar con 0xC0000409 y sin salida en consola, observado también con el ejecutable de la FASE 1.2.9 (tres veces en unas 40 ejecuciones de esta fase). No se ha encontrado la causa; no está relacionado con `PROCINFO`, porque ocurre antes de cualquier salida del motor.
 - El parámetro de CMake `ZDOOM_EXE_NAME` es de tipo `FILEPATH`: pasarlo como `-DZDOOM_EXE_NAME=uzbloom` lo convierte en una ruta absoluta y rompe el enlazado; hay que usar `-DZDOOM_EXE_NAME:STRING=uzbloom`. Una configuración nueva usa ya `uzbloom` por defecto.
-- `README.md` empieza con una presentación de UZBloom y conserva después el texto de UZDoom. Los metadatos de Linux (`src/posix/freedesktop`), los flujos de GitHub, el icono y la marca siguen siendo los de UZDoom.
+- `README.md` empieza con una presentación de UZBloom y conserva después el texto de UZDoom. Los metadatos de Linux (`src/posix/freedesktop`, salvo el icono) y los flujos de GitHub siguen siendo los de UZDoom. Las notas de versión del lanzador muestran el historial de UZDoom con el nombre del motor sustituido.
 
 El Combat Director usa las dimensiones del perfil Doom II y verifica dimensiones y clases cargadas durante la publicación. Las sustituciones dinámicas de actores por eventos del nivel requieren validación futura. Los costes de munición, daño y amenaza adyacente son estimaciones. La economía cubre una familia de arma y munición obligatoria, y la activación por retorno depende de que el atajo tenga un umbral libre.
 

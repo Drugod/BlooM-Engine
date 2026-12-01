@@ -25,6 +25,7 @@
 #include "obsidian/v20_generate.h"
 #include "v_text.h"
 #include "version.h"
+#include "widgets/themedata.h"
 #include "vm.h"
 
 #include <algorithm>
@@ -311,7 +312,7 @@ private:
 		const int bx = int(ox + 440 * scale), by = int(oy + 930 * scale);
 		const int bw = int(400 * scale), bh = std::max(2, int(8 * scale));
 		ClearRect(twod, bx, by, bx + bw, by + bh, -1, 0xff202020);
-		if (fraction > 0) ClearRect(twod, bx, by, bx + int(bw * fraction), by + bh, -1, accent);
+		if (fraction > 0) ClearRect(twod, bx, by, bx + int(bw * fraction), by + bh, -1, Accent());
 		if (FFont* font = NewSmallFont ? NewSmallFont : SmallFont)
 		{
 			const double ts = std::max(1.0, std::floor(scale * 2));
@@ -324,8 +325,12 @@ private:
 		twod->OnFrameDone();
 	}
 
-	// the accent color of the start screen's progress bar
-	static constexpr uint32_t accent = 0xff2a7f8f;
+	// the accent color of the start screen's progress bar (ui/theme.txt)
+	static uint32_t Accent()
+	{
+		const uint32_t argb = Theme::getAccent().toBgra8() | 0xff000000;
+		return (argb & 0xffffff) ? argb : 0xfffa0101;
+	}
 	bool open = false;
 	double fraction = 0;
 	uint64_t last = 0;
