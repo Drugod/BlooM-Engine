@@ -45,6 +45,8 @@ struct GenerateOptions
 	// UZBloom: generation profile. Disabled: Obsidian Classic (v20 as is);
 	// enabled: UZBloom Advanced, with the level design director
 	DirectorOptions director;
+	// UZBloom Advanced: attempt of the level (see GenerateAccepted)
+	int attempt = 0;
 };
 
 // UZBloom: stages of a generation, in order (GenerateOptions::progress)
@@ -85,6 +87,14 @@ struct GeneratedGame
 
 // data: a Store whose roots are the globals at the start of Level_make_all
 // (export_obsidian_v20_data.ps1 -Stage build -EntryAt make_all).
+// UZBloom Advanced: Generate and evaluate the level. With budget > 1 a level
+// that fails the mandatory checks is built again from the next attempt's
+// stream (an experiment of FASE 1.4.5); the game uses one attempt: the first
+// map is played, its checks are only reported (decision of 2026-12-02: the
+// retries made loading up to a minute long)
+// (generation changes the data tables it uses: makeData gives a fresh copy
+// for each attempt)
+GeneratedGame GenerateAccepted(const std::function<std::unique_ptr<Store>()>& makeData, const GenerateOptions& options, int budget = 1);
 GeneratedGame Generate(const Store& data, const GenerateOptions& options);
 
 // The map lumps of a prebuilt level: from the marker mapName in the WAD at

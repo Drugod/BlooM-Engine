@@ -115,3 +115,30 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - Integración: `profile` y `director` en `PROCINFO`, `-procprofile`, receta del director en el digest de las partidas guardadas. El perfil por defecto sigue siendo `classic`.
 - El analizador de navegación necesitó varias iteraciones: los mapas de v20 usan especiales generalizados de Boom, ascensores que suben, escaleras construidas por interruptor y pendientes; las familias de especiales se toman de `xlat/base.txt`.
 - Corpus de 12 mapas: 18 cierres verificados (10 bucles, 2 con llave, 6 caídas) y 0 fallos; clásico 47/47 y md5 iguales. Pendientes 1.4.2–1.4.5. No se realizaron commits.
+
+## 2026-12-01 — FASE 1.4 completada (1.4.1–1.4.5)
+
+- 1.4.1: 12 patrones combinables (principal y secundario) con comprobación estructural y hasta 3 reintentos deterministas cuando el patrón de la semilla no se realiza; atajos desbloqueables también entre habitaciones separadas por una cerradura de quest, con bucle con llave como alternativa si falta armario para el interruptor. Umbrales ajustados con el corpus: puerta hasta 16 de desnivel, escalones de 17 a 96, caída de más de 48.
+- 1.4.2: reglas de Romero configurables en `v20_director_design.cpp` (techos por compresión y expansión, contraste de luz y luz sobre metas, vistas hacia exteriores, más secretos con pista en la puerta, reutilización), escritas en los campos que v20 ya lee.
+- 1.4.3: landmarks (hub y salas centrales bien conectadas) con monumento del mayor prefab `decor` de v20 que cabe; anticipación verificada con rayos sobre el mapa final.
+- 1.4.4: roles de ritmo por habitación sobre la presión de monstruos de v20, recompensas de salud, armarios trampa al regresar y en la arena, con los disparadores de `Layout_add_traps`.
+- 1.4.5: `v20_director_eval.cpp` (restricciones obligatorias y 13 criterios ponderados con evidencia) y `v20_director_nav.h` (regiones conexas en lugar de sectores, porque el backend CSG fusiona sectores alejados; progresión por etapas de llaves e interruptores; visión). Corpus de 18 mapas por perfil: calidad media 57,8 frente a 25,6; 26 cierres verificados y 1 fallo; clásico 47/47 y md5 iguales; determinismo y guardar/cargar comprobados en el motor; PWAD y plantas para UDB; capturas en el juego.
+- Receta del director 2 (las partidas de la receta 1 se rechazan). Partidas completas sin trucos y evaluación visual: pendientes del responsable. No se realizaron commits.
+
+## 2026-12-01/02 — FASE 1.4.5, segunda iteración y decisión del responsable
+
+- **Criterios:** el responsable fijó criterios de aceptación (progresión validada al 100 %, sin bloqueos, patrón ≥ 95 %, landmarks mejores que el clásico, transformaciones verificables, determinismo, paridad, 1.024 semillas, Ultimate Doom Builder, partidas sin trucos) y restricciones sobre cómo cumplirlos.
+- **Implementado:**
+  - aceptación con reintentos deterministas;
+  - verificador ampliado (regiones exactas por contornos, ranuras estrechas, grietas, pedestales, nichos, líneas de disparo, rangos de puertas de Boom corregidos, sector de un punto por la línea más cercana, caja local de los cierres, visión de ventanas);
+  - barandillas en fosos sin salida;
+  - patrones con alternativas;
+  - transformaciones con objetivo y verificación;
+  - landmarks con grandes ventanas;
+  - jugador automático con controles reales.
+- **Prueba masiva de 1.024 semillas:** 100 % de mapas aceptados que cumplen las restricciones y el patrón, con 2,12 intentos de media.
+- **Pendientes:**
+  - los landmarks no superaban al clásico;
+  - el jugador automático no terminó ningún mapa.
+- **Evaluación del responsable:** con dos mapas jugados sin trucos, son jugables y terminables, pero no percibió la circularidad ni diferencias con el sistema anterior, y la carga de hasta un minuto es inadmisible.
+- **Decisión (2026-12-02):** sin reintentos en el juego; el perfil avanzado queda opcional, solo por `PROCINFO` o `-procprofile`, y el clásico sigue por defecto. Con un intento, la carga es igual que la del clásico (5–8 s). No se realizaron commits.

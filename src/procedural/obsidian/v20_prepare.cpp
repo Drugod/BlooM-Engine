@@ -1208,7 +1208,9 @@ void Level_make_all(Context& c)
 			if (c.buildLevel > 0)
 			{
 				if (!(LEV["id"].IsNumber() && LEV["id"].AsNumber() == c.buildLevel)) continue;
-				c.random.Reseed(EpisodeLevelSeed(c.seed, c.buildLevel));
+				// UZBloom Advanced: attempt k > 0 of a rejected map uses another
+				// stream (attempt 0 is the stream of v20's episode extension)
+				c.random.Reseed(EpisodeLevelSeed(c.seed, c.buildLevel) ^ (c.attempt > 0 ? EpisodeLevelSeed(0xA77E3B7ull, c.attempt) : 0));
 			}
 			T(LEV)->Set("allowances", c.New());
 

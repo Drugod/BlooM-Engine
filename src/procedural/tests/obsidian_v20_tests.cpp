@@ -1729,15 +1729,28 @@ int GenerateNative(const char* dataPath, const char* seedText, const char* outPa
 			{
 				const std::string key = item.substr(0, eq), value = item.substr(eq + 1);
 				if (key == "pattern") options.director.pattern = value;
-				else if (key == "circularity") options.director.circularity = std::atof(value.c_str());
-				else if (key == "shortcuts") options.director.shortcuts = std::atof(value.c_str());
-				else if (key == "vertical") options.director.vertical = std::atof(value.c_str());
-				else if (key == "anticipation") options.director.anticipation = std::atof(value.c_str());
+				else if (key == "pattern2") options.director.pattern2 = value;
+				else if (!V20::DirectorSetOption(options.director, key, std::atof(value.c_str())))
+					std::cerr << "unknown director option " << key << "\n";
 			}
 			start = end + 1;
 		}
 	}
-	const auto game = V20::Generate(data, options);
+	const std::string path(dataPath);
+	bool firstUse = true;
+	const auto game = V20::GenerateAccepted(
+		[&]() -> std::unique_ptr<V20::Store> {
+			// the first attempt reads the data as plain Generate did; later
+			// attempts need a fresh copy (generation changes the tables)
+			if (firstUse && path != "embedded" && loaded)
+			{
+				firstUse = false;
+				return std::move(loaded);
+			}
+			firstUse = false;
+			return path == "embedded" ? V20::Store::DoomMakeAllCopy() : V20::Store::Parse(ReadFile(path.c_str()));
+		},
+		options);
 	for (const auto& level : game.levels)
 		if (level.director) std::cout << level.director->Text();
 

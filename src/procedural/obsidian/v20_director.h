@@ -142,6 +142,10 @@ struct DirectorEval
 	int routeRooms = 0, routeConns = 0, cyclomatic = 0, multiEntryRooms = 0;
 	// pacing
 	int pacingRooms = 0, pacingChanges = 0, peaksAtGoals = 0;
+	// transformations seen on the map: mechanisms first usable in a later
+	// stage that move something next to a region visited earlier
+	int transformations = 0;
+	int directorEncounters = 0, directorEncountersVerified = 0;
 	double quality = 0;
 	std::vector<DirectorCriterion> criteria;
 	double millis = 0;
@@ -159,10 +163,19 @@ struct DirectorReport
 	// design rules (1.4.2-1.4.4)
 	int roleChanges = 0, lightChanges = 0, heightIntents = 0, monuments = 0;
 	int returnEncounters = 0, arenaEncounters = 0, secretHints = 0, rewardRooms = 0;
+	int pitGuards = 0, pitRegions = 0; // railings put on dead-end pits
+	int landmarkWindows = 0;		   // large windows onto the landmarks
+	int wayBackEncounters = 0, transformTarget = 0; // encounters on the way back, target of the intensity
+	std::vector<int> encounterTags; // trigger tags of the director's encounters
 	std::string secretStyle;
 	std::string landmarkNames;
 	std::vector<DirectorRoom> roomInfo;
 	DirectorEval eval;
+	// acceptance (GenerateAccepted): the attempt that was kept, and why the
+	// earlier attempts were rejected
+	bool accepted = false;
+	int attempt = 0;
+	std::vector<std::string> rejections;
 	int rooms = 0, eligibleRooms = 0, candidatePairs = 0, planned = 0;
 	int bridges = 0, bridgeCandidates = 0; // floor extensions after the Grower
 	int loops = 0, keyed = 0, shortcuts = 0, drops = 0, windows = 0, walls = 0;
@@ -195,12 +208,18 @@ struct DirectorState
 	double Unit() { return double(Next() >> 11) * (1.0 / 9007199254740992.0); }
 };
 
+// the mandatory constraints of a finished level (why: the failed ones)
+bool DirectorAccepts(const DirectorReport& rep, std::string& why);
+
+// sets a numeric option (0..1) by its PROCINFO name; false when unknown
+bool DirectorSetOption(DirectorOptions& o, const std::string& key, double value);
+
 void Director_begin_level(Context& c, Table* LEVEL);
 void Director_after_grower(Context& c, Table* LEVEL, Table* SEEDS);
 void Director_after_quests(Context& c, Table* LEVEL, Table* SEEDS);
 void Director_after_heights(Context& c, Table* LEVEL, Table* SEEDS);
 void Director_after_borders(Context& c, Table* LEVEL, Table* SEEDS);
-void Director_verify(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map);
+void Director_verify(Context& c, Table* LEVEL, Csg::Doom::MapOutput& map);
 
 // v20_director_design.cpp
 void Director_choose_landmarks(Context& c, Table* LEVEL);
@@ -211,4 +230,8 @@ void Director_after_decorate(Context& c, Table* LEVEL, Table* SEEDS);
 
 // v20_director_eval.cpp: the evaluation of the finished map
 void Director_evaluate(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map, DirectorReport& rep);
+// railings on the edges of dead-end pits (v20 liquid moats and pits the
+// player cannot leave): lines into a region from which neither the start
+// nor the exit can be reached become impassable, with a bars texture
+int Director_guard_pits(Context& c, Csg::Doom::MapOutput& map, DirectorReport& rep);
 }

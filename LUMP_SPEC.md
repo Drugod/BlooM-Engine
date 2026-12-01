@@ -64,7 +64,24 @@ Valores por defecto de un episodio: nombre «Episode N», 7 mapas, prefijo `PEnM
 
 - `profile = "classic"` (por defecto): el port de Obsidian v20 sin cambios. Un `PROCINFO` sin `profile` sigue generando los mismos mapas y conserva el digest de sus partidas guardadas.
 - `profile = "advanced"`: UZBloom Advanced Level Design Director sobre el mismo port (véase [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md)). Se puede fijar en `procedural` o por episodio.
-- `director "nombre" = valor` en `defaults` o en un episodio. Opciones: `circularity`, `shortcuts`, `vertical` y `anticipation`, números de 0 a 1 (por defecto 0,6; 0,5; 0,5; 0,5), y `pattern` (`main_loop`, `hub`, `figure_eight`, `nested`, `spiral`, `parallel` o `vertical_return`; sin él, el patrón se elige por mapa a partir de la semilla). Un nombre desconocido o un valor no numérico produce un error de generación.
+- `director "nombre" = valor` en `defaults` o en un episodio. Intensidades de 0 a 1 (valores fuera del rango se recortan):
+
+  | Opción | Por defecto | Controla |
+  |---|---|---|
+  | `circularity` | 0,6 | número de cierres planificados por mapa |
+  | `reuse` | 0,5 | preferencia por volver a habitaciones tempranas, al hub y a los landmarks |
+  | `shortcuts` | 0,5 | atajos desbloqueables y retornos desde zonas tardías |
+  | `vertical` | 0,5 | retornos desde otra altura (caídas, escalones) |
+  | `anticipation` | 0,5 | vistas: ventanas en lugar de cierres no realizables, hacia exteriores y metas |
+  | `landmarks` | 0,5 | landmarks (1, o 2 desde 0,7) con monumento, techo alto y luz |
+  | `spatial_contrast` | 0,5 | compresión y expansión de techos |
+  | `light_contrast` | 0,5 | alternancia de luz entre habitaciones |
+  | `secrets` | 0,5 | número de secretos (estilo de v20) y pistas en sus puertas |
+  | `transformations` | 0,5 | encuentros al regresar y en la arena |
+  | `pacing` | 0,5 | roles de ritmo de las habitaciones (presión de monstruos, recompensas) |
+  | `romero` | 1 | escala común de las reglas de Romero (contraste espacial y lumínico, secretos) |
+
+  Además, `pattern` y `pattern2` fijan el patrón principal y el secundario (`main_loop`, `hub`, `hub_web`, `figure_eight`, `nested`, `spiral`, `parallel`, `vertical_return`, `visible_goal`, `shortcut_route`, `perspectives` o `arena`); sin ellos se eligen por mapa a partir de la semilla. Un nombre desconocido o un valor no numérico produce un error de generación. Un mod existente no necesita ninguna de estas opciones.
 - `-procprofile classic|advanced` sustituye el perfil de todos los episodios del `PROCINFO` cargado, para pruebas.
 
 ### Mapas y MAPINFO
@@ -100,7 +117,7 @@ Desde ACS: `ScriptCall("UZBloomProc", "EpisodeDone", 1)`. El cierre de portales 
 
 ### Guardado
 
-Las partidas procedurales se pueden guardar. La partida guardada incluye la semilla, un resumen (digest) de `PROCINFO`, la versión de la campaña y los episodios completados. Al cargar, el motor regenera el mapa de la partida guardada antes de aplicar su estado. Se rechaza la carga si `PROCINFO` o la versión de la campaña han cambiado. El digest incluye el perfil y las opciones del director cuando existen y, si algún episodio usa el perfil avanzado, la versión de la receta del director (`DirectorRecipe`, hoy 1): otra receta generaría otros mapas con la misma semilla, así que la partida se rechaza en lugar de cargarse en un mapa distinto.
+Las partidas procedurales se pueden guardar. La partida guardada incluye la semilla, un resumen (digest) de `PROCINFO`, la versión de la campaña y los episodios completados. Al cargar, el motor regenera el mapa de la partida guardada antes de aplicar su estado. Se rechaza la carga si `PROCINFO` o la versión de la campaña han cambiado. El digest incluye el perfil y las opciones del director cuando existen y, si algún episodio usa el perfil avanzado, la versión de la receta del director (`DirectorRecipe`, hoy 2: la 1 era la primera entrega de 1.4.1): otra receta generaría otros mapas con la misma semilla, así que la partida se rechaza en lugar de cargarse en un mapa distinto.
 
 ## Separación de responsabilidades
 

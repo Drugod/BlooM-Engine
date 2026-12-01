@@ -18,7 +18,7 @@ add_executable(obsidian_v20_tests obsidian_v20_tests.cpp ../proc_info.cpp
     ../obsidian/v20_grower_pass.cpp ../obsidian/v20_grower_rooms.cpp
     ../obsidian/v20_grower_all.cpp ../obsidian/v20_area.cpp ../obsidian/v20_area_junctions.cpp
     ../obsidian/v20_connect.cpp ../obsidian/v20_area_chunks.cpp
-    ../obsidian/v20_quest.cpp ../obsidian/v20_level_build.cpp ../obsidian/v20_director.cpp
+    ../obsidian/v20_quest.cpp ../obsidian/v20_level_build.cpp ../obsidian/v20_director.cpp ../obsidian/v20_director_design.cpp ../obsidian/v20_director_eval.cpp
     ../obsidian/v20_quest_major.cpp ../obsidian/v20_quest_order.cpp
     ../obsidian/v20_quest_zones.cpp ../obsidian/v20_quest_themes.cpp
     ../obsidian/v20_quest_items.cpp ../obsidian/v20_monster_pacing.cpp

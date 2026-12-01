@@ -43,6 +43,40 @@ namespace BloomProc::Obsidian::V20
 {
 using namespace Lua;
 
+bool DirectorAccepts(const DirectorReport& rep, std::string& why)
+{
+	const DirectorEval& e = rep.eval;
+	auto fail = [&](const std::string& w) { why += (why.empty() ? "" : ", ") + w; };
+	if (!e.geometryValid) fail("geometry");
+	if (!e.progression) fail("progression not proven");
+	if (!e.objectives) fail("objectives not all reached");
+	if (e.progression && (e.strandedFailures > 0 || e.strandedChecked < e.strandedRegions))
+		fail(e.strandedFailures > 0 ? "stranding region" : "stranding not fully checked");
+	if (rep.verifyFailures > 0) fail("director connection not verified");
+	if (!rep.patternRealized) fail("pattern " + rep.pattern + " not built on the map");
+	return why.empty();
+}
+
+bool DirectorSetOption(DirectorOptions& o, const std::string& key, double v)
+{
+	double* f = key == "circularity"		  ? &o.circularity
+				: key == "shortcuts"		  ? &o.shortcuts
+				: key == "vertical"			  ? &o.vertical
+				: key == "anticipation"		  ? &o.anticipation
+				: key == "reuse"			  ? &o.reuse
+				: key == "landmarks"		  ? &o.landmarks
+				: key == "spatial_contrast"	  ? &o.spatial_contrast
+				: key == "light_contrast"	  ? &o.light_contrast
+				: key == "secrets"			  ? &o.secrets
+				: key == "transformations"	  ? &o.transformations
+				: key == "pacing"			  ? &o.pacing
+				: key == "romero"			  ? &o.romero
+											  : nullptr;
+	if (!f) return false;
+	*f = std::clamp(v, 0.0, 1.0);
+	return true;
+}
+
 uint64_t DirectorState::Next()
 {
 	uint64_t z = (rng += 0x9E3779B97F4A7C15ull);
@@ -57,6 +91,11 @@ constexpr double MaxStep = 24;		 // Doom: highest step a player climbs
 constexpr double DoorHeadroom = 112; // free height a door prefab needs
 constexpr double WindowHeadroom = 128;
 constexpr double MaxStepsRise = 96; // edge steps: at most 4 steps of 24 within 64 units
+// door prefabs add their own lips: a doorway over more than 16 units was
+// found one-way on the map (corpus of 1.4.5), so larger steps get stairs
+constexpr double MaxDoorStep = 16;
+// shallow drops look like a missing step: a drop needs a real height
+constexpr double MinDrop = 40;
 
 Table* TT(const Value& v) { return v.IsTable() ? v.AsTable() : nullptr; }
 
@@ -119,6 +158,7 @@ struct Pair
 	std::string relation;	  // same_locks, one_lock, shortcut, other_locks
 	Table* lock = nullptr;	  // one_lock: the quest lock between them
 	Table* late = nullptr;	  // shortcut: the room behind more locks
+	Table* fallback = nullptr; // shortcut made from one quest lock: that lock
 	double score = 0;
 };
 
@@ -282,8 +322,16 @@ bool PatternHolds(const std::string& pat, const std::vector<RouteInfo>& routes, 
 	}
 	if (pat == "shortcut_route")
 	{
+		// a barred passage opened from the later side, or a one-way drop from
+		// the side behind more locks back to the earlier area (a drop is only
+		// built in that direction)
 		for (const auto* r : rs)
-			if (r->mode.empty() ? r->relation == "shortcut" : r->mode == "shortcut") { say("an unlockable shortcut"); return true; }
+			if (r->mode.empty() ? r->relation == "shortcut" || r->relation == "one_lock" || r->relation == "other_locks"
+								: r->mode == "shortcut" || (r->mode == "drop" && r->relation != "same_locks"))
+			{
+				say(r->mode == "drop" ? "a drop back to the earlier area" : "an unlockable shortcut");
+				return true;
+			}
 		return false;
 	}
 	if (pat == "perspectives")
@@ -336,6 +384,34 @@ std::string DirectorReport::Text() const
 					  cy.verified ? ", verified" : "", cy.evidence.empty() ? "" : (" (" + cy.evidence + ")").c_str());
 		out << line;
 	}
+	if (!pattern.empty() && pattern.find("classic") == std::string::npos)
+	{
+		out << "  pattern " << pattern << (patternRealized ? " built" : " not built") << (pattern2.empty() ? "" : ", second pattern " + pattern2 + (pattern2Realized ? " built" : " not built"))
+			<< " (" << patternAttempts << " attempt" << (patternAttempts == 1 ? "" : "s") << "; " << patternEvidence << ")\n";
+		out << "  design: landmarks [" << landmarkNames << "], monuments " << monuments << "; room roles changed " << roleChanges << ", rewards " << rewardRooms
+			<< "; ceiling intents " << heightIntents << ", light changes " << lightChanges << "; return encounters " << returnEncounters << ", arena encounters "
+			<< arenaEncounters << "; secrets style " << (secretStyle.empty() ? "v20" : secretStyle) << ", secret hints " << secretHints << "; way-back encounters " << wayBackEncounters << " (target of transformations " << transformTarget << ")" << "; landmark windows " << landmarkWindows << "; railings on " << pitRegions
+			<< " dead-end pits (" << pitGuards << " lines)\n";
+	}
+	if (accepted || !rejections.empty())
+	{
+		out << "  mandatory checks: " << (accepted ? "passed" : "FAILED") << " (attempt " << attempt << ")";
+		for (const auto& r : rejections) out << "; failed " << r;
+		out << "\n";
+	}
+	out << eval.Text();
+	if (!roomInfo.empty())
+	{
+		out << "  rooms along the progression (role/pressure/light/height, monsters, mean light, mean height):";
+		for (const auto& r : roomInfo)
+		{
+			char line[256];
+			std::snprintf(line, sizeof line, " %s%s[%s/%s/%s/%s %d %.0f %.0f]", r.name.c_str(), r.landmark ? "*" : "", r.role.c_str(), r.pressure.c_str(), r.light.c_str(),
+						  r.height.c_str(), r.monsters, r.meanLight, r.meanHeight);
+			out << line;
+		}
+		out << "\n";
+	}
 	return out.str();
 }
 
@@ -360,7 +436,7 @@ void Director_begin_level(Context& c, Table* LEVEL)
 	// a stream of its own, from the seed, the recipe and the level name
 	uint64_t h = 1469598103934665603ull;
 	for (const char ch : d.current.level) h = (h ^ uint8_t(ch)) * 1099511628211ull;
-	d.rng = d.seed * 0x9E3779B97F4A7C15ull ^ h ^ (uint64_t(DirectorRecipe) << 56);
+	d.rng = d.seed * 0x9E3779B97F4A7C15ull ^ h ^ (uint64_t(DirectorRecipe) << 56) ^ (uint64_t(c.attempt) * 0xD1B54A32D192ED03ull);
 	d.Next();
 
 	if (!d.options.pattern.empty()) d.current.pattern = d.options.pattern;
@@ -727,6 +803,7 @@ void Director_after_quests(Context& c, Table* LEVEL, Table* SEEDS)
 			if (p.relation == "one_lock" && d.Unit() < wantShortcut)
 			{
 				p.late = l2.size() > l1.size() ? p.R2 : p.R1;
+				p.fallback = p.lock;
 				p.relation = "shortcut_pending";
 			}
 		}
@@ -774,12 +851,14 @@ void Director_after_quests(Context& c, Table* LEVEL, Table* SEEDS)
 	if (list.empty())
 	{
 		c.Print("UZBloom director: no candidate loops\n");
+		rep.patternEvidence = "no rooms close enough for a closure";
 		Director_plan_design(c, LEVEL);
 		return;
 	}
 
 	plan.target = std::clamp(int(std::lround(d.options.circularity * (1.0 + rep.eligibleRooms / 5.0))), 1, 8);
-	const int provision = std::min(int(list.size()), plan.target * 2 + 1);
+	// every candidate up to 12: the heights decide later which can be routes
+	const int provision = std::min(int(list.size()), std::max(plan.target * 2 + 1, 12));
 	const std::vector<Table*>& landmarks = d.landmarks;
 	auto isLandmark = [&](Table* R) { return std::find(landmarks.begin(), landmarks.end(), R) != landmarks.end(); };
 
@@ -883,7 +962,7 @@ void Director_after_quests(Context& c, Table* LEVEL, Table* SEEDS)
 
 	// the level's pattern, or (when it came from the seed and the rooms do
 	// not allow it) the next patterns in order, within a budget of attempts
-	constexpr int PatternAttempts = 3;
+	const int PatternAttempts = int(std::size(Patterns)); // every pattern, in order from the seed's
 	Selection chosen = select(pattern, rep.pattern2);
 	rep.patternAttempts = 1;
 	if (!chosen.holds && d.options.pattern.empty())
@@ -980,14 +1059,19 @@ void Director_after_heights(Context& c, Table* LEVEL, Table* SEEDS)
 			Table* low = h1 >= h2 ? p.pair.R2 : p.pair.R1;
 			if (headroom >= DoorHeadroom)
 			{
-				if (dz <= MaxStep && p.pair.relation == "same_locks") mode = "loop";
+				if (dz <= MaxDoorStep && p.pair.relation == "same_locks") mode = "loop";
 				// a free loop over a moderate height: steps across the edge
 				else if (dz <= MaxStepsRise && p.pair.relation == "same_locks") mode = "steps";
-				else if (dz <= MaxStep && p.pair.relation == "one_lock") mode = "keyed";
-				else if (dz <= MaxStep && p.pair.relation == "shortcut") mode = "shortcut";
-				else if (dz > MaxStep && Subset(plan.locks[low], plan.locks[high])) mode = "drop";
+				else if (dz <= MaxDoorStep && p.pair.relation == "one_lock") mode = "keyed";
+				else if (dz <= MaxDoorStep && p.pair.relation == "shortcut") mode = "shortcut";
+				else if (dz > MinDrop && Subset(plan.locks[low], plan.locks[high])) mode = "drop";
 			}
-			if (mode == "wall" && headroom >= WindowHeadroom && d.Unit() < d.options.anticipation) mode = "window";
+			// a view instead: more likely into exteriors (Romero: an outdoor
+			// area seen first, then visited) and into goal rooms (anticipation)
+			double view = d.options.anticipation;
+			if (Get(p.pair.R1, "is_outdoor").Truthy() != Get(p.pair.R2, "is_outdoor").Truthy()) view *= 1.5;
+			if (HasGoals(p.pair.R2) || HasGoals(p.pair.R1)) view *= 1.5;
+			if (mode == "wall" && headroom >= WindowHeadroom && d.Unit() < view) mode = "window";
 		}
 		double s = p.score;
 		auto pat = [&](const char* name) { return rep.pattern == name ? 1.0 : rep.pattern2 == name ? 0.5 : 0.0; };
@@ -1001,6 +1085,26 @@ void Director_after_heights(Context& c, Table* LEVEL, Table* SEEDS)
 	std::vector<Option*> order;
 	for (auto& o : options) order.push_back(&o);
 	std::stable_sort(order.begin(), order.end(), [](const Option* a, const Option* b) { return a->score > b->score; });
+	// the level pattern decides when the target of circularity would drop
+	// the connections that make it: then every realisable one is kept
+	auto holdsWith = [&](int target) {
+		std::vector<RouteInfo> routes;
+		int k = 0;
+		for (Option* o : order)
+		{
+			std::string m = o->mode;
+			const bool route = m == "loop" || m == "keyed" || m == "drop" || m == "shortcut" || m == "steps";
+			if (route && k >= target) m = "wall";
+			else if (route) ++k;
+			routes.push_back({ o->p->pair.R1, o->p->pair.R2, &o->p->pair.path, o->p->pair.relation, m });
+		}
+		return PatternHolds(rep.pattern, routes, d.hub, d.landmarks, 1, nullptr);
+	};
+	if (!holdsWith(plan.target) && holdsWith(int(order.size())))
+	{
+		c.Print("UZBloom director: keeping every realisable loop for the pattern " + rep.pattern + "\n");
+		plan.target = int(order.size());
+	}
 	int kept = 0;
 	for (Option* o : order)
 	{
@@ -1021,6 +1125,16 @@ void Director_after_heights(Context& c, Table* LEVEL, Table* SEEDS)
 				lock->Set("goals", c.List({ goal }));
 				// the door was picked as an open one by Room_reckon_doors
 				Room_pick_edge_prefab(c, LEVEL, Value(p.C));
+			}
+			else if (p.pair.fallback && DoorPrefabExists(c, LEVEL, p.pair.R1, p.pair.R2, p.pair.fallback, false, int(N(Or(Get(T(Get(p.C, "E1")), "long"), Value(1))))))
+			{
+				// no closet for the switch: the alternative of the same pair is
+				// a second door with the quest lock between the rooms
+				p.C->Set("lock", p.pair.fallback);
+				p.C->Set("uzb_cycle", Value("one_lock"));
+				p.pair.relation = "one_lock";
+				Room_pick_edge_prefab(c, LEVEL, Value(p.C));
+				o->mode = "keyed";
 			}
 			else o->mode = d.Unit() < d.options.anticipation ? "window" : "wall";
 		}
@@ -1165,6 +1279,49 @@ void Director_after_borders(Context& c, Table* LEVEL, Table* SEEDS)
 		E2->Set("wall_mat", Junction_calc_wall_tex(A2, A1));
 	}
 	plan.windowLater.clear();
+
+	// large windows onto each landmark from the rooms it touches (one per
+	// neighbouring room), so that it is recognised from several places
+	if (d.options.landmarks <= 0.05) return;
+	const int perLandmark = d.options.landmarks >= 0.7 ? 4 : 3;
+	for (Table* L : d.landmarks)
+	{
+		std::set<Table*> done;
+		int made = 0;
+		for (Table* A : Seq(Get(L, "areas")))
+		{
+			if (!Is(Get(A, "mode"), "floor")) continue;
+			for (Table* S : Seq(Get(A, "seeds")))
+				for (int dir = 2; dir <= 8 && made < perLandmark; dir += 2)
+				{
+					if (Get(S, "diagonal").Truthy() || !Get(S, "edge").IsTable() || Get(S, "edge")[Value(double(dir))]) continue;
+					const Value Nb = Seed_neighbor(c, S, dir, Value{}, SEEDSv);
+					if (!Nb.IsTable() || Nb["diagonal"] || !Nb["edge"].IsTable() || Nb["edge"][Value(double(10 - dir))]) continue;
+					const Value A2 = Nb["area"];
+					if (!A2.IsTable() || !Is(A2["mode"], "floor")) continue;
+					Table* R2 = TT(A2["room"]);
+					if (!R2 || R2 == L || done.count(R2) || Get(R2, "is_secret").Truthy()) continue;
+					const Value CK1 = Get(S, "chunk"), CK2 = Nb["chunk"];
+					if ((CK1.IsTable() && !Is(CK1["kind"], "floor")) || (CK2.IsTable() && !Is(CK2["kind"], "floor"))) continue;
+					const Value A1 = Value(A);
+					if (!A1["floor_h"].IsNumber() || !A2["floor_h"].IsNumber() || !A1["ceil_h"].IsNumber() || !A2["ceil_h"].IsNumber()) continue;
+					const double z = std::max(N(Or(A1["max_floor_h"], A1["floor_h"])), N(Or(A2["max_floor_h"], A2["floor_h"])));
+					const double height = std::min(N(A1["ceil_h"]), N(A2["ceil_h"])) - z;
+					if (height < WindowHeadroom) continue;
+					const Value group = Or(A1["zone"]["window_group"], A2["zone"]["window_group"]);
+					if (!group) continue;
+					auto [E1, E2] = Edge_new_pair(c, "window", "nothing", S, dir, 1, LEVEL, SEEDSv);
+					E1->Set("window_z", z);
+					E1->Set("window_group", group);
+					E1->Set("window_height", height);
+					E1->Set("wall_mat", Junction_calc_wall_tex(A1, A2));
+					E2->Set("wall_mat", Junction_calc_wall_tex(A2, A1));
+					done.insert(R2);
+					++made;
+					++d.current.landmarkWindows;
+				}
+		}
+	}
 }
 
 // --------------------------------------------------------------------------
@@ -1172,19 +1329,22 @@ void Director_after_borders(Context& c, Table* LEVEL, Table* SEEDS)
 
 using namespace DirectorNav;
 
-void Director_verify(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map)
+void Director_verify(Context& c, Table* LEVEL, Csg::Doom::MapOutput& map)
 {
 	DirectorState& d = *c.director;
 	DirectorReport& rep = d.current;
-	(void)LEVEL;
+	// advanced profile: no dead-end pits (the classic map is only analysed)
+	if (d.options.plan) Director_guard_pits(c, map, rep);
 	Nav nav(map);
 	rep.sectors = int(map.sectors.size());
 
 	auto all = [](int) { return true; };
-	int startSector = -1;
+	int startSector = -1, startRegion = -1;
 	for (const auto& t : map.things)
-		if (t.type == 1) startSector = nav.SectorAt(t.x, t.y);
-	const auto fromStart = nav.Reach(startSector, all, all);
+		if (t.type == 1) startSector = nav.SectorAt(t.x, t.y), startRegion = nav.RegionAt(t.x, t.y);
+	// every mechanism at its moved position; the walk runs over regions
+	const auto fromStartN = nav.ReachRegions({ startRegion });
+	const auto fromStart = nav.SectorsOf(fromStartN);
 	rep.reachableSectors = int(std::count(fromStart.begin(), fromStart.end(), 1));
 	if (const char* path = std::getenv("UZB_NAV_REACH"))
 	{
@@ -1223,15 +1383,9 @@ void Director_verify(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map)
 		if (IsIn(t.type, { 5, 6, 13, 38, 39, 40 }))
 		{
 			++rep.keys;
-			const int s = nav.SectorAt(t.x, t.y);
-			if (s >= 0 && fromStart[s]) ++rep.keysReachable;
+			if (nav.Touchable(t.x, t.y, fromStartN)) ++rep.keysReachable;
 		}
-	for (const auto& l : map.linedefs)
-		if (IsIn(l.type, Exits))
-		{
-			const int s = nav.FrontSector(l);
-			if (s >= 0 && fromStart[s]) rep.exitReachable = true;
-		}
+	rep.exitReachable = nav.ExitIn(fromStartN);
 
 	for (auto& cy : rep.cycles)
 	{
@@ -1244,7 +1398,9 @@ void Director_verify(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map)
 		if (cy.dir == 6) dx = 1;
 		const int s1 = nav.SectorAt(cy.x - dx * 64, cy.y - dy * 64);
 		const int s2 = nav.SectorAt(cy.x + dx * 64, cy.y + dy * 64);
-		if (s1 < 0 || s2 < 0 || s1 == s2)
+		const int r1 = nav.RegionAt(cy.x - dx * 64, cy.y - dy * 64);
+		const int r2 = nav.RegionAt(cy.x + dx * 64, cy.y + dy * 64);
+		if (s1 < 0 || s2 < 0 || s1 == s2 || r1 < 0 || r2 < 0)
 		{
 			cy.evidence = "no distinct sectors at the edge";
 			++rep.verifyFailures;
@@ -1255,29 +1411,33 @@ void Director_verify(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map)
 		const double bx1 = cy.x - (dx ? 96 : along), bx2 = cy.x + (dx ? 96 : along);
 		const double by1 = cy.y - (dy ? 96 : along), by2 = cy.y + (dy ? 96 : along);
 		auto inBox = [&](double x, double y) { return x >= bx1 && x <= bx2 && y >= by1 && y <= by2; };
-		std::vector<char> local(map.sectors.size(), 0);
+		std::vector<char> local(nav.nodeSector.size(), 0);
 		std::vector<char> lineInBox(map.linedefs.size(), 0);
 		for (size_t li = 0; li < map.linedefs.size(); ++li)
 		{
 			const auto& l = map.linedefs[li];
 			const auto& v1 = map.vertexes[l.start];
 			const auto& v2 = map.vertexes[l.end];
+			// regions with a line touching the box are local (a long strip
+			// crossing the door region counts); lines inside it are the door
+			const bool touches = std::max(v1.x, v2.x) >= bx1 && std::min(v1.x, v2.x) <= bx2 && std::max(v1.y, v2.y) >= by1 && std::min(v1.y, v2.y) <= by2;
+			if (!touches) continue;
+			for (int r : nav.lineNodes[li])
+				if (r >= 0) local[r] = 1;
 			if (!inBox(v1.x, v1.y) || !inBox(v2.x, v2.y)) continue;
 			lineInBox[li] = 1;
-			for (int s : { nav.FrontSector(l), nav.BackSector(l) })
-				if (s >= 0) local[s] = 1;
 		}
-		auto localOnly = [&](int s) { return local[s] || s == s1 || s == s2; };
+		auto localOnly = [&](int r) { return local[r] || r == r1 || r == r2; };
 		auto lineOutside = [&](int li) { return !lineInBox[li]; };
-		const bool through12 = nav.Reach(s1, localOnly, all)[s2];
-		const bool through21 = nav.Reach(s2, localOnly, all)[s1];
+		const bool through12 = nav.ReachRegionsIf({ r1 }, localOnly, all)[r2];
+		const bool through21 = nav.ReachRegionsIf({ r2 }, localOnly, all)[r1];
 		// the original route: no line of the door region may be crossed
-		const bool around = nav.Reach(s1, all, lineOutside)[s2] || nav.Reach(s2, all, lineOutside)[s1];
-		const bool reached = fromStart[s1] || fromStart[s2];
+		const bool around = nav.ReachRegionsIf({ r1 }, all, lineOutside)[r2] || nav.ReachRegionsIf({ r2 }, all, lineOutside)[r1];
+		const bool reached = fromStartN[r1] || fromStartN[r2];
 		// the original route is built by v20 (a tree of rooms); the map model
 		// can only judge it when it reaches both sides without the new door
-		const auto withoutDoor = nav.Reach(startSector, all, lineOutside);
-		const bool modelled = withoutDoor[s1] && withoutDoor[s2];
+		const auto withoutDoor = nav.ReachRegionsIf({ startRegion }, all, lineOutside);
+		const bool modelled = withoutDoor[r1] && withoutDoor[r2];
 
 		std::ostringstream ev;
 		ev << "sectors " << s1 << "/" << s2 << ", through the door " << (through12 ? "1>2 " : "") << (through21 ? "2>1 " : "")
@@ -1299,6 +1459,65 @@ void Director_verify(Context& c, Table* LEVEL, const Csg::Doom::MapOutput& map)
 		cy.verified = ok;
 		if (!ok) ++rep.verifyFailures;
 	}
+	// windows: the two sides see each other on the map
+	for (auto& cy : rep.cycles)
+	{
+		if (cy.result != "window") continue;
+		double dx = 0, dy = 0;
+		if (cy.dir == 2) dy = -1;
+		if (cy.dir == 8) dy = 1;
+		if (cy.dir == 4) dx = -1;
+		if (cy.dir == 6) dx = 1;
+		// from the eyes of a player near the window, any point of the other
+		// room seen through it (its floor area, eye level, higher up)
+		const double ax = dy != 0 ? 1 : 0, ay = dx != 0 ? 1 : 0; // along the edge
+		bool seen = false;
+		for (double back : { 64.0, 128.0 })
+			for (double side : { 0.0, -32.0, 32.0 })
+				for (double far : { 64.0, 160.0 })
+					for (int dir : { 1, -1 })
+					{
+						if (seen) break;
+						const double x1 = cy.x - dir * dx * back + ax * side, y1 = cy.y - dir * dy * back + ay * side;
+						const double x2 = cy.x + dir * dx * far + ax * side, y2 = cy.y + dir * dy * far + ay * side;
+						const int s1 = nav.SectorAt(x1, y1), s2 = nav.SectorAt(x2, y2);
+						if (s1 < 0 || s2 < 0) continue;
+						for (double z : { nav.floor0[s2] + 16, nav.floor0[s2] + 41, nav.floor0[s2] + 96, (nav.floor0[s2] + nav.ceil0[s2]) / 2 })
+							if (z < nav.ceil0[s2] && nav.Sight(x1, y1, nav.floor0[s1] + 41, x2, y2, z)) { seen = true; break; }
+					}
+		cy.verified = seen;
+		cy.evidence = cy.verified ? "the two rooms see each other" : "no line of sight across the window";
+	}
+	// the level pattern with what the map shows: only verified connections
+	if (d.options.plan)
+	{
+		LevelPlan& plan = plans[&d];
+		std::vector<RouteInfo> routes;
+		for (size_t i = 0; i < plan.planned.size() && i < rep.cycles.size(); ++i)
+		{
+			const auto& cy = rep.cycles[i];
+			std::string mode = cy.result;
+			if (!cy.verified) mode = "wall";
+			routes.push_back({ plan.planned[i].pair.R1, plan.planned[i].pair.R2, &plan.planned[i].pair.path, plan.planned[i].pair.relation, mode });
+		}
+		Director_evaluate(c, LEVEL, map, rep);
+		// "visible goal": a key or the exit seen on the map before it can be
+		// reached (the evaluation's rays), or a verified view or locked return
+		// into a goal room
+		auto holds = [&](const std::string& pat, std::string* why) {
+			if (pat == "visible_goal" && rep.eval.goalsAnticipated > 0)
+			{
+				if (why) *why = std::to_string(rep.eval.goalsAnticipated) + " goals seen before they can be reached";
+				return true;
+			}
+			return PatternHolds(pat, routes, d.hub, d.landmarks, rep.arenaEncounters, why);
+		};
+		std::string why;
+		rep.patternRealized = holds(rep.pattern, &why);
+		rep.pattern2Realized = !rep.pattern2.empty() && holds(rep.pattern2, nullptr);
+		rep.patternEvidence += rep.patternRealized ? "; on the map: " + why : "; not on the map";
+	}
+	else Director_evaluate(c, LEVEL, map, rep);
 	c.Print(rep.Text());
 	d.reports.push_back(rep);
 }

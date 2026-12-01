@@ -48,6 +48,7 @@
 #include "fs_findfile.h"
 #include "g_game.h"
 #include "procedural/proc_startup.h"
+#include "procedural/proc_autoplay.h"
 #include "g_hub.h"
 #include "g_levellocals.h"
 #include "gi.h"
@@ -922,6 +923,9 @@ void G_BuildTiccmd (usercmd_t *cmd)
 	cmd->sidemove <<= 8;
 
 	buttons = cmd->buttons;
+
+	// UZBloom automated playtest: the player's controls, driven by the plan
+	BloomProc::AutoplayTiccmd(cmd);
 }
 
 static int LookAdjust(int look)

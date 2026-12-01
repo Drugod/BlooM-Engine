@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -69,13 +70,14 @@ inline int KeyOfThing(int type)
 }
 
 // the key a line special needs (vanilla locked doors and switches, Boom
-// generalised locked doors)
+// generalised locked doors, 0x3800-0x3BFF in xlat/base.txt; 0x3C00-0x3FFF
+// are the generalised doors without a lock)
 inline int KeyOfLine(int t)
 {
 	if (t == 26 || t == 32 || t == 99 || t == 133) return KeyBlue;
 	if (t == 27 || t == 34 || t == 136 || t == 137) return KeyYellow;
 	if (t == 28 || t == 33 || t == 134 || t == 135) return KeyRed;
-	if (t >= 0x3C00 && t < 0x4000)
+	if (t >= 0x3800 && t < 0x3C00)
 	{
 		switch ((t >> 6) & 7)
 		{
@@ -107,7 +109,8 @@ struct Stage
 {
 	Keys keys;
 	std::set<int> tags;
-	std::vector<char> reach;
+	std::vector<char> reach;  // by sector
+	std::vector<char> nreach; // by region (Nav::nodeSector)
 };
 
 struct Nav
@@ -116,6 +119,8 @@ struct Nav
 	size_t ns = 0;
 	// static geometry, the moved position, and the state of the current walk
 	std::vector<double> floor0, ceil0;
+	// sloped floors (Plane_Align): the floor spans [slopeLo, slopeHi]
+	std::vector<double> slopeLo, slopeHi;
 	std::vector<double> floorM, floorHiM, ceilM;
 	std::vector<double> floor, floorHi, ceil;
 	std::vector<std::vector<std::pair<int, int>>> links; // sector -> (other sector, linedef)
@@ -130,6 +135,7 @@ struct Nav
 	{
 		int line;
 		int key;
+		bool gun = false; // shot (Boom triggers 4 and 5, vanilla 24, 46, 47)
 	};
 	std::unordered_map<int, std::vector<Activator>> activators; // tag -> lines
 	// lines by row and by cell, for SectorAt and Sight
@@ -140,6 +146,19 @@ struct Nav
 	std::vector<std::vector<int>> cells;
 	mutable std::vector<uint32_t> stamp;
 	mutable uint32_t stampNow = 0;
+	// regions: the CSG backend merges sectors with the same properties even
+	// when they lie apart (a monster depot and a room, two courtyards), so
+	// the walk runs over the connected regions of each sector (a 32-unit
+	// grid of sample points), not over sector numbers
+	static constexpr double Grid = 32;
+	int gridW = 0, gridH = 0;
+	std::vector<int> gridSector, gridNode;
+	std::vector<int> nodeSector;
+	std::vector<std::vector<int>> sectorNodes;
+	std::vector<std::array<int, 2>> lineNodes; // front and back region of each line
+	std::vector<std::vector<std::pair<int, int>>> nodeLinks; // region -> (region, linedef)
+	std::vector<std::vector<int>> nodeTeleports;
+	std::vector<std::pair<int, int>> teleportLines; // (line, destination sector)
 
 	int FrontSector(const raw_linedef_t& l) const { return l.sidedef1 < m.sidedefs.size() ? m.sidedefs[l.sidedef1].sector : -1; }
 	int BackSector(const raw_linedef_t& l) const { return l.sidedef2 < m.sidedefs.size() ? m.sidedefs[l.sidedef2].sector : -1; }
@@ -161,6 +180,39 @@ struct Nav
 		floorM = floor0;
 		floorHiM = floor0;
 		ceilM = ceil0;
+		slopeLo = floor0;
+		slopeHi = floor0;
+		// slopes (xlat/base.txt 340-347, Plane_Align): the sloped floor meets
+		// the other sector's floor at the line
+		for (const auto& l : m.linedefs)
+		{
+			if (l.type < 340 || l.type > 347) continue;
+			const int f = FrontSector(l), b = BackSector(l);
+			if (f < 0 || b < 0) continue;
+			int sloped = -1, other = -1;
+			if (l.type == 340 || l.type == 342 || l.type == 347) sloped = f, other = b;
+			if (l.type == 343 || l.type == 345 || l.type == 346) sloped = b, other = f;
+			if (sloped < 0) continue;
+			slopeLo[sloped] = std::min(slopeLo[sloped], floor0[other]);
+			slopeHi[sloped] = std::max(slopeHi[sloped], floor0[other]);
+		}
+		// solid 3D floors (Sector_Set3DFloor type 1): the top of the control
+		// sector is a second floor of the tagged sectors (approximated as a
+		// range, like a lift between both levels)
+		{
+			std::unordered_map<int, std::vector<int>> tagged;
+			for (size_t i = 0; i < ns; ++i)
+				if (m.sectors[i].tag) tagged[m.sectors[i].tag].push_back(int(i));
+			for (const auto& l : m.linedefs)
+			{
+				if (!IsIn(l.type, { 281, 289, 300, 306, 400, 401, 402, 413, 414, 415, 416, 417 }) || !l.tag) continue;
+				const int ctrl = FrontSector(l);
+				if (ctrl < 0) continue;
+				const double top = ceil0[ctrl];
+				for (int t : tagged[l.tag])
+					if (top > floor0[t] && ceil0[t] - top >= PlayerHeight) slopeHi[t] = std::max(slopeHi[t], top);
+			}
+		}
 		for (size_t li = 0; li < m.linedefs.size(); ++li)
 		{
 			const auto& l = m.linedefs[li];
@@ -214,7 +266,7 @@ struct Nav
 				const double step = gen == GenStairs ? genStep[(t >> 6) & 3] : (IsIn(t, Stairs16) ? 16 : 8);
 				const bool up = gen == GenStairs ? (t & 0x100) != 0 : true;
 				const bool ignoreTex = gen == GenStairs && (t & 0x200);
-				activators[l.tag].push_back({ int(li), key });
+				activators[l.tag].push_back({ int(li), key, gen != None && ((t & 7) == 4 || (t & 7) == 5) });
 				for (int s : byTag[l.tag])
 				{
 					double h = floorM[s] + (up ? step : -step);
@@ -267,15 +319,371 @@ struct Nav
 				{
 					const int from = FrontSector(l);
 					if (from >= 0) teleports[from].push_back(s);
+					teleportLines.push_back({ int(li), s });
 				}
 			}
 			if (!moves) continue;
-			if (tag) activators[tag].push_back({ int(li), key });
+			if (tag) activators[tag].push_back({ int(li), key, gen != None ? ((t & 7) == 4 || (t & 7) == 5) : IsIn(t, { 24, 46, 47 }) });
 			for (int s : targets)
 				if (s >= 0) openers[s].push_back({ manual ? key : KeyNone, tag });
 		}
 		SetAllOpen();
 		BuildIndex();
+		BuildNodes();
+	}
+
+	// regions: the boundary loops of each sector (lines with the sector on
+	// their right). An outer loop (clockwise) and the holes inside it are one
+	// connected region; separate outer loops of a sector are separate
+	// regions, even when the backend merged them into one sector
+	std::vector<std::vector<std::pair<double, double>>> regionPoly; // outer loop of each region
+	std::vector<double> regionArea;
+	// a crack: narrower than the player and lower than every neighbour
+	// across a passable line; the player's box stays on the higher floor
+	// around it, so it is never entered
+	std::vector<char> regionCrack;
+
+	static double LoopArea(const std::vector<std::pair<double, double>>& pts)
+	{
+		double a = 0;
+		for (size_t i = 0; i < pts.size(); ++i)
+		{
+			const auto& p = pts[i];
+			const auto& q = pts[(i + 1) % pts.size()];
+			a += p.first * q.second - q.first * p.second;
+		}
+		return a / 2;
+	}
+	static bool InPoly(const std::vector<std::pair<double, double>>& pts, double x, double y)
+	{
+		bool in = false;
+		for (size_t i = 0, j = pts.size() - 1; i < pts.size(); j = i++)
+		{
+			const double xi = pts[i].first, yi = pts[i].second, xj = pts[j].first, yj = pts[j].second;
+			if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) in = !in;
+		}
+		return in;
+	}
+
+	void BuildNodes()
+	{
+		struct Edge
+		{
+			int from, to, line, side;
+		};
+		std::vector<std::vector<Edge>> edges(ns);
+		for (size_t li = 0; li < m.linedefs.size(); ++li)
+		{
+			const auto& l = m.linedefs[li];
+			const int f = FrontSector(l), b = BackSector(l);
+			if (f == b) continue; // not a boundary
+			if (f >= 0) edges[f].push_back({ int(l.start), int(l.end), int(li), 0 });
+			if (b >= 0) edges[b].push_back({ int(l.end), int(l.start), int(li), 1 });
+		}
+		lineNodes.assign(m.linedefs.size(), { -1, -1 });
+		sectorNodes.assign(ns, {});
+		for (size_t sct = 0; sct < ns; ++sct)
+		{
+			const auto& es = edges[sct];
+			std::unordered_map<int, std::vector<int>> out; // vertex -> outgoing edges
+			for (size_t i = 0; i < es.size(); ++i) out[es[i].from].push_back(int(i));
+			std::vector<char> used(es.size(), 0);
+			struct Loop
+			{
+				std::vector<int> edges;
+				std::vector<std::pair<double, double>> pts;
+				double area = 0;
+			};
+			std::vector<Loop> loops;
+			for (size_t st = 0; st < es.size(); ++st)
+			{
+				if (used[st]) continue;
+				Loop lp;
+				int cur = int(st);
+				for (int guard = 0; guard < 100000 && cur >= 0 && !used[cur]; ++guard)
+				{
+					used[cur] = 1;
+					lp.edges.push_back(cur);
+					const auto& v = m.vertexes[es[cur].from];
+					lp.pts.push_back({ double(v.x), double(v.y) });
+					// next: the unused edge leaving the end vertex that turns
+					// most to the right (keeps the sector on the right side)
+					const auto& A = m.vertexes[es[cur].from];
+					const auto& B = m.vertexes[es[cur].to];
+					const double back = std::atan2(double(A.y - B.y), double(A.x - B.x));
+					int next = -1;
+					double best = 1e9;
+					for (int cand : out[es[cur].to])
+					{
+						if (used[cand]) continue;
+						const auto& C = m.vertexes[es[cand].to];
+						double ang = std::atan2(double(C.y - B.y), double(C.x - B.x));
+						// clockwise angle from the way back to the candidate
+						double cw = back - ang;
+						while (cw <= 1e-9) cw += 2 * 3.14159265358979323846;
+						while (cw > 2 * 3.14159265358979323846) cw -= 2 * 3.14159265358979323846;
+						if (cw < best) { best = cw; next = cand; }
+					}
+					cur = next;
+				}
+				lp.area = LoopArea(lp.pts);
+				loops.push_back(std::move(lp));
+			}
+			// outer loops are clockwise (negative area) with the sector on the
+			// right; each hole belongs to the smallest outer loop containing it
+			std::vector<int> regionOfLoop(loops.size(), -1);
+			for (size_t i = 0; i < loops.size(); ++i)
+				if (loops[i].area < 0)
+				{
+					regionOfLoop[i] = int(nodeSector.size());
+					nodeSector.push_back(int(sct));
+					sectorNodes[sct].push_back(regionOfLoop[i]);
+					regionPoly.push_back(loops[i].pts);
+					regionArea.push_back(-loops[i].area);
+				}
+			for (size_t i = 0; i < loops.size(); ++i)
+			{
+				if (regionOfLoop[i] >= 0) continue;
+				int best = -1;
+				double bestArea = 1e300;
+				for (size_t j = 0; j < loops.size(); ++j)
+				{
+					if (regionOfLoop[j] < 0 || loops[j].area >= 0 || loops[i].pts.empty()) continue;
+					if (-loops[j].area < bestArea && InPoly(loops[j].pts, loops[i].pts[0].first, loops[i].pts[0].second))
+					{
+						bestArea = -loops[j].area;
+						best = regionOfLoop[j];
+					}
+				}
+				if (best < 0)
+				{
+					// an open or degenerate boundary: a region of its own
+					best = int(nodeSector.size());
+					nodeSector.push_back(int(sct));
+					sectorNodes[sct].push_back(best);
+					regionPoly.push_back(loops[i].pts);
+					regionArea.push_back(std::fabs(loops[i].area));
+				}
+				regionOfLoop[i] = best;
+			}
+			for (size_t i = 0; i < loops.size(); ++i)
+				for (int e : loops[i].edges) lineNodes[es[e].line][es[e].side] = regionOfLoop[i];
+		}
+		for (size_t sct = 0; sct < ns; ++sct)
+			if (sectorNodes[sct].empty())
+			{
+				sectorNodes[sct].push_back(int(nodeSector.size()));
+				nodeSector.push_back(int(sct));
+				regionPoly.push_back({});
+				regionArea.push_back(0);
+			}
+		// lines inside a sector (same sector on both sides): its region there
+		for (size_t li = 0; li < m.linedefs.size(); ++li)
+		{
+			const auto& l = m.linedefs[li];
+			const int f = FrontSector(l);
+			if (f < 0 || f != BackSector(l)) continue;
+			const auto& a = m.vertexes[l.start];
+			const auto& e = m.vertexes[l.end];
+			const int r = RegionNear((a.x + e.x) / 2.0, (a.y + e.y) / 2.0, f);
+			lineNodes[li] = { r, r };
+		}
+		// grid of regions (for the sampled walks such as gun lines)
+		gridW = int((maxX - minX) / Grid) + 1;
+		gridH = int((maxY - minY) / Grid) + 1;
+		gridSector.assign(size_t(gridW) * gridH, -1);
+		gridNode.assign(size_t(gridW) * gridH, -1);
+		for (int gy = 0; gy < gridH; ++gy)
+			for (int gx = 0; gx < gridW; ++gx)
+			{
+				const double x = minX + (gx + 0.5) * Grid, y = minY + (gy + 0.5) * Grid;
+				const int sct = SectorAt(x, y);
+				gridSector[size_t(gy) * gridW + gx] = sct;
+				if (sct >= 0) gridNode[size_t(gy) * gridW + gx] = RegionNear(x, y, sct);
+			}
+		nodeLinks.assign(nodeSector.size(), {});
+		nodeTeleports.assign(nodeSector.size(), {});
+		for (size_t li = 0; li < m.linedefs.size(); ++li)
+		{
+			const int a = lineNodes[li][0], b = lineNodes[li][1];
+			if (a < 0 || b < 0 || a == b) continue;
+			nodeLinks[a].push_back({ b, int(li) });
+			nodeLinks[b].push_back({ a, int(li) });
+		}
+		// gaps narrower than the player: Doom keeps the player on the highest
+		// floor under its 32x32 box (P_CheckPosition), so a strip of lower
+		// floor narrower than 32 units between two regions (the lip between
+		// the top step of a v20 stair prefab and the floor above, a crack
+		// along a trim) is crossed as if both regions touched
+		{
+			const size_t direct = nodeSector.size();
+			std::vector<std::vector<std::pair<int, int>>> extra(direct);
+			for (size_t g = 0; g < direct; ++g)
+			{
+				const auto& ls = nodeLinks[g];
+				if (ls.size() < 2 || ls.size() > 400) continue;
+				const double fg = floor0[nodeSector[g]];
+				for (size_t i = 0; i < ls.size(); ++i)
+				{
+					const auto [a1, la] = ls[i];
+					if (m.linedefs[la].flags & 1 || floor0[nodeSector[a1]] <= fg) continue;
+					const auto& A1 = m.vertexes[m.linedefs[la].start];
+					const auto& A2 = m.vertexes[m.linedefs[la].end];
+					for (size_t j = i + 1; j < ls.size(); ++j)
+					{
+						const auto [b1, lb] = ls[j];
+						if (b1 == a1 || m.linedefs[lb].flags & 1 || floor0[nodeSector[b1]] <= fg) continue;
+						const auto& B1 = m.vertexes[m.linedefs[lb].start];
+						const auto& B2 = m.vertexes[m.linedefs[lb].end];
+						const double dist = std::min({ PointSeg(A1.x, A1.y, B1, B2), PointSeg(A2.x, A2.y, B1, B2), PointSeg(B1.x, B1.y, A1, A2), PointSeg(B2.x, B2.y, A1, A2) });
+						if (dist >= 32) continue;
+						extra[a1].push_back({ b1, la });
+						extra[b1].push_back({ a1, lb });
+					}
+				}
+			}
+			for (size_t r = 0; r < direct; ++r)
+				for (const auto& e : extra[r])
+					if (std::find(nodeLinks[r].begin(), nodeLinks[r].end(), e) == nodeLinks[r].end()) nodeLinks[r].push_back(e);
+		}
+		// cracks (P_CheckPosition keeps the highest floor under the box)
+		{
+			std::vector<std::vector<int>> sides(nodeSector.size());
+			for (size_t li = 0; li < m.linedefs.size(); ++li)
+				for (int side = 0; side < 2; ++side)
+					if (lineNodes[li][side] >= 0) sides[lineNodes[li][side]].push_back(int(li));
+			regionCrack.assign(nodeSector.size(), 0);
+			for (size_t r = 0; r < nodeSector.size(); ++r)
+			{
+				const double f = floor0[nodeSector[r]];
+				bool lowest = !nodeLinks[r].empty();
+				for (auto [o, li] : nodeLinks[r])
+					if (!(m.linedefs[li].flags & 1) && floor0[nodeSector[o]] <= f) lowest = false;
+				if (!lowest || sides[r].empty()) continue;
+				// does a circle of radius 16 fit somewhere inside?
+				double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+				for (int li : sides[r])
+					for (int v : { int(m.linedefs[li].start), int(m.linedefs[li].end) })
+					{
+						x0 = std::min(x0, double(m.vertexes[v].x));
+						x1 = std::max(x1, double(m.vertexes[v].x));
+						y0 = std::min(y0, double(m.vertexes[v].y));
+						y1 = std::max(y1, double(m.vertexes[v].y));
+					}
+				bool fits = false;
+				for (double y = y0 + 16; y <= y1 - 16 && !fits; y += 8)
+					for (double x = x0 + 16; x <= x1 - 16 && !fits; x += 8)
+					{
+						if (!regionPoly[r].empty() && !InPoly(regionPoly[r], x, y)) continue;
+						bool clear = true;
+						for (int li : sides[r])
+							if (PointSeg(x, y, m.vertexes[m.linedefs[li].start], m.vertexes[m.linedefs[li].end]) < 16) { clear = false; break; }
+						if (clear) fits = true;
+					}
+				regionCrack[r] = !fits;
+			}
+		}
+		// teleports: to the region of a destination thing in the sector
+		for (auto [li, dest] : teleportLines)
+		{
+			const int from = lineNodes[li][0];
+			if (from < 0) continue;
+			bool found = false;
+			for (const auto& t : m.things)
+				if (t.type == 14 && SectorAt(t.x, t.y) == dest)
+				{
+					const int r = RegionNear(t.x, t.y, dest);
+					if (r >= 0) nodeTeleports[from].push_back(r), found = true;
+				}
+			if (!found)
+				for (int r : sectorNodes[dest]) nodeTeleports[from].push_back(r);
+		}
+	}
+
+	// the region of a sector containing a point (the smallest outer loop of
+	// the sector around it), else the region of the sector's nearest side
+	int RegionNear(double x, double y, int sct) const
+	{
+		if (sct < 0 || sct >= int(ns)) return -1;
+		const auto& rs = sectorNodes[sct];
+		if (rs.size() == 1) return rs[0];
+		int best = -1;
+		double bestArea = 1e300;
+		for (int r : rs)
+			if (!regionPoly[r].empty() && regionArea[r] < bestArea && InPoly(regionPoly[r], x, y))
+			{
+				bestArea = regionArea[r];
+				best = r;
+			}
+		if (best >= 0) return best;
+		double bestD = 1e18;
+		const int row = std::clamp(int((y - minY) / Row), 0, int(rows.size()) - 1);
+		for (int rr = std::max(0, row - 2); rr <= std::min(int(rows.size()) - 1, row + 2); ++rr)
+			for (int li : rows[rr])
+				for (int side = 0; side < 2; ++side)
+				{
+					const auto& l = m.linedefs[li];
+					if ((side == 0 ? FrontSector(l) : BackSector(l)) != sct || lineNodes[li][side] < 0) continue;
+					const double dd = PointSeg(x, y, m.vertexes[l.start], m.vertexes[l.end]);
+					if (dd < bestD) { bestD = dd; best = lineNodes[li][side]; }
+				}
+		return best >= 0 ? best : rs[0];
+	}
+	int RegionAt(double x, double y) const { return RegionNear(x, y, SectorAt(x, y)); }
+
+	// regions reachable from some starting regions, in the current state;
+	// 'allowRegion' and 'allowLine' restrict the walk
+	template <class FR, class FL>
+	std::vector<char> ReachRegionsIf(const std::vector<int>& starts, FR allowRegion, FL allowLine) const
+	{
+		std::vector<char> seen(nodeSector.size(), 0);
+		std::deque<int> q;
+		for (int st : starts)
+			if (st >= 0 && !seen[st]) seen[st] = 1, q.push_back(st);
+		while (!q.empty())
+		{
+			const int a = q.front();
+			q.pop_front();
+			for (auto [b, line] : nodeLinks[a])
+				if (!seen[b] && !regionCrack[b] && allowRegion(b) && allowLine(line) && Pass(nodeSector[a], nodeSector[b], line)) seen[b] = 1, q.push_back(b);
+			for (int b : nodeTeleports[a])
+				if (!seen[b] && allowRegion(b)) seen[b] = 1, q.push_back(b);
+		}
+		return seen;
+	}
+	std::vector<char> ReachRegions(const std::vector<int>& starts) const
+	{
+		return ReachRegionsIf(starts, [](int) { return true; }, [](int) { return true; });
+	}
+
+	// regions from which a target region can be reached
+	std::vector<char> ReachRegionsBack(const std::vector<int>& targets) const
+	{
+		std::vector<char> seen(nodeSector.size(), 0);
+		std::vector<std::vector<int>> into(nodeSector.size());
+		for (size_t a = 0; a < nodeSector.size(); ++a)
+			for (int b : nodeTeleports[a]) into[b].push_back(int(a));
+		std::deque<int> q;
+		for (int t : targets)
+			if (t >= 0 && !seen[t]) seen[t] = 1, q.push_back(t);
+		while (!q.empty())
+		{
+			const int b = q.front();
+			q.pop_front();
+			for (auto [a, line] : nodeLinks[b])
+				if (!seen[a] && !regionCrack[b] && Pass(nodeSector[a], nodeSector[b], line)) seen[a] = 1, q.push_back(a);
+			for (int a : into[b])
+				if (!seen[a]) seen[a] = 1, q.push_back(a);
+		}
+		return seen;
+	}
+
+	std::vector<char> SectorsOf(const std::vector<char>& regions) const
+	{
+		std::vector<char> out(ns, 0);
+		for (size_t r = 0; r < regions.size(); ++r)
+			if (regions[r]) out[nodeSector[r]] = 1;
+		return out;
 	}
 
 	// every mechanism at its moved position (the routes of the level, as
@@ -285,6 +693,16 @@ struct Nav
 		floor = floorM;
 		floorHi = floorHiM;
 		ceil = ceilM;
+		ApplySlopes();
+	}
+
+	void ApplySlopes()
+	{
+		for (size_t s = 0; s < ns; ++s)
+		{
+			floor[s] = std::min(floor[s], slopeLo[s]);
+			floorHi[s] = std::max(floorHi[s], slopeHi[s]);
+		}
 	}
 
 	// moved only what the keys and the activated tags can move
@@ -303,11 +721,14 @@ struct Nav
 			floorHi[s] = floorHiM[s];
 			ceil[s] = ceilM[s];
 		}
+		ApplySlopes();
 	}
 
 	bool Pass(int from, int to, int line) const
 	{
 		if (m.linedefs[line].flags & 1) return false; // impassable
+		// control sectors of the CSG backend (floor and ceiling at +-16000)
+		if (floor0[to] <= -8000 || ceil0[to] >= 8000) return false;
 		if (floor[to] - floorHi[from] > MaxStep) return false;
 		if (std::min(ceil[from], ceil[to]) - std::max(floor[from], floor[to]) < PlayerHeight) return false;
 		if (ceil[to] - floor[to] < PlayerHeight) return false;
@@ -346,30 +767,61 @@ struct Nav
 		}
 	}
 
-	// sector containing a point (even-odd over the sector's boundary lines)
+	// sector containing a point: the side of the nearest line the point is
+	// on (front: right of the line), as the BSP would answer; an even-odd
+	// test is not reliable where the backend leaves a boundary open
 	int SectorAt(double x, double y) const
 	{
-		if (rows.empty() || y < minY || y > maxY || x < minX || x > maxX) return -1;
-		const int r = int((y - minY) / Row);
-		std::unordered_map<int, int> parity;
-		for (int li : rows[r])
-		{
-			const auto& l = m.linedefs[li];
-			const int f = FrontSector(l), b = BackSector(l);
-			if (f == b) continue;
-			const auto& v1 = m.vertexes[l.start];
-			const auto& v2 = m.vertexes[l.end];
-			const double x1 = v1.x, y1 = v1.y, x2 = v2.x, y2 = v2.y;
-			if ((y1 > y) == (y2 > y)) continue;
-			const double xi = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
-			if (xi <= x) continue;
-			if (f >= 0) parity[f] ^= 1;
-			if (b >= 0) parity[b] ^= 1;
-		}
+		if (cells.empty() || y < minY || y > maxY || x < minX || x > maxX) return -1;
+		const int cx = std::clamp(int((x - minX) / Cell), 0, cellsW - 1), cy = std::clamp(int((y - minY) / Cell), 0, cellsH - 1);
 		int best = -1;
-		for (const auto& [s, p] : parity)
-			if (p && (best < 0 || s < best)) best = s;
-		return best;
+		double bestD = 1e18;
+		for (int ring = 0; ring <= 3 && (best < 0 || bestD > ring * Cell); ++ring)
+			for (int dy = -ring; dy <= ring; ++dy)
+				for (int dx = -ring; dx <= ring; ++dx)
+				{
+					if (std::max(std::abs(dx), std::abs(dy)) != ring) continue;
+					const int gx = cx + dx, gy = cy + dy;
+					if (gx < 0 || gy < 0 || gx >= cellsW || gy >= cellsH) continue;
+					for (int li : cells[size_t(gy) * cellsW + gx])
+					{
+						const auto& l = m.linedefs[li];
+						if (FrontSector(l) == BackSector(l)) continue;
+						const double d = PointSegD(x, y, m.vertexes[l.start], m.vertexes[l.end]);
+						// equal distances (a shared vertex): the line whose
+						// direction points most at the point decides
+						if (d < bestD - 1e-6 || (std::fabs(d - bestD) <= 1e-6 && best >= 0 && Facing(li, x, y) > Facing(best, x, y)))
+						{
+							bestD = d;
+							best = li;
+						}
+					}
+				}
+		if (best < 0) return -1;
+		const auto& l = m.linedefs[best];
+		const auto& a = m.vertexes[l.start];
+		const auto& e = m.vertexes[l.end];
+		const double cross = double(e.x - a.x) * (y - a.y) - double(e.y - a.y) * (x - a.x);
+		return cross <= 0 ? FrontSector(l) : BackSector(l);
+	}
+	static double PointSegD(double x, double y, const raw_vertex_t& a, const raw_vertex_t& b)
+	{
+		const double dx = b.x - a.x, dy = b.y - a.y;
+		const double len2 = dx * dx + dy * dy;
+		const double u = len2 > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / len2, 0.0, 1.0) : 0;
+		return std::hypot(a.x + u * dx - x, a.y + u * dy - y);
+	}
+	// how squarely a line faces a point (|sin| of the angle between the line
+	// and the direction from its middle to the point)
+	double Facing(int li, double x, double y) const
+	{
+		const auto& l = m.linedefs[li];
+		const auto& a = m.vertexes[l.start];
+		const auto& e = m.vertexes[l.end];
+		const double lx = e.x - a.x, ly = e.y - a.y, px = x - (a.x + e.x) / 2.0, py = y - (a.y + e.y) / 2.0;
+		const double ll = std::hypot(lx, ly), pl = std::hypot(px, py);
+		if (ll <= 0 || pl <= 0) return 0;
+		return std::fabs(lx * py - ly * px) / (ll * pl);
 	}
 
 	// sectors reachable from 'from'; 'allowSector' and 'allowLine' restrict the walk
@@ -434,50 +886,123 @@ struct Nav
 		return seen;
 	}
 
-	// keys lying in reached sectors
-	Keys KeysIn(const std::vector<char>& reach) const
+	static double PointSeg(double x, double y, const raw_vertex_t& a, const raw_vertex_t& b)
+	{
+		const double dx = b.x - a.x, dy = b.y - a.y;
+		const double len2 = dx * dx + dy * dy;
+		const double u = len2 > 0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / len2, 0.0, 1.0) : 0;
+		return std::hypot(a.x + u * dx - x, a.y + u * dy - y);
+	}
+
+	// a thing can be picked up from its region, or from a reached region
+	// next to it: Doom touches items by their boxes (player radius 16, item
+	// radius 20) when the item is at most 56 units above the player's feet
+	// (P_TouchSpecialThing), as on the pedestals of v20's key prefabs
+	bool Touchable(double x, double y, const std::vector<char>& nreach) const
+	{
+		const int r = RegionAt(x, y);
+		if (r < 0) return false;
+		if (nreach[r]) return true;
+		const int sct = nodeSector[r];
+		for (auto [o, li] : nodeLinks[r])
+		{
+			if (!nreach[o] || floor0[sct] - floorHi[nodeSector[o]] > PlayerHeight) continue;
+			const auto& l = m.linedefs[li];
+			if (PointSeg(x, y, m.vertexes[l.start], m.vertexes[l.end]) <= 36) return true;
+		}
+		return false;
+	}
+
+	// keys that can be picked up from reached regions
+	Keys KeysIn(const std::vector<char>& nreach) const
 	{
 		Keys k;
 		for (const auto& t : m.things)
 		{
 			const int key = KeyOfThing(t.type);
 			if (key == KeyNone) continue;
-			const int s = SectorAt(t.x, t.y);
-			if (s >= 0 && reach[s]) k.have[key] = true;
+			if (Touchable(t.x, t.y, nreach)) k.have[key] = true;
 		}
 		return k;
 	}
 
-	// tags whose activating line has a reached side and its key
-	std::set<int> TagsFrom(const std::vector<char>& reach, const Keys& keys) const
+	// a line can be used (switch, walk line) from a reached side, or pressed
+	// from a reached region next to its own when it is within the use range
+	// (64 units plus the player's radius), as a switch at the back of an
+	// alcove closed by a blocking line
+	bool Usable(int li, const std::vector<char>& nreach) const
+	{
+		const int f = lineNodes[li][0], b = lineNodes[li][1];
+		if ((f >= 0 && nreach[f]) || (b >= 0 && nreach[b])) return true;
+		if (f < 0) return false;
+		const auto& l = m.linedefs[li];
+		const auto& a1 = m.vertexes[l.start];
+		const auto& a2 = m.vertexes[l.end];
+		for (auto [o, li2] : nodeLinks[f])
+		{
+			if (!nreach[o]) continue;
+			const auto& b1 = m.vertexes[m.linedefs[li2].start];
+			const auto& b2 = m.vertexes[m.linedefs[li2].end];
+			const double dist = std::min({ PointSeg(a1.x, a1.y, b1, b2), PointSeg(a2.x, a2.y, b1, b2), PointSeg(b1.x, b1.y, a1, a2), PointSeg(b2.x, b2.y, a1, a2) });
+			if (dist <= 80) return true;
+		}
+		return false;
+	}
+
+	// a gun line is activated by a hitscan crossing it: the line must be
+	// seen from a reached place (P_ShootSpecialLine)
+	bool Shootable(int li, const std::vector<char>& nreach) const
+	{
+		const auto& l = m.linedefs[li];
+		const int f = FrontSector(l), b = BackSector(l);
+		if (f < 0) return false;
+		const auto& a = m.vertexes[l.start];
+		const auto& e = m.vertexes[l.end];
+		const double mx = (a.x + e.x) / 2.0, my = (a.y + e.y) / 2.0;
+		const double lo = b >= 0 ? std::max(floor0[f], floor0[b]) : floor0[f];
+		const double hi = b >= 0 ? std::min(ceil0[f], ceil0[b]) : ceil0[f];
+		const double mz = b >= 0 && hi > lo ? (lo + hi) / 2 : (floor0[f] + ceil0[f]) / 2;
+		for (int gy = 0; gy < gridH; gy += 2)
+			for (int gx = 0; gx < gridW; gx += 2)
+			{
+				const size_t i = size_t(gy) * gridW + gx;
+				const int r = gridNode[i];
+				if (r < 0 || !nreach[r]) continue;
+				const double x = minX + (gx + 0.5) * Grid, y = minY + (gy + 0.5) * Grid;
+				if (std::hypot(x - mx, y - my) > 2048) continue;
+				const int sct = gridSector[i];
+				if (Sight(x, y, floor0[sct] + 41, mx, my, mz, li)) return true;
+			}
+		return false;
+	}
+
+	// tags whose activating line is usable with its key
+	std::set<int> TagsFrom(const std::vector<char>& nreach, const Keys& keys) const
 	{
 		std::set<int> tags;
 		for (const auto& [tag, list] : activators)
 			for (const Activator& a : list)
-			{
-				const auto& l = m.linedefs[a.line];
-				const int f = FrontSector(l), b = BackSector(l);
-				if (((f >= 0 && reach[f]) || (b >= 0 && reach[b])) && keys.Meets(a.key))
+				if (keys.Meets(a.key) && (a.gun ? Shootable(a.line, nreach) : Usable(a.line, nreach)))
 				{
 					tags.insert(tag);
 					break;
 				}
-			}
 		return tags;
 	}
 
-	// the progression from a sector: walk, take keys, use switches, repeat
-	std::vector<Stage> Progress(int start, Keys keys = {}, std::set<int> tags = {}, int maxStages = 16)
+	// the progression from some regions: walk, take keys, use switches, repeat
+	std::vector<Stage> Progress(const std::vector<int>& start, Keys keys = {}, std::set<int> tags = {}, int maxStages = 16)
 	{
 		std::vector<Stage> stages;
 		for (int i = 0; i < maxStages; ++i)
 		{
 			SetState(keys, tags);
-			Stage st{ keys, tags, Reach(start) };
-			const Keys k2 = KeysIn(st.reach);
+			Stage st{ keys, tags, {}, ReachRegions(start) };
+			st.reach = SectorsOf(st.nreach);
+			const Keys k2 = KeysIn(st.nreach);
 			Keys merged = keys;
 			for (int c = 0; c < 3; ++c) merged.have[c] = merged.have[c] || k2.have[c];
-			std::set<int> t2 = TagsFrom(st.reach, merged);
+			std::set<int> t2 = TagsFrom(st.nreach, merged);
 			t2.insert(tags.begin(), tags.end());
 			stages.push_back(std::move(st));
 			if (merged == keys && t2 == tags) break;
@@ -487,14 +1012,10 @@ struct Nav
 		return stages;
 	}
 
-	bool ExitIn(const std::vector<char>& reach) const
+	bool ExitIn(const std::vector<char>& nreach) const
 	{
-		for (const auto& l : m.linedefs)
-			if (IsIn(l.type, Exits))
-			{
-				const int f = FrontSector(l), b = BackSector(l);
-				if ((f >= 0 && reach[f]) || (b >= 0 && reach[b])) return true;
-			}
+		for (size_t li = 0; li < m.linedefs.size(); ++li)
+			if (IsIn(m.linedefs[li].type, Exits) && Usable(int(li), nreach)) return true;
 		return false;
 	}
 

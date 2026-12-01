@@ -1049,6 +1049,57 @@ Compilaciones del 2026-12-01: `build-procedural-tests-rwdi` (`obsidian_v20_tests
 
 El analizador no modela pendientes, suelos 3D ni todos los mecanismos de prefabs (véase [KNOWN_ISSUES.md](KNOWN_ISSUES.md)): en algunos mapas, también clásicos, no alcanza todas las llaves o la salida. No hay todavía partidas completas sin trucos ni evaluación visual de los bucles con escalones; ambas forman parte de 1.4.5 y de la evaluación del responsable.
 
+## FASE 1.4 — Entrega final (1.4.1–1.4.5)
+
+Compilaciones del 2026-12-01 (tarde): `build-procedural-tests-rwdi` (`obsidian_v20_tests`, `RelWithDebInfo`) y `build-bloom-phase124a` (`uzbloom.exe`). Runtime de pruebas `build-runtime-phase1.3-uzbloom-test`; el runtime de juego `build-runtime-phase1.3-uzbloom` se actualizó con el mismo ejecutable cuando no estaba en uso. Receta del director: 2.
+
+### Herramientas nuevas
+
+- `build-phase14/corpus2.sh <dir> <advanced|classic> semillas...`: mapas 2, 4 y 6 de un episodio de 7 (`float_size=Progressive` 20–55, tamaños crecientes) por semilla, temas tech/urban/hell en turno, 4 procesos.
+- `build-phase14/summary.py <dir-avanzado> <dir-clásico> [salida.md]`: tabla por mapa y medias de los criterios de calidad de ambos perfiles.
+- `build-phase14/compare.sh <semilla> <mapa> <tema> [dir]`: PWAD clásico y avanzado para Ultimate Doom Builder, registros y plantas (`build-phase14/tools/draw.py`; en verde lo alcanzable, círculos en las conexiones del director y en los monumentos).
+- `UZB_EVAL_DEBUG=1`: vuelca la frontera de lo alcanzable, las llaves no alcanzadas y las regiones de bloqueo.
+
+### Resultados
+
+- **Clásico intacto.** `validate_obsidian_v20.sh`: 47/47 PASS (`build-phase129-reference/validate-phase14c.txt`). Semilla 123456, mapa 4, tech: md5 `feee8cdd…` sin director y con el análisis clásico (`V20_DIRECTOR=classic`). El cambio posterior a esa validación (alternativa de atajo a bucle con llave) solo actúa con el director planificando.
+- **Determinismo.** Avanzado, semilla 4242, mapa 4, urban: dos generaciones con md5 `ffe2e63b…`. En el motor (`-procprofile advanced -procgame 1 -seed 4242`), dos procesos generaron PE1M1–PE1M4 con informes idénticos.
+- **Guardar y cargar.** PE1M3 guardado con el perfil avanzado y cargado en otro proceso: mismo mapa (2.131 sectores, 13.189 linedefs). Con `-procprofile classic` la carga se rechaza («this savegame was made with another procedural configuration»). La receta 2 cambia el digest: las partidas avanzadas de la receta 1 tampoco se cargan.
+- **Corpus comparativo** (semillas 1, 777, 4242, 2002, 31337 y 90210; mapas 2, 4 y 6; 18 mapas por perfil, todos con código 0; `build-phase14/e5a` avanzado, `build-phase14/e3c` clásico, resumen en `build-phase14/e5-summary.md`):
+
+  | | Avanzado | Clásico |
+  |---|---|---|
+  | Calidad media (0–100) | **57,8** | 25,6 |
+  | Bucles significativos | 0,48 | 0 |
+  | Reutilización | 0,76 | 0 |
+  | Retornos por otra entrada | 0,76 | 0 |
+  | Retornos desde otra altura | 0,42 | 0 |
+  | Atajos (habitaciones ahorradas) | 0,34 | 0 |
+  | Variedad de recorridos | 0,38 | 0 |
+  | Anticipación | 0,39 | 0,36 |
+  | Landmarks | 0,20 | 0,26 (habitación mayor como referencia) |
+  | Contraste lumínico | 0,55 | 0,43 |
+  | Contraste espacial | 0,82 | 0,76 |
+  | Ritmo | 0,90 | 0,73 |
+  | Coherencia constructiva | 0,74 | 0,72 |
+  | Riqueza arquitectónica (indicador) | 1,00 | 1,00 |
+  | Progresión demostrada por el modelo | 8/18 | 9/18 |
+  | Tiempo total de generación (4 procesos) | 390 s | 330 s |
+
+- Construcciones del director en los 18 mapas: 24 puentes, 66 pares candidatos, 61 conexiones planificadas; 16 bucles (11 con escalones), 5 bucles con llave, 1 atajo con interruptor, 5 caídas, 3 ventanas, 31 descartadas. Verificación sobre el mapa: 22 bucles y 4 caídas verificados, **1 fallo** (una caída de 128 unidades sin paso en el modelo). Patrón principal construido en 10 de 18 mapas (los otros 8, «not built» en el informe). Reglas de diseño: 16 monumentos, 77 cambios de presión por rol, 13 recompensas, 36 intenciones de techo, 68 cambios de luz, 1 encuentro al regresar, 5 encuentros en la arena, 15 pistas de secretos (estilo `more`).
+- Ajustes hechos con la evidencia del corpus: un bucle con desnivel de 24 resultó de un solo sentido (el prefab de puerta añade su propio escalón) y una caída de 32 no tenía paso; desde entonces una puerta solo une desniveles de hasta 16 (más, escalones) y una caída exige más de 48. Los atajos sin armario libre para el interruptor pasan a bucle con la misma llave.
+- **Modelo de navegación**: se corrigieron en esta entrega llaves en pedestal (se cogen tocándolas desde el lado), interruptores al fondo de nichos con línea bloqueante (se pulsan desde fuera), sectores de control a ±16.000, pendientes `Plane_Align`, suelos 3D sólidos y, sobre todo, la fusión de sectores del backend CSG: el grafo trabaja con regiones conexas, no con números de sector (antes podía «unir» un depósito de monstruos con una sala). Regiones de posible bloqueo encontradas: 2 mapas avanzados y 3 clásicos; las del avanzado no están en conexiones del director (fosos y huecos de v20 o límites del modelo).
+- **Evaluación**: 0,58 s de media por mapa avanzado en el ejecutable de pruebas (incluye rayos de visión y progresión); en el motor solo se ejecuta con el perfil avanzado.
+- **Capturas en el juego** (`build-phase14/screens14`, 16 imágenes y el registro): monumento (`Huge_generator_turbine`) en PE1M2, un bucle de PE1M2, un monumento de terminales en PE1M3. Para situar la cámara se usaron `warp`, `god` y `notarget`: no son partidas. Una de las posiciones de PE1M3 cayó fuera del mapa y muestra el vacío.
+- **Comparación para Ultimate Doom Builder**: `build-phase14/compare14` (4242-2-tech, 31337-2-tech, 4242-4-urban, 777-4-urban, 2002-6-hell, 90210-6-hell), cada uno con su PWAD clásico y avanzado, planta y registro.
+
+### Límites
+
+- El modelo no demuestra la progresión en la mitad de los mapas de **ambos** perfiles (agua profunda, suelos 3D no sólidos, mecanismos de prefabs, movimiento real); esos mapas no están demostrados como imposibles, solo no demostrados.
+- No se han jugado partidas completas sin trucos: quedan para la evaluación del responsable, junto con la evaluación visual de escalones, monumentos y ritmo.
+- Los landmarks se ven desde menos habitaciones que la habitación mayor de los mapas clásicos: el monumento está en el suelo de la sala y se mide a su altura; las rutas hacia el landmark se prefieren, pero las vistas largas dependen de las ventanas que v20 permita.
+- Los encuentros al regresar son raros (1 en 18 mapas): requieren una meta en la habitación posterior de una ruta y un armario libre en la anterior.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |
@@ -1063,3 +1114,47 @@ El analizador no modela pendientes, suelos 3D ni todos los mecanismos de prefabs
 | Red | Dos o más procesos, contenido desordenado o diferente, hash discrepante, barrera de carga, transición y demo |
 
 Registrar para cada ejecución: commit, versión/hash del ejecutable, configuración, receta/semilla, manifiesto ordenado de recursos, comando relativo, backend, resultado esperado/real, código de proceso, logs y acciones humanas. No versionar los IWAD de prueba; para automatización distribuida utilizar únicamente fixtures propios o contenido redistribuible autorizado.
+
+## FASE 1.4.5 — Segunda iteración: aceptación, prueba masiva y evaluación del responsable
+
+Compilaciones del 2026-12-01/02: `build-procedural-tests-rwdi`, `build-bloom-phase124a`. Herramientas nuevas en `build-phase14/` (ignorado por Git): `mass.sh` (una semilla por mapa, niveles 1–7 y temas en rotación, solo registro y md5), `mass_summary.py`, `diagrun.sh`, `tools/zoom.py` (planta ampliada con alturas y especiales) y variables `UZB_EVAL_DIAG`, `UZB_EVAL_SECTOR`, `UZB_EVAL_REACH`, `UZB_ATTEMPTS`, `V20_FORCE_ATTEMPT`, `UZB_ACCEPT_BUDGET`.
+
+### Prueba masiva con aceptación (1.024 semillas, perfil avanzado, 16 intentos)
+
+`build-phase14/m2a`, código anterior a la elección del landmark por tamaño. Todas las cifras con 14 procesos en paralelo:
+
+- **Aceptación:** 1.024 de 1.024 mapas aceptados. 500 (48,8 %) al primer intento; media de 2,12 intentos y máximo de 14. Se rechazaron 1.143 de 2.167 intentos (52,7 %).
+- **Causas de rechazo:** patrón no construido sobre el mapa, 1.068; objetivos no alcanzados, 120; progresión no demostrada, 96; conexión del director no verificada, 68; geometría (límite del formato binario), 22.
+- **Mapas aceptados:** el 100 % tiene geometría válida, progresión demostrada, ningún bloqueo, objetivos alcanzables y el patrón construido sobre la geometría.
+- **Pasada clásica de referencia** (726 mapas antes de detenerla): progresión demostrada en 694, sin bloqueo en 481.
+- **Transformaciones:** 1.290 encuentros instalados, 1.287 verificados sobre el mapa (99,8 %). 600 de 1.024 mapas alcanzan el objetivo de la intensidad.
+- **Landmarks:** se ven desde 0,98 habitaciones de media, frente a 1,02 de la habitación mayor del clásico. No lo superaba; después se cambió la elección (véase abajo) y no se repitió la prueba masiva.
+- **Tiempos:** 80,7 s de media por mapa avanzado (reintentos y evaluación) y 26,3 s por mapa clásico.
+
+Una primera pasada con el código anterior a las correcciones del verificador (`m0a-before-fixes`) daba 2,43 intentos de media y 43 % al primer intento.
+
+### Correcciones del verificador encontradas en el diagnóstico
+
+Están descritas en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md) (1.4.5, segunda iteración). En la muestra de 24 mapas no demostrados, los que el modelo no podía demostrar pasaron de 24 a 3 tras las correcciones de regiones, ranuras, interruptores en nichos, líneas de disparo y rangos de Boom. Los fosos sin salida se resolvieron con barandillas.
+
+### Jugador automático
+
+En 4 mapas (PE1M1, semillas 4242, 777, 2002 y 31337, dificultad 1) llegó a 16–24 de 24–27 objetivos (contando los reintentos), con 0–1 muertes, sin terminar ninguno dentro de 30 minutos de juego. Se atasca en tramos concretos. **No demuestra que un mapa sea completable**; la prueba es el verificador. Queda como herramienta de diagnóstico.
+
+### Evaluación del responsable (2026-12-02)
+
+Jugó PE1M1 y PE1M2 del perfil avanzado sin trucos. Opinión:
+- los mapas se pueden terminar, son algo difíciles y el ritmo de combate es bueno;
+- no vio nada raro a nivel visual;
+- **no percibió la circularidad** ni diferencias de diseño respecto al sistema anterior;
+- el tiempo de carga (hasta un minuto con reintentos, agravado por las pruebas en segundo plano) es inadmisible.
+
+**Decisión:** quitar los reintentos y mantener el perfil avanzado opcional. El clásico sigue siendo el perfil por defecto.
+
+### Estado tras la decisión (un solo intento)
+
+- **Carga en el motor** (semilla 4242, máquina sin carga): clásico 5,0 / 7,1 / 6,5 s; avanzado 5,3 / 6,4 / 8,5 s en PE1M1–PE1M3.
+- **Clásico:** md5 `feee8cdd…` (semilla 123456, mapa 4).
+- **Determinismo del avanzado:** dos generaciones con md5 `1330c60f…` (semilla 4242, mapa 4, urban).
+- **Paridad:** `build-phase129-reference/validate-phase14e.txt`.
+- Con un solo intento, en torno a la mitad de los mapas avanzados no cumple alguna comprobación obligatoria del evaluador (casi siempre el patrón; a veces la progresión no demostrada por el modelo). Se entregan igualmente y el informe lo indica.

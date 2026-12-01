@@ -126,7 +126,7 @@ La entrada de contenido es un IWAD válido y, opcionalmente, PWAD/PK3 cargados m
 
 ### UZBloom Advanced Level Design Director (FASE 1.4)
 
-Estado: **en curso**. Código en `src/procedural/obsidian/v20_director.h/.cpp`. Con el perfil clásico `Context::director` es nulo y ningún gancho se ejecuta.
+Estado: **implementado (1.4.0–1.4.5); perfil avanzado opcional, sin reintentos en el juego**. Tras jugar dos mapas sin trucos, el responsable no percibió la circularidad y descartó los reintentos por el tiempo de carga (2026-12-02). Véase [TESTING.md](TESTING.md) y [KNOWN_ISSUES.md](KNOWN_ISSUES.md). Código en `src/procedural/obsidian/v20_director.h/.cpp` (planificación y verificación de rutas), `v20_director_design.cpp` (reglas de diseño), `v20_director_eval.cpp` (evaluación) y `v20_director_nav.h` (navegación, progresión y visión sobre el mapa Doom). Con el perfil clásico `Context::director` es nulo y ningún gancho se ejecuta.
 
 #### 1.4.0 — Análisis del pipeline (hecho)
 
@@ -145,9 +145,13 @@ Puntos de intervención elegidos:
 | `Director_after_quests` | tras `Quest_make_quests` | conexiones circulares (`is_cycle`, fuera de la división en quests) según la relación de cerraduras |
 | `Director_after_heights` | tras `Room_set_sky_heights` | resuelve cada conexión con las alturas reales |
 | `Director_after_borders` | tras `Room_border_up` | instala las ventanas de las conexiones no transitables |
-| `Director_verify` | tras el backend CSG | comprueba los recorridos sobre el mapa Doom |
+| `Director_verify` | tras el backend CSG | comprueba los recorridos sobre el mapa Doom y llama a `Director_evaluate` |
+| `Director_plan_design` | final de `Director_after_quests` | roles de ritmo, presión, recompensas, intenciones de techo (1.4.2, 1.4.4) |
+| `Director_after_lighting` | tras `Layout_indoor_lighting` | contraste lumínico y luz en metas, landmarks y tensión (1.4.2) |
+| `Director_design_after_heights` | final de `Director_after_heights` | encuentros al regresar y en la arena, pistas de secretos (1.4.2, 1.4.4) |
+| `Director_after_decorate` | tras `Layout_decorate_rooms(2)` | monumentos de los landmarks con prefabs de v20 (1.4.3) |
 
-#### 1.4.1 — Circularidad (primera entrega)
+#### 1.4.1 — Circularidad y planificación espacial (implementado)
 
 Relación de cerraduras entre las dos habitaciones (cerraduras de quest en la ruta desde el inicio):
 
@@ -156,11 +160,13 @@ Relación de cerraduras entre las dos habitaciones (cerraduras de quest en la ru
 - una contenida en la otra: atajo con interruptor en el lado de más cerraduras (barrotes `intraroom` de v20, interruptor en un armario de esa habitación);
 - otro caso: solo una caída desde el lado de más cerraduras o una ventana.
 
-Con las alturas reales: escalón de hasta 24 → bucle con puerta o arco; diferencia de 25 a 96 entre habitaciones con las mismas cerraduras → bucle con escalones (el `edge_steps` de `render.lua`, que v20 nunca alcanza, portado); diferencia mayor → caída de un solo sentido si la habitación baja no está tras más cerraduras que la alta; resto → ventana (según `anticipation`) o nada. Se exige altura libre de 112 (puerta) o 128 (ventana). Las puertas con llave de v20 solo existen de 2 seeds, así que el director usa aberturas de 2 seeds cuando la pared compartida lo permite.
+Con las alturas reales: desnivel de hasta 16 → bucle con puerta o arco (también bucle con llave y atajo; con 24 el prefab de puerta añade su propio escalón y el paso quedó de un solo sentido en el corpus); de 17 a 96 entre habitaciones con las mismas cerraduras → bucle con escalones (el `edge_steps` de `render.lua`, que v20 nunca alcanza, portado); más de 48 → caída de un solo sentido si la habitación baja no está tras más cerraduras que la alta; resto → ventana (según `anticipation`) o nada. Se exige altura libre de 112 (puerta) o 128 (ventana). Las puertas con llave de v20 solo existen de 2 seeds, así que el director usa aberturas de 2 seeds cuando la pared compartida lo permite.
 
-Patrones (`main_loop`, `hub`, `figure_eight`, `nested`, `spiral`, `parallel`, `vertical_return`) son **preferencias** de puntuación al elegir pares: longitud de la ruta cerrada, paso por el hub, solape con bucles ya elegidos (un cruce para la figura de ocho, contención para los anidados), retorno de habitaciones tardías a tempranas y preferencia por caídas. No se garantiza que el patrón elegido aparezca: depende de las habitaciones que se tocan.
+Patrones (12): `main_loop` (bucle principal), `hub` (hub central con ramas), `hub_web` (hub con ramas interconectadas), `figure_eight`, `nested` (bucles anidados), `spiral` (progresión en espiral), `parallel` (rutas paralelas interconectadas), `vertical_return` (retorno vertical), `visible_goal` (objetivo visible con acceso diferido), `shortcut_route` (ruta principal con atajo desbloqueable), `perspectives` (una zona desde varias perspectivas) y `arena` (arena central reutilizada). Cada mapa tiene un patrón principal y, con probabilidad 1/2, uno secundario con la mitad de peso (`pattern` y `pattern2` en `PROCINFO` los fijan). Los patrones son **preferencias y restricciones**: puntúan los pares al elegir las conexiones (longitud de la ruta cerrada, paso por el hub o un landmark, solape o contención con bucles ya elegidos, relación de cerraduras, metas en la habitación posterior) y, tras la selección, `PatternHolds` comprueba que la estructura existe en el conjunto elegido (ruta de 4 o más habitaciones, dos rutas por el hub, una ruta con el hub en medio, dos rutas que comparten una habitación, una contenida en otra, etc.). Si el patrón principal salió de la semilla y no se realiza, el director prueba los siguientes patrones en orden, con un **presupuesto de 3 intentos deterministas**, y se queda con el primero realizable. Después de `Director_after_heights` vuelve a comprobarlo con lo que las alturas permitieron y lo registra en el informe (`pattern ... built` o `not built`). Un patrón forzado en `PROCINFO` no se sustituye.
 
-No implementado todavía en 1.4.1: anidamiento y figura de ocho verificados como tales, retorno a una misma sala por una tercera entrada como objetivo, atajos con interruptor observados en el corpus (implementados, ninguno se materializó), pasillos nuevos más largos que 2 seeds.
+Atajos desbloqueables: además de los pares con cerraduras anidadas, un par separado por una cerradura de quest se convierte en atajo con probabilidad `shortcuts` (×1,6 con `shortcut_route`): barrotes `intraroom` de v20 que abre un interruptor en la habitación posterior, en lugar de una segunda puerta con llave. El jugador ve el paso cerrado desde el lado temprano antes de abrirlo.
+
+Pasillos nuevos de más de 2 seeds: no se crean. Los puentes extienden suelo de habitaciones existentes; un pasillo nuevo supondría un tipo de habitación que v20 no prevé en su división de quests. Se documenta como límite en [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 #### Principios de Romero: fuentes
 
@@ -169,11 +175,94 @@ Reglas documentadas por John Romero:
 1. Según la [Doom Wiki](https://www.doomwiki.org/wiki/John_Romero): cambiar la altura del suelo al cambiar su textura; texturas de borde entre segmentos de pared y puertas distintos; alineación estricta de texturas; contraste en todo el nivel (luz y oscuridad, espacios estrechos y abiertos); si el jugador ve el exterior, debe poder llegar a él; varias zonas secretas en cada nivel; que el nivel haga volver al jugador a las mismas zonas varias veces; puntos de referencia fáciles de reconocer.
 2. En su autobiografía *Doom Guy: Life in First Person* (citada en [I Cast Light!, 2024](https://icastlight.blogspot.com/2024/01/lessons-from-hell-john-romeros-level.html)): inicio que ofrezca decisiones o impresione; inicio acorde a su propósito; reutilizar zonas para afianzar la comprensión del espacio; contraste en luz, sonido y acción; cambios de textura de pared o suelo acompañados de cambio de altura o textura de borde; al menos cuatro secretos; al resolver una parte, el jugador ya sabe adónde ir; aprovechar las capacidades del motor.
 
-Principios de FPS clásicos añadidos por UZBloom (no atribuidos a Romero): compresión y expansión espacial, anticipación visual de objetivos, ritmo de exploración y combate, atajos desbloqueables desde el lado posterior. La aplicación de estas reglas (1.4.2) está **pendiente**; 1.4.1 cubre la reutilización y el retorno.
+Principios de FPS clásicos añadidos por UZBloom (no atribuidos a Romero): compresión y expansión espacial, luz que dirige la atención a los objetivos, anticipación visual de objetivos, ritmo de exploración y combate, encuentros al regresar, atajos desbloqueables desde el lado posterior.
 
-#### Pendiente (1.4.2–1.4.5)
+#### 1.4.2 — Reglas de Romero (implementado)
 
-1.4.2 reglas constructivas, espaciales y lumínicas; 1.4.3 relaciones visuales verificadas y landmarks con prefabs de v20; 1.4.4 transformaciones y ritmo de combate; 1.4.5 corpus diferencial, plantas y partidas completas.
+Código: `v20_director_design.cpp`. Las reglas no dibujan geometría propia; fijan los campos que v20 lee después. Todas son configurables (`romero` escala las de contraste y secretos; cada una tiene su intensidad) y ninguna es una restricción absoluta: se aplican con probabilidad según la intensidad y v20 conserva su variedad.
+
+| Regla | Origen | Realización en v20 | Evidencia sobre el mapa |
+|---|---|---|---|
+| Contraste espacial (compresión y expansión) | Romero (contraste estrecho/abierto) + UZBloom | `Director_plan_design`: `height_style` `tall` para habitaciones al menos 1,5 veces mayores que la anterior, landmarks, arena y clímax (con `height_profile` `normal`); `short` para habitaciones de tensión, pequeñas o mucho menores que la anterior, y para el pasillo que entra en una habitación `tall`. `Room_floor_ceil_heights` respeta un `height_style` ya fijado y garantiza el paso (`min_h`, `ceil_ensure_traversibility`) | conexiones entre habitaciones con un 30 % de diferencia de altura media o el doble de área |
+| Contraste lumínico y luz que dirige la atención | Romero (luz y oscuridad) + UZBloom (atención) | `Director_after_lighting`, tras `Layout_indoor_lighting`: habitaciones con meta, clímax y landmarks a `bright`; habitaciones de tensión a `dark` (o `verydark` tras una brillante); el resto contrasta con la anterior con probabilidad `light_contrast`. Se desplaza `base_light` de cada área en la diferencia entre niveles (32 por nivel, por `float_overall_lighting_mult`), conservando la variación aleatoria de v20 | conexiones con 16 o más de diferencia de luz media; habitaciones con meta más luminosas que la anterior |
+| Exteriores: verlos y luego visitarlos | Romero | las conexiones no transitables se convierten en ventana con probabilidad `anticipation`, ×1,5 si une interior y exterior y ×1,5 si una de las dos tiene meta | exteriores (techo `F_SKY1`) vistos desde zonas alcanzables y no alcanzables |
+| Secretos con pista | Romero (varios secretos) + UZBloom (pista) | estilo `secrets` de v20 a `some`/`more`/`heaps` según `secrets × romero` (`Director_begin_level`); la puerta secreta muestra la textura de la habitación oculta, o la de la fachada de la zona (`Director_design_after_heights`, `E.wall_mat`) | sectores secretos y cuántos son alcanzables |
+| Reutilización espacial | Romero | 1.4.1 (bucles, retornos) y la preferencia `reuse` por cierres que vuelven a habitaciones tempranas, al hub y a los landmarks | habitaciones en rutas cerradas, habitaciones con varias entradas |
+| Coherencia constructiva | Romero | v20 ya cambia la altura con el material del suelo y enmarca puertas con prefabs; el director no añade materiales nuevos: los escalones usan `steps_mat` del tema, las ventanas `Junction_calc_wall_tex` y los puentes el suelo de su habitación | cambios de textura de suelo sin cambio de altura en líneas de dos caras (excluidos líquidos, puertas y sectores móviles) |
+
+No se implementa la alineación de texturas ni el sonido: dependen del backend CSG de v20 (alineación) y del motor (sonido), fuera del alcance de un director de diseño sobre v20.
+
+#### 1.4.3 — Anticipación y landmarks (implementado)
+
+- **Landmarks** (`Director_choose_landmarks`, antes de los pares): el hub y las habitaciones grandes y bien conectadas en la parte central del nivel (1 landmark, 2 con `landmarks` ≥ 0,7; nunca contiguos). Se prefieren cierres y ventanas hacia ellos (se reconocen desde varias rutas), reciben `height_style` `tall`, luz `bright` y un **monumento**: tras `Layout_decorate_rooms(2)`, `Director_after_decorate` toma el mayor chunk libre del suelo (no de paso obligado, sin hundimiento) y coloca el mayor prefab `decor` de v20 que cabe (después el más alto y el más probable), con los mismos requisitos de `Fab_find_matches` que la decoración de v20 (tamaño, altura, entorno, tema). Si ningún prefab mide 96 o más, no hay monumento.
+- **Relaciones visuales**: ventanas de 1.4.1 (conexiones no realizables) y preferencias de 1.4.2. La **verificación** se hace sobre la geometría final (`Director_evaluate`, `DirectorNav::Sight`): rayo entre el ojo del jugador (41 sobre el suelo) y el objetivo contra las líneas del mapa, con el hueco de cada línea de dos caras (puertas cerradas bloquean; barrotes y vallas de textura media no, como en el chequeo de visión de Doom). Un objetivo está **anticipado** si se ve desde un punto de una etapa anterior de la progresión (antes de tener la llave que lo abre) o desde un punto que exige un rodeo (camino a pie de al menos el doble de la distancia recta y 1024 unidades). Se miden llaves y salida, puertas con llave vistas desde 512 unidades o más antes de tener su llave, monstruos vistos antes de alcanzarlos, y desde cuántas habitaciones se ve cada landmark (su monumento).
+
+#### 1.4.4 — Transformaciones y ritmo (implementado)
+
+- **Ritmo** (`Director_plan_design`): cada habitación recibe un rol a lo largo de `lev_along`: `intro` (inicio, presión baja), `combat` (habitaciones con meta, alta), `climax` (salida, alta), `arena` (hub y landmarks, media), `tension` (la anterior a una meta, baja y oscura), `rest` (la siguiente a un combate o landmark, baja, con recompensa de salud `R.uzb_reward` que lee `Item_pickups_for_class`), `transit` (pasillos, sin cambios) y, para el resto, alternancia `exploration`/`combat` sin tres iguales seguidas. El rol fija la `pressure` de v20, que `Monster_fill_room` ya usa; los algoritmos de combate de v20 no cambian.
+- **Transformaciones** (`Director_design_after_heights`): con mecanismos de v20 y de Doom: (1) **encuentro al regresar**: si la habitación posterior de una ruta del director tiene una meta (llave o interruptor), cogerla abre un armario trampa (`TRAP`, disparador `W1_OpenDoorFast` de `Layout_add_traps`) en la habitación anterior, que la ruta hace cruzar de nuevo; (2) **arena reutilizada**: una meta posterior cuya ruta de vuelta pasa por el hub o un landmark abre un armario trampa en él; (3) **atajos que se abren** (1.4.1); (4) **cambios de accesibilidad vertical**: escalones y caídas de 1.4.1. Si la meta ya tenía disparador de trampa de v20, se reutiliza su etiqueta.
+- **Validación de bloqueos**: el modelo de progresión (`DirectorNav::Progress`) repite el recorrido cogiendo llaves y usando interruptores (líneas de activación alcanzables, con su llave; interruptores al fondo de un nicho se pulsan desde fuera, alcance de uso 64 + radio) hasta que nada cambia. En cada etapa, las regiones a las que se entra en un solo sentido y desde las que no se vuelve al inicio deben seguir llevando a la salida.
+
+#### 1.4.5 — Evaluación y comparación (implementado)
+
+`Director_evaluate` (`v20_director_eval.cpp`) se ejecuta con los dos perfiles (el clásico como análisis, sin cambiar su mapa) y separa:
+
+- **Restricciones obligatorias**: geometría válida para el cargador (referencias de vértices, lados y sectores, un inicio de jugador, límites del formato binario), progresión demostrada por el modelo (llaves en orden hasta la salida), ausencia de regiones de bloqueo, objetivos alcanzables. El determinismo, la compatibilidad con el cargador y los presupuestos de tiempo se comprueban con las herramientas de prueba (md5 repetidos, carga en el motor, tiempos del corpus).
+- **Criterios ponderados**, cada uno con su evidencia en el informe: bucles significativos (cierres verificados sobre rutas de 3 o más habitaciones, peso 3), reutilización (2), retornos por otros accesos (2), retornos desde otra altura (1,5), atajos (habitaciones ahorradas, 1,5), anticipación (2), landmarks (1,5), contraste espacial (1), contraste lumínico (1), coherencia constructiva (1), variedad de recorridos (ciclos independientes del grafo de habitaciones, 1), ritmo (cambios de intensidad de monstruos por área y metas por encima de la mediana, 1,5) y riqueza arquitectónica (texturas y sectores por habitación, como indicador, 1). La puntuación es la media ponderada sobre 100. El número de sectores o líneas nunca es un criterio de calidad por sí solo.
+- Límites del modelo: no simula el movimiento real (radio del jugador, empujes, saltos), aproxima pendientes y suelos 3D sólidos como rangos, y no modela los suelos 3D no sólidos ni los mecanismos ACS. Cuando no demuestra la progresión, el informe dice «not proven by the model», no «imposible»; esos mapas necesitan comprobación en el juego.
+
+#### 1.4.5 (segunda iteración) — Aceptación de mapas, verificador ampliado y jugador automático
+
+Criterios fijados por el responsable el 2026-12-01: progresión validada en el 100 % de los mapas aceptados, ningún bloqueo conocido, patrón principal en al menos el 95 % comprobado sobre la geometría final, landmarks mejores que en el clásico, transformaciones configurables y verificables, determinismo del 100 %, paridad 47/47, al menos 1.024 semillas, validación en Ultimate Doom Builder y partidas completas sin trucos. Restricciones: no rebajar el evaluador, no desactivar funciones avanzadas, investigar la causa de las semillas problemáticas, no favorecer al perfil avanzado en las métricas y no usar trucos en las pruebas jugables.
+
+**Aceptación** (`GenerateAccepted`, `DirectorAccepts`). En el perfil avanzado, un mapa solo se entrega si su evaluación sobre el mapa final cumple todo lo siguiente:
+- geometría válida;
+- progresión demostrada hasta la salida;
+- todas las llaves y la salida alcanzables;
+- ninguna región de bloqueo y todas las comprobadas;
+- todas las conexiones del director verificadas;
+- patrón principal construido sobre la geometría.
+
+Si no, se reconstruye con el intento siguiente: otro flujo aleatorio del nivel, derivado de la semilla, el número de nivel y el número de intento, con un máximo de 16 intentos. **Decisión del responsable (2026-12-02): en el juego no hay reintentos.** Con reintentos la carga de un mapa llegaba al minuto y la circularidad no se percibía jugando, así que el motor genera un solo intento y solo informa de las comprobaciones (`mandatory checks: passed/FAILED`). Los reintentos siguen disponibles en las herramientas de prueba (`UZB_ACCEPT_BUDGET=16`). Cada intento parte de una copia nueva de los datos de Obsidian, porque la generación modifica las tablas. Las causas de cada rechazo quedan en el informe (`acceptance: ... rejected attempt k: ...`). El perfil clásico no se acepta ni se reintenta: es la referencia inalterada.
+
+**Verificador ampliado** (`v20_director_nav.h`). Las causas que impedían demostrar la progresión de mapas de v20 se investigaron mapa a mapa y se corrigieron en el modelo:
+- **Regiones exactas:** cada contorno exterior de un sector, con sus agujeros, es una región. El backend fusiona sectores alejados; la versión anterior usaba una rejilla y partía salas con cuellos estrechos.
+- **Ranuras estrechas:** una franja más baja de menos de 32 unidades entre dos zonas se cruza, porque Doom mantiene al jugador sobre el suelo más alto bajo su caja (`P_CheckPosition`). Es el caso del último peldaño de los prefabs `Stairs_standing_*`.
+- **Grietas:** no se entra en regiones más estrechas que el jugador y más bajas que todos sus vecinos.
+- **Llaves en pedestal:** se cogen por contacto desde el lado.
+- **Interruptores en nichos con línea bloqueante:** se pulsan desde fuera (alcance de uso).
+- **Líneas de disparo:** se activan si son visibles desde una zona alcanzable (activadores Boom 4 y 5, y vanilla 24, 46 y 47).
+- **Puertas genéricas de Boom:** los rangos con y sin llave estaban invertidos. Ahora son 0x3800–0x3BFF con llave y 0x3C00–0x3FFF sin llave, como en `xlat/base.txt`.
+- **Pendientes y suelos:** pendientes `Plane_Align` y suelos 3D sólidos.
+- **Sectores de control:** se excluyen los sectores de control del backend.
+- **Sector de un punto:** se toma del lado de la línea más cercana. La paridad par/impar fallaba donde el backend deja contornos abiertos.
+- **Caja local de cada cierre:** cuenta también las regiones que la atraviesan.
+- **Ventanas:** se verifican con varios puntos y alturas de la sala de enfrente.
+
+**Fosos sin salida.** Las regiones de bloqueo que quedaban eran fosos de líquido (lava, slime, nukage) o fosos profundos de v20 de los que no se puede salir. En el perfil avanzado, `Director_guard_pits` pone barandillas en los bordes por los que se cae a ellos: líneas infranqueables con textura `MIDBARS3` en un *sidedef* propio. No cortan ninguna ruta necesaria, porque desde esas regiones no se llega a la salida. Después el mapa se vuelve a verificar.
+
+**Patrones con alternativas.** Cuando el patrón de la semilla no cabe en la distribución de salas, el planificador prueba los 12 patrones en orden. Además:
+- se planifican hasta 12 conexiones candidatas;
+- se conservan todas las realizables si el límite de `circularity` eliminaría las que forman el patrón;
+- el encuentro de la arena se instala siempre en un mapa `arena`;
+- en `shortcut_route` cuenta como atajo una caída desde el lado con más cerraduras hacia la zona anterior;
+- `visible_goal` se da por cumplido si los rayos sobre el mapa ven una llave o la salida antes de que sea alcanzable.
+
+**Umbrales de los cierres.** Ajustados con el corpus:
+- puerta o arco: desnivel de hasta 16 (con 24, el escalón del prefab de puerta dejó un paso de un solo sentido);
+- escalones: de 17 a 96;
+- caída: más de 40.
+
+**Transformaciones.**
+- **Objetivo:** `transformations` fija cuántos encuentros instala el director, `round(4 × intensidad)`, en la ruta de vuelta de las metas posteriores además de en los cierres y la arena.
+- **Verificación sobre el mapa:** cada encuentro debe abrirse en una etapa posterior a aquella en que se visitó la zona de al lado.
+- **Medición:** se registran los encuentros verificados del director y, por separado, todos los mecanismos del mapa que cambian una zona ya visitada.
+
+**Jugador automático** (`src/procedural/proc_autoplay.cpp`, `+uzb_autoplay 1`):
+- **Plan:** sale del mismo modelo de progresión: llaves y activadores etapa a etapa, y por último la salida.
+- **Recorrido:** A* sobre una rejilla de 16 unidades con el radio del jugador, las reglas de paso del modelo y saltos de teletransporte. Planifica con el estado de la etapa del objetivo y recurre al estado más abierto si no hay camino.
+- **Controles:** solo genera el `ticcmd` del jugador (avanzar, girar, lateral, usar, disparar). No usa trucos, teletransportes ni cambios de reglas; al morir reinicia el mapa como el juego.
+- **Opciones:** `uzb_autoplay_quit`, `uzb_autoplay_limit` y `uzb_autoplay_dump`. Para ir rápido se lanza con `-singletics` e `i_pauseinbackground 0`.
 
 ## Contratos entre componentes
 

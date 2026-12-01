@@ -36,6 +36,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <unordered_map>
 
 namespace BloomProc::Obsidian::V20
@@ -135,13 +136,35 @@ void Director_choose_landmarks(Context& c, Table* LEVEL)
 		const double size = RoomSize(R);
 		if (size < 6) continue;
 		const double along = N(Or(Get(R, "lev_along"), Value(0.5)));
-		double s = double(Seq(Get(R, "conns")).size()) * 2 + size / 8;
-		if (R == d.hub) s += 4;
-		if (along > 0.2 && along < 0.75) s += 2;
-		if (Get(R, "is_outdoor").Truthy()) s += 1; // courtyards are seen from many rooms
+		// large rooms and courtyards are seen from many places, above all
+		// those that touch many rooms (where windows can open onto them);
+		// the hub and well connected rooms are crossed often
+		std::set<Table*> touching;
+		for (Table* A : Seq(Get(R, "areas")))
+			for (Table* S : Seq(Get(A, "seeds")))
+				for (int dir = 2; dir <= 8; dir += 2)
+				{
+					const Value Nb = Seed_neighbor(c, S, dir, Value{}, c.Global("SEEDS"));
+					if (!Nb.IsTable() || !Nb["area"].IsTable()) continue;
+					Table* R2 = TT(Nb["area"]["room"]);
+					if (R2 && R2 != R && !Get(R2, "is_secret").Truthy()) touching.insert(R2);
+				}
+		double s = size / 3 + double(Seq(Get(R, "conns")).size()) + 2.0 * touching.size();
+		if (R == d.hub) s += 3;
+		if (along > 0.2 && along < 0.75) s += 1;
+		if (Get(R, "is_outdoor").Truthy()) s += 6;
 		list.push_back({ R, s + d.Unit() * 0.5 });
 	}
 	std::stable_sort(list.begin(), list.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+	// the first landmark is the largest room of the level (the hall the
+	// player is most likely to see again), the others by their score
+	if (!list.empty())
+	{
+		size_t big = 0;
+		for (size_t i = 1; i < list.size(); ++i)
+			if (RoomSize(list[i].R) > RoomSize(list[big].R)) big = i;
+		std::rotate(list.begin(), list.begin() + big, list.begin() + big + 1);
+	}
 	for (const Cand& k : list)
 	{
 		if (int(d.landmarks.size()) >= count) break;
@@ -294,7 +317,9 @@ void Director_after_lighting(Context& c, Table* LEVEL)
 	{
 		if (Get(R, "is_outdoor").Truthy()) continue;
 		const int cur = LightIndex(Get(R, "light_level"));
-		if (cur < 0 || d.Unit() >= lc) continue;
+		if (cur < 0) continue;
+		// attention (goals, landmarks, tension) always; contrast by intensity
+		const bool contrast = d.Unit() < lc;
 		const std::string role = Str(Get(R, "uzb_role"));
 		Table* P = Predecessor(R);
 		const int prev = P && !Get(P, "is_outdoor").Truthy() ? LightIndex(Get(P, "light_level")) : -1;
@@ -304,7 +329,7 @@ void Director_after_lighting(Context& c, Table* LEVEL)
 		else if (role == "climax" || Get(R, "uzb_landmark").Truthy()) want = 3;
 		else if (role == "tension") want = prev >= 2 ? 0 : 1;
 		else if (role == "intro") want = std::max(cur, 2);
-		else if (prev >= 0 && std::abs(cur - prev) < 1)
+		else if (contrast && prev >= 0 && std::abs(cur - prev) < 1)
 			want = prev >= 2 ? prev - 1 : prev + 1; // contrast with the room before
 		want = std::clamp(want, Get(R, "is_start").Truthy() ? 1 : 0, 3);
 		set_level(R, want);
@@ -370,6 +395,8 @@ void Director_design_after_heights(Context& c, Table* LEVEL, Table* SEEDS)
 		closet->Set("content", "TRAP");
 		closet->Set("trigger", trig);
 		closet->Set("uzb_encounter", B(true));
+		const int tag = int(N(Get(trig, "tag")));
+		if (std::find(rep.encounterTags.begin(), rep.encounterTags.end(), tag) == rep.encounterTags.end()) rep.encounterTags.push_back(tag);
 		return true;
 	};
 
@@ -402,7 +429,9 @@ void Director_design_after_heights(Context& c, Table* LEVEL, Table* SEEDS)
 		// taken, gets an encounter released by that goal
 		for (Table* A : d.landmarks.empty() ? std::vector<Table*>{ d.hub } : d.landmarks)
 		{
-			if (!A || Get(A, "is_start").Truthy() || d.Unit() >= tf * (0.5 + d.options.reuse)) continue;
+			// the arena of an "arena" level always gets its encounter
+			const bool arenaLevel = rep.pattern == "arena" || rep.pattern2 == "arena";
+			if (!A || Get(A, "is_start").Truthy() || (!arenaLevel && d.Unit() >= tf * (0.5 + d.options.reuse))) continue;
 			const double along = N(Or(Get(A, "lev_along"), Value(0)));
 			Table* best = nullptr;
 			Table* bestG = nullptr;
@@ -429,6 +458,33 @@ void Director_design_after_heights(Context& c, Table* LEVEL, Table* SEEDS)
 			}
 			const auto [ax, ay] = RoomCenter(A);
 			if (best && install(best, bestG, A, ax, ay)) ++rep.arenaEncounters;
+		}
+		// the target of the intensity: encounters on the way back from later
+		// goals, in the rooms between the goal room and the start
+		rep.transformTarget = int(std::lround(tf * 4));
+		std::vector<Table*> goalRooms;
+		for (Table* R : Seq(Get(LEVEL, "rooms")))
+			if (goal_of(R) && !Get(R, "is_start").Truthy()) goalRooms.push_back(R);
+		std::stable_sort(goalRooms.begin(), goalRooms.end(), [](Table* a, Table* b) { return N(Or(Get(a, "lev_along"), Value(0))) > N(Or(Get(b, "lev_along"), Value(0))); });
+		for (Table* R : goalRooms)
+		{
+			if (rep.returnEncounters + rep.arenaEncounters + rep.wayBackEncounters >= rep.transformTarget) break;
+			Table* G = goal_of(R);
+			Value cur(R);
+			for (int guard = 0; guard < 64; ++guard)
+			{
+				const Value E = cur["entry_conn"];
+				if (!E.IsTable()) break;
+				cur = Conn_other_room(E, cur);
+				if (!cur.IsTable() || cur["is_start"]) break;
+				if (cur["is_hallway"] || cur["is_secret"]) continue;
+				const auto [x, y] = RoomCenter(T(cur));
+				if (install(R, G, T(cur), x, y))
+				{
+					++rep.wayBackEncounters;
+					break;
+				}
+			}
 		}
 	}
 
@@ -501,7 +557,7 @@ void Director_after_decorate(Context& c, Table* LEVEL, Table* SEEDS)
 		state->Set("rank", 0);
 		Table* matches = Fab_find_matches(c, LEVEL, reqs, state);
 		// the largest prefab, then the tallest, then the most likely
-		Value pick;
+		Value pick, pickName;
 		double pickSize = -1, pickH = -1, pickProb = -1;
 		for (const auto& [name, prob] : matches->Pairs())
 		{
@@ -514,6 +570,7 @@ void Director_after_decorate(Context& c, Table* LEVEL, Table* SEEDS)
 			if (size > pickSize || (size == pickSize && (height > pickH || (height == pickH && N(prob) > pickProb))))
 			{
 				pick = def;
+				pickName = name;
 				pickSize = size;
 				pickH = height;
 				pickProb = N(prob);
@@ -526,6 +583,7 @@ void Director_after_decorate(Context& c, Table* LEVEL, Table* SEEDS)
 		best->Set("prefab_dir", Dirs[d.Next() % 4]);
 		best->Set("uzb_monument", B(true));
 		++rep.monuments;
+		rep.landmarkNames += " (monument " + Str(pickName) + " at " + std::to_string(int(N(Get(best, "mx")))) + "," + std::to_string(int(N(Get(best, "my")))) + ")";
 		R->Set("uzb_monument_x", Get(best, "mx"));
 		R->Set("uzb_monument_y", Get(best, "my"));
 		R->Set("uzb_monument_z", N(A["floor_h"]) + std::min(pickH > 0 ? pickH / 2 : 64.0, 96.0));

@@ -797,6 +797,7 @@ set (PCH_SOURCES
 	procedural/proc_level.cpp
 	procedural/proc_detail.cpp
 	procedural/proc_director.cpp
+	procedural/proc_autoplay.cpp
 	procedural/proc_progression.cpp
 	procedural/proc_combat.cpp
 	procedural/obsidian/grower.cpp
@@ -841,6 +842,8 @@ set (PCH_SOURCES
 	procedural/obsidian/v20_quest.cpp
 	procedural/obsidian/v20_level_build.cpp
 	procedural/obsidian/v20_director.cpp
+	procedural/obsidian/v20_director_design.cpp
+	procedural/obsidian/v20_director_eval.cpp
 	procedural/obsidian/v20_quest_major.cpp
 	procedural/obsidian/v20_quest_order.cpp
 	procedural/obsidian/v20_quest_zones.cpp

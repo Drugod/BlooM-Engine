@@ -66,6 +66,9 @@ struct Context
 	// with a random stream of its own derived from seed
 	int episodeMaps = 0, buildLevel = 0;
 	uint64_t seed = 0;
+	// UZBloom Advanced: attempt of the level (a rejected map is built again
+	// from another stream); always 0 with the classic profile
+	int attempt = 0;
 	// UZBloom: the stage of the generation (GenerationStage), for a loading
 	// screen in another thread
 	std::atomic<int>* progress = nullptr;

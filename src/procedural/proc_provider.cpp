@@ -96,17 +96,14 @@ V20LevelResult BuildV20Level(const V20LevelRequest& request)
         for (const auto& [key, value] : request.director)
         {
             if (key == "pattern") options.director.pattern = value;
+            else if (key == "pattern2") options.director.pattern2 = value;
             else
             {
                 char* end = nullptr;
                 const double number = std::strtod(value.c_str(), &end);
                 if (value.empty() || !end || *end) throw std::runtime_error("director option '" + key + "' needs a number from 0 to 1");
-                const double clamped = std::clamp(number, 0.0, 1.0);
-                if (key == "circularity") options.director.circularity = clamped;
-                else if (key == "shortcuts") options.director.shortcuts = clamped;
-                else if (key == "vertical") options.director.vertical = clamped;
-                else if (key == "anticipation") options.director.anticipation = clamped;
-                else throw std::runtime_error("unknown director option '" + key + "'");
+                if (!V20::DirectorSetOption(options.director, key, number))
+                    throw std::runtime_error("unknown director option '" + key + "'");
             }
         }
     }
@@ -117,8 +114,7 @@ V20LevelResult BuildV20Level(const V20LevelRequest& request)
     }
     else
         options.config.emplace_back("length", "single");
-    const auto data = V20::Store::DoomMakeAllCopy();
-    const auto game = V20::Generate(*data, options);
+    const auto game = V20::GenerateAccepted([] { return V20::Store::DoomMakeAllCopy(); }, options);
     if (game.levels.size() != 1) throw std::runtime_error("Obsidian v20 did not produce exactly one level.");
     const auto& level = game.levels.front();
 

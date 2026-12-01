@@ -5,6 +5,7 @@
 #include "v20_replay.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -31,6 +32,7 @@ GeneratedGame Generate(const Store& data, const GenerateOptions& options)
 	}
 	c->Stage(StagePlanning);
 	c->seed = options.seed;
+	c->attempt = director ? options.attempt : 0;
 	if (options.episodeMaps > 0)
 	{
 		if (options.episodeMaps > 30) throw std::runtime_error("An episode has at most 30 maps.");
@@ -93,6 +95,48 @@ GeneratedGame Generate(const Store& data, const GenerateOptions& options)
 	for (const auto& [op, arg] : c->guiOps)
 		if (op == "wad_add_text_lump" && arg[1].IsString() && arg[1].AsString() == "DEHACKED") game.dehacked = arg[2].AsString();
 	return game;
+}
+
+// UZBloom Advanced: a level is accepted only when the evaluation of its
+// finished map proves it (geometry, progression to the exit, every key, no
+// stranding region, the director's connections and the level pattern on the
+// geometry); otherwise it is built again from the next attempt's stream
+GeneratedGame GenerateAccepted(const std::function<std::unique_ptr<Store>()>& makeData, const GenerateOptions& options, int budget)
+{
+	if (!options.director.enabled || !options.director.plan || options.episodeMaps <= 0) return Generate(*makeData(), options);
+	GenerateOptions o = options;
+	std::vector<std::string> rejections;
+	GeneratedGame last;
+	// diagnostics: V20_FORCE_ATTEMPT=k builds only that attempt
+	int first = 0;
+	if (const char* forced = std::getenv("V20_FORCE_ATTEMPT")) first = std::atoi(forced), budget = first + 1;
+	else if (const char* b = std::getenv("UZB_ACCEPT_BUDGET")) budget = std::max(1, std::atoi(b));
+	for (int attempt = first; attempt < budget; ++attempt)
+	{
+		o.attempt = attempt;
+		const auto data = makeData();
+		GeneratedGame game = Generate(*data, o);
+		GeneratedLevel* level = nullptr;
+		for (auto& l : game.levels)
+			if (l.director) level = &l;
+		if (!level) return game;
+		DirectorReport& rep = *level->director;
+		std::string why;
+		const bool ok = DirectorAccepts(rep, why);
+		if (ok)
+		{
+			rep.accepted = true;
+			rep.attempt = attempt;
+			rep.rejections = rejections;
+			return game;
+		}
+		rejections.push_back("attempt " + std::to_string(attempt) + ": " + why);
+		if (std::getenv("UZB_ATTEMPTS")) std::fprintf(stderr, "rejected attempt %d (%s):\n%s", attempt, why.c_str(), rep.Text().c_str());
+		rep.attempt = attempt;
+		rep.rejections = rejections;
+		last = std::move(game);
+	}
+	return last;
 }
 
 std::vector<uint8_t> WriteMapWad(const Csg::Doom::MapOutput& out, const std::string& mapName, const std::vector<std::pair<std::string, std::string>>& extraLumps)
