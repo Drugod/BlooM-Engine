@@ -45,3 +45,4 @@ wadsrc/static/meta.xml
 /mapfiles_release/*.map
 .cache/
 /wads
+/gfx
