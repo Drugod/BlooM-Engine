@@ -26,6 +26,7 @@
 
 #include "g_level.h"
 #include "filesystem.h"
+#include "procedural/proc_startup.h"
 #include "cmdlib.h"
 #include "v_video.h"
 #include "p_lnspec.h"
@@ -2497,7 +2498,20 @@ void FMapInfoParser::ParseMapInfo (int lump, level_info_t &gamedefaults, level_i
 	{
 		ParsedLumps.Push(lump);
 	}
+	ParseMapInfoBody(gamedefaults, defaultinfo);
+}
 
+void FMapInfoParser::ParseMapInfoText (const char *name, const std::string &text, level_info_t &gamedefaults, level_info_t &defaultinfo)
+{
+	sc.OpenMem(name, text.data(), (int)text.size());
+
+	defaultinfo = gamedefaults;
+	HexenHack = false;
+	ParseMapInfoBody(gamedefaults, defaultinfo);
+}
+
+void FMapInfoParser::ParseMapInfoBody (level_info_t &gamedefaults, level_info_t &defaultinfo)
+{
 	while (sc.GetString ())
 	{
 		if (sc.Compare("include"))
@@ -2843,6 +2857,20 @@ void G_ParseMapInfo(FString basemapinfo)
 		}
 	}
 	CommitUMapinfo(&gamedefaults);	// commit remaining UMPAINFOs.
+
+	// UZBloom: the maps of the procedural game (PROCINFO), after every other
+	// definition so that they inherit the game defaults
+	{
+		const std::string procmapinfo = BloomProc::CampaignMapInfo();
+		if (!procmapinfo.empty())
+		{
+			// parsed from memory: adding a lump while the engine starts would
+			// outgrow the tables already built for the file system
+			FMapInfoParser parse(FMapInfoParser::FMT_New);
+			level_info_t defaultinfo;
+			parse.ParseMapInfoText("PROCINFO (maps)", procmapinfo, gamedefaults, defaultinfo);
+		}
+	}
 
 	if (AllEpisodes.Size() == 0)
 	{

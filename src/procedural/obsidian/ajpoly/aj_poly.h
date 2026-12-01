@@ -301,6 +301,8 @@ const char *GetError();
 // try to load a wad file.
 // returns true on success, false on error
 bool LoadWAD(const char *wad_filename);
+// UZBloom: load a WAD from memory (the bytes are copied)
+bool LoadWADMemory(const char *name, const unsigned char *data, size_t size);
 
 // free all data associated with the wad file.
 // can be safely called without any loaded wad file

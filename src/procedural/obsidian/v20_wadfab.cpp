@@ -63,6 +63,16 @@ void Wadfab_free()
 
 void Wadfab_load(Context& c, const std::string& filename, const std::string& map)
 {
+	if (c.loadResource)
+	{
+		// UZBloom: the prefab WAD comes from the engine file system (uzbloom.pk3)
+		std::vector<uint8_t> bytes;
+		if (!c.loadResource(filename, bytes)) throw std::runtime_error("wadfab_load: no such file: " + filename);
+		if (!ajpoly::LoadWADMemory(filename.c_str(), bytes.data(), bytes.size())) throw std::runtime_error(std::string("wadfab_load: ") + ajpoly::GetError());
+		if (!ajpoly::OpenMap(map.c_str())) throw std::runtime_error(std::string("wadfab_load: ") + ajpoly::GetError());
+		if (!ajpoly::Polygonate(true)) throw std::runtime_error(std::string("wadfab_load: ") + ajpoly::GetError());
+		return;
+	}
 	const std::string path = c.resourceRoot.empty() ? filename : c.resourceRoot + "/" + filename;
 	if (std::FILE* f = std::fopen(path.c_str(), "rb")) std::fclose(f);
 	else throw std::runtime_error("wadfab_load: no such file: " + filename);

@@ -1,3 +1,11 @@
+# UZBloom
+
+**UZBloom** is a fork of [UZDoom](https://github.com/UZDoom/UZDoom) that adds procedural map generation: a native C++ port of Obsidian v20 builds each level in memory when the game needs it. With a supported IWAD (Doom II for now), *New Game* offers a procedural game next to the classic one. A `PROCINFO` lump in `uzbloom.pk3`, replaceable by a mod, configures episodes, maps, themes, sizes, bosses, a manual hub and the seed (random or fixed). With the procedural game off, UZBloom plays like UZDoom.
+
+Project documentation (in Spanish): [PROJECT_VISION.md](PROJECT_VISION.md), [LUMP_SPEC.md](LUMP_SPEC.md) (PROCINFO), [TESTING.md](TESTING.md), [ROADMAP.md](ROADMAP.md). The rest of this file is the README of UZDoom.
+
+---
+
 <div align="center">
 
 [ <img src="branding/misc/logo-bg.svg" alt="UZDoom Icon" style="height: 8em; width: 100%" /> ][repo]

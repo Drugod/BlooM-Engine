@@ -9,7 +9,9 @@
 #include "v20_sky.h"
 #include "csg/doom_output.h"
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,6 +31,28 @@ struct GenerateOptions
 	// rasterise TITLEPIC / INTERPIC (needs data/bg, data/masks and
 	// data/logo1.tga under resourceRoot)
 	bool drawTitles = true;
+	// UZBloom: reads resources (path relative to resourceRoot) from the engine
+	// file system instead of the disk
+	std::function<bool(const std::string&, std::vector<uint8_t>&)> loadResource;
+	// UZBloom episode extension (not in v20): plan episodeMaps levels with the
+	// progression of length "few" and build only level buildLevel (1-based)
+	// from a random stream of its own. 0: plain v20 (OB_CONFIG.length).
+	int episodeMaps = 0, buildLevel = 0;
+	// UZBloom: receives the GenerationStage while the level is built
+	std::atomic<int>* progress = nullptr;
+};
+
+// UZBloom: stages of a generation, in order (GenerateOptions::progress)
+enum GenerationStage
+{
+	StagePlanning = 1, // ob_build_setup, episode and level plans
+	StageLayout,	   // Level_init, Area_create_rooms
+	StageQuests,	   // Quest_make_quests
+	StageRooms,		   // Room_build_all
+	StageMonsters,	   // Monster_make_battles
+	StageItems,		   // Item_add_pickups
+	StageGeometry,	   // CSG backend: the Doom map
+	StageDone
 };
 
 struct GeneratedLevel

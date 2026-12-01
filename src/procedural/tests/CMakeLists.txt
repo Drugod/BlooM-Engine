@@ -8,7 +8,7 @@ target_link_libraries(bloom_proc_tests PRIVATE Threads::Threads)
 enable_testing()
 add_test(NAME procedural_contracts COMMAND bloom_proc_tests)
 
-add_executable(obsidian_v20_tests obsidian_v20_tests.cpp
+add_executable(obsidian_v20_tests obsidian_v20_tests.cpp ../proc_info.cpp
     ../obsidian/v20_random.cpp ../obsidian/prefab_fit.cpp ../obsidian/brush.cpp
     ../obsidian/seed.cpp ../obsidian/grammar.cpp ../obsidian/grammar_catalog.cpp
     ../obsidian/growth_state.cpp ../obsidian/stair_prefabs.cpp

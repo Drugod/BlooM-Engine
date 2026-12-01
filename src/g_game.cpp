@@ -2236,6 +2236,9 @@ void G_DoLoadGame ()
 	resfile.reset(nullptr); // we no longer need the resource file below this point
 	G_ReadVisited(arc);
 
+	// UZBloom: the procedural game of the savegame, before its map is rebuilt
+	BloomProc::ReadCampaign(arc);
+
 	// load a base level
 	bool demoplaybacksave = demoplayback;
 	G_InitNew(map.GetChars(), false);
@@ -2399,8 +2402,9 @@ static void PutSaveWads (FSerializer &arc)
 	arc.AddString("Game WAD", name);
 
 	// Name of wad the map resides in
-	name = fileSystem.GetResourceFileName (fileSystem.GetFileContainer (primaryLevel->lumpnum));
-	arc.AddString("Map WAD", name);
+	// (UZBloom: a map generated in memory has none; record the IWAD)
+	const char *mapname = fileSystem.GetResourceFileName (fileSystem.GetFileContainer (primaryLevel->lumpnum));
+	arc.AddString("Map WAD", mapname ? mapname : name);
 }
 
 static void PutSaveComment (FSerializer &arc)
@@ -2545,6 +2549,7 @@ void G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, c
 	P_WriteACSDefereds(savegameglobals);
 	P_WriteACSVars(savegameglobals);
 	G_WriteVisited(savegameglobals);
+	BloomProc::WriteCampaign(savegameglobals);
 
 
 	if (NextSkill != -1)

@@ -514,6 +514,31 @@ void FTextureManager::ReplaceTexture (FTextureID texid, FGameTexture *newtexture
 
 //==========================================================================
 //
+// FTextureManager :: SwapGameTextures (UZBloom)
+//
+//==========================================================================
+
+void FTextureManager::SwapGameTextures (FTextureID a, FTextureID b)
+{
+	const unsigned ia = a.GetIndex(), ib = b.GetIndex();
+	if (ia >= Textures.Size() || ib >= Textures.Size() || ia == ib)
+		return;
+
+	auto& ta = Textures[ia].Texture;
+	auto& tb = Textures[ib].Texture;
+	const FString nameA = ta->GetName(), nameB = tb->GetName();
+	const auto useA = ta->GetUseType(), useB = tb->GetUseType();
+	std::swap(ta, tb);
+	ta->SetName(nameA.GetChars());
+	ta->SetUseType(useA);
+	ta->SetID(a);
+	tb->SetName(nameB.GetChars());
+	tb->SetUseType(useB);
+	tb->SetID(b);
+}
+
+//==========================================================================
+//
 // FTextureManager :: AreTexturesCompatible
 //
 // Checks if 2 textures are compatible for a ranged animation

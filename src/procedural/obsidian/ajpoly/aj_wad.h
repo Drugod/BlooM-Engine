@@ -61,6 +61,13 @@ class wad_c {
 #else
     FILE *fp;
 #endif
+    // UZBloom: a WAD read from memory (a lump of the engine file system)
+    // instead of fp
+    std::vector<byte> mem;
+    size_t mem_pos = 0;
+    bool use_mem = false;
+    size_t Fread(void *dst, size_t size, size_t count);
+    void Fseek(long pos);
 
     // directory entries
     std::vector<lump_c *> lumps;
@@ -80,6 +87,8 @@ class wad_c {
     // returns NULL on error (and an error message will have been set).
     // just delete the wad to close it.
     static wad_c *Open(const char *filename);
+    // UZBloom: the same from the bytes of a WAD file
+    static wad_c *OpenMemory(const char *name, const byte *data, size_t size);
 
     // find a particular level in the directory and return its
     // index number, or -1 if it cannot be found.

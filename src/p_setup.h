@@ -63,6 +63,8 @@ public:
 	bool InWad = false;
 	int lumpnum = -1;
 	const char* SourceName = nullptr;
+	// UZBloom: storage of SourceName for a map generated in memory
+	FString memorySourceName;
 
 	/*
 	void Seek(unsigned int lumpindex)

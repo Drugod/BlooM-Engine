@@ -819,7 +819,7 @@ Con `V20_OPTIONS="length=few;theme=<t>"` (sustituye entradas de `OB_CONFIG`) se 
 
 UZDoom construye los nodos al cargar. Las texturas propias de Obsidian que se añaden con `wad_merge_sections` en `all_done` y el parche de cielo generado aún no se escriben en el PWAD; por eso la ventana de la semilla 777 muestra el cielo del IWAD. Estos mapas proceden del port, que es determinista. Su igualdad con v20 está validada por repetición en las etapas anteriores. Sin repetición, el orden de tablas es el del port, que es uno de los órdenes posibles en v20.
 
-### Integración en BlooM Engine (`-obsidian-v20`)
+### Integración en el motor (`-obsidian-v20`)
 
 El motor enlaza el port (`src/CMakeLists.txt`). `MapProvider::PrepareV20` genera un nivel (`length=single`) con los datos incrustados y una copia nueva de ellos en cada generación. Publica BPR001/BPR002 como PWAD en memoria con los lumps binarios del mapa y un `MAPINFO` con el título generado, el siguiente mapa y `sky1`. Compilación en `build-bloom-phase124a`, objetivo `zdoom`, `RelWithDebInfo`. El runtime está en `build-runtime-phase1.2.9-v20`, con `obsidian/games/doom/fabs` copiado de la instalación portable de referencia; la carpeta está ignorada por git.
 
@@ -955,7 +955,52 @@ Comprobaciones (2026-12-01, `build-procedural-tests-dev/Release`):
 
 v20 llama a los hooks de `ob_invoke_hook_with_table` como `func(mod, LEVEL)`, pero `DOOM.end_level` está declarado como `DOOM.end_level(LEVEL)`. Su `LEVEL` es, por tanto, el módulo del juego, que no tiene `patch` ni `description`, y v20 no escribe parches CWILVxx. Las exportaciones lo confirman. El port reproduce ese comportamiento; `NameGfx` está portado para el caso en que sí se llame.
 
-En el motor, `PrepareV20` desactiva el dibujo de títulos (`GenerateOptions::drawTitles = false`), porque las decisiones se mantienen y el dibujo no consume RNG. `Publish` registra los logotipos del primer mapa de la sesión. Los planos O_* se añaden como texturas `Flat`. Cada parche sustituye (`TexMan.ReplaceTexture`) las texturas de pared que el `TEXTURE1`/`TEXTURE2` cargado compone con ese único parche en el origen. En Doom II son CEMENT1, CEMENT2, CEMENT4 y CEMENT5. Evidencia: `smoke_obsidian_v20_engine.ps1 -Seed 2986,1,777,5` termina con código 0 y el registro `9 generated graphics, 4 textures replaced, 5 added`. La semilla 2986 usa `O_BLACK` en paredes y la 1 usa CEMENT5.
+En el motor, `PrepareV20` desactiva el dibujo de títulos (`GenerateOptions::drawTitles = false`), porque las decisiones se mantienen y el dibujo no consume RNG. `Publish` registra los logotipos del primer mapa de la sesión. Los planos O_* se añaden como texturas `Flat`. Cada parche sustituye las texturas de pared que el `TEXTURE1`/`TEXTURE2` cargado compone con ese único parche en el origen. En Doom II son CEMENT1, CEMENT2, CEMENT4 y CEMENT5. Desde la FASE 1.3 la sustitución es reversible (`proc_textures.cpp`, véase más abajo). Evidencia: `smoke_obsidian_v20_engine.ps1 -Seed 2986,1,777,5` termina con código 0 y el registro `9 generated graphics, 4 textures replaced, 5 added`. La semilla 2986 usa `O_BLACK` en paredes y la 1 usa CEMENT5.
+
+## FASE 1.3 — UZBloom: PROCINFO y partida procedural desde el menú
+
+Compilación: `build-bloom-phase124a`, objetivo `zdoom` (ejecutable `uzbloom.exe`, reconfigurado con `-DZDOOM_EXE_NAME:STRING=uzbloom`) y `uzbloom_pk3`, `RelWithDebInfo`, 2026-12-01. Versión `5.1.0-pre.369+0d73816-m`. Runtime: `build-runtime-phase1.3-uzbloom` (ignorado por Git), con `uzbloom.exe`, `uzbloom.pk3` (24,4 MB; incluye `filter/doom.id.doom2/procinfo.txt`, `zscript/uzbloom/procedural.zs`, el menú `UZBloomModeMenu` y los 820 WAD de prefabs más 6 de datos de Obsidian en `obsidian/`). Pruebas de este apartado con `wads/Doom2.wad` y la semilla 4242.
+
+### Port: modo episodio y recursos en memoria
+
+`obsidian_v20_tests.exe --generate embedded 123456 <wad>` con `V20_EPISODE=7:k` (episodio de 7 mapas, construye el mapa k), `theme=tech`, `float_size=Progressive` entre 20 y 55 y `bool_pistol_starts=0`:
+
+| Mapa | Sectores | Linedefs | Cosas |
+|---|---|---|---|
+| 1 | 1.109 | 7.171 | 291 |
+| 4 | 2.856 | 16.724 | 351 |
+| 7 | 2.980 | 17.929 | 482 |
+
+El mapa 4 repetido dio el mismo md5 (`feee8cdd…`), tanto con prefabs leídos del disco como entregados en memoria (`V20_MEMORY_RESOURCES=1`, la ruta que usa el motor con `uzbloom.pk3`). Los cambios del modo episodio solo actúan con `episodeMaps > 0`: `validate_obsidian_v20.sh` con el ejecutable de pruebas recompilado dio **47/47 PASS** (`build-phase129-reference/validate-phase13.txt`).
+
+`obsidian_v20_tests.exe --procinfo wadsrc/static/filter/doom.id.doom2/procinfo.txt` analiza el lump de Doom II: tres episodios de 7 mapas (`PE1M1..PE1M7`, `PE2M*`, `PE3M*`, `levelnum` 9101, 9201 y 9301), opciones combinadas de `defaults` y episodio, y el ZMAPINFO derivado.
+
+### Motor
+
+`src/procedural/tests/smoke_uzbloom_campaign.ps1 -Seed 4242` (todas las ejecuciones con código 0):
+
+| Caso | Comprobación | Resultado |
+|---|---|---|
+| menu | `menu_game` muestra la elección Procedural / Classic Doom II; `openmenu UZBloomProcedural` muestra el menú de episodios con los tres de `PROCINFO` | OK, capturas `01-mode-menu.png` y `02-procedural-episodes.png` |
+| default | `-procgame 3 -seed 4242` con el `PROCINFO` de `uzbloom.pk3` | OK, PE3M1 generado y jugador colocado |
+| episode | `PROCINFO` de prueba cargado con `-file` (un episodio de 3 mapas, `intermission = false`): mapa 1, `changemap +` genera el mapa 2 durante la transición, `save` | OK: PE1M1 «Adventure to the Southwest Alleys» (838 sectores, 2,5 s), PE1M2 «Course of Decadence» (1.022 sectores, 3,4 s), «Partida guardada» y autoguardado `auto01.zds` |
+| load | Un proceso nuevo carga la partida guardada | OK: «procedural game, seed 4242», PE1M2 regenerado; posición del jugador (−1080, −512, 8) igual a la guardada |
+| hub | Mod de muestra (`make_uzbloom_hub_sample.py`): hub `UZBHUB`, `changemap PE1M1`, `changemap +` hasta el jefe y vuelta al hub | OK: 1 Cyberdemon en PE1M2 (jefe del episodio 1), «portal of episode 1 closed» y `UZBloomProc.EpisodeDone(1)` verdadero al volver |
+| classic | `+map MAP01` sin partida procedural | OK, ninguna sesión procedural |
+| back-to-classic | `-procgame 2` y después `map MAP01` en el mismo proceso | OK: «the procedural game ended; textures restored» |
+
+Regresión del prototipo `-obsidian-v20` con el nuevo ejecutable y los recursos leídos de `uzbloom.pk3` (`smoke_obsidian_v20_engine.ps1 -RuntimeDirectory build-runtime-phase1.3-uzbloom -Seed 777,1`): código 0 y capturas. El PWAD exportado de la semilla 777 es idéntico byte a byte al de la FASE 1.2.9, que leía los prefabs del disco (md5 `e810fae0…`).
+
+Un `PROCINFO` cargado con `-file` y `maps = 99` se rechazó con `procinfo.txt/PROCINFO:2: value out of range (1 to 30)`, y Doom II MAP01 arrancó con código 0.
+
+Errores encontrados y corregidos durante la fase:
+
+- Añadir un lump con `AddFromBuffer` durante `G_ParseMapInfo` corrompía el montón al arrancar (0xC0000374). El MAPINFO derivado de `PROCINFO` se lee ahora desde memoria con `FMapInfoParser::ParseMapInfoText`, sin tocar el sistema de archivos.
+- El autoguardado tras una transición fallaba: `PutSaveWads` pasaba un nombre nulo para un mapa en memoria. Ahora anota el IWAD.
+- `SourceName` del mapa en memoria apuntaba a un texto temporal; se guarda en `MapData::memorySourceName`.
+- La intermisión de un jugador solo avanza con eventos de tecla, que la consola no genera; las pruebas usan `intermission = false`.
+
+Límites de estas pruebas: la elección en el menú se verificó con capturas y con `openmenu`; el recorrido completo con teclado (elegir dificultad y empezar) no está automatizado. Los portales del hub se probaron con `changemap`, no recorriéndolos. Hubo cierres intermitentes al arrancar con 0xC0000409 y sin ninguna salida: uno en una ejecución de la batería con `uzbloom.exe` (la repetición pasó completa) y dos con el ejecutable de la FASE 1.2.9 (uno de ellos en 12 arranques seguidos; `uzbloom.exe` pasó 12 de 12). Véase [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Plan de pruebas futuro
 

@@ -77,62 +77,103 @@ WadHandle MapProvider::Prepare(const RoomProfile& profile, uint64_t seed, RoomLa
     return bytes;
 }
 
-WadHandle MapProvider::PrepareV20(const RoomProfile& profile, uint64_t seed, const ObsidianV20Settings& settings, LevelStats* stats,
-    const std::string& skyName, std::vector<uint8_t>* skyLump, std::vector<GeneratedGraphic>* graphics)
+V20LevelResult BuildV20Level(const V20LevelRequest& request)
 {
-    const auto slot = Slot(profile.mapName);
-    if (slot >= maps.size() || maps[slot].bytes)
-        throw std::logic_error("Invalid or already published procedural map identity.");
     namespace V20 = Obsidian::V20;
     V20::GenerateOptions options;
-    options.seed = seed;
-    options.resourceRoot = settings.resources;
-    options.config = settings.config;
-    options.param = settings.param;
+    options.seed = request.seed;
+    options.resourceRoot = request.settings.resources;
+    options.loadResource = request.loadResource;
+    options.progress = request.progress;
+    options.config = request.settings.config;
+    options.param = request.settings.param;
     // the engine keeps its own title and intermission pictures
     options.drawTitles = false;
-    options.config.emplace_back("length", "single");
+    if (request.episodeMaps > 0)
+    {
+        options.episodeMaps = request.episodeMaps;
+        options.buildLevel = request.buildLevel;
+    }
+    else
+        options.config.emplace_back("length", "single");
     const auto data = V20::Store::DoomMakeAllCopy();
     const auto game = V20::Generate(*data, options);
     if (game.levels.size() != 1) throw std::runtime_error("Obsidian v20 did not produce exactly one level.");
     const auto& level = game.levels.front();
 
-    MapDescriptor descriptor{profile.mapName, profile.nextMap, "RSKY1"};
-    if (skyLump) skyLump->clear();
-    if (!skyName.empty() && skyLump)
+    V20LevelResult result;
+    MapDescriptor& descriptor = result.descriptor;
+    descriptor = MapDescriptor{request.mapName, request.nextMap, "RSKY1"};
+    if (!request.skyName.empty())
         for (const auto& patch : game.skyPatches)
             if (patch.name == level.skyPatch)
             {
-                *skyLump = V20::Sky::DoomPatch(patch);
-                descriptor.sky = skyName;
+                result.sky = V20::Sky::DoomPatch(patch);
+                descriptor.sky = request.skyName;
             }
-    if (graphics)
-    {
-        graphics->clear();
-        for (const auto& g : game.graphics)
-            if (g.section == 'P' || g.section == 'F') graphics->push_back({g.section, g.name, g.data});
-    }
-    descriptor.seed = seed;
+    for (const auto& g : game.graphics)
+        if (g.section == 'P' || g.section == 'F') result.graphics.push_back({g.section, g.name, g.data});
+    descriptor.seed = request.seed;
     descriptor.profileId = "obsidian-v20";
-    std::string title = level.description.empty() ? std::string("BlooM Engine - Obsidian v20") : level.description;
+    std::string title = level.description.empty() ? std::string("UZBloom - Obsidian v20") : level.description;
     title.erase(std::remove_if(title.begin(), title.end(), [](char ch) { return ch == '"' || ch == '\\' || ch == '\r' || ch == '\n'; }), title.end());
     if (title.size() > 80) title.resize(80);
     descriptor.title = title;
-    // the level-name patches of the intermission (DOOM.make_level_gfx) are not
-    // rasterised yet; skip the intermission as the v2 procedural recipes do
-    descriptor.noIntermission = true;
-    const std::string mapinfo = "map " + descriptor.name + " \"" + descriptor.title + "\"\n{\n next = \"" + descriptor.destination +
-        "\"\n sky1 = \"" + descriptor.sky + "\"\n nointermission\n}\n";
-    auto bytes = std::make_shared<const WadBytes>(V20::WriteMapWad(level.map, descriptor.name, {{"MAPINFO", mapinfo}}));
+
+    auto map = level.map;
+    if (request.adjustThings)
+    {
+        std::vector<V20Thing> things;
+        things.reserve(map.things.size());
+        for (const auto& t : map.things) things.push_back({t.x, t.y, t.angle, t.type, t.options});
+        request.adjustThings(things);
+        map.things.clear();
+        for (const auto& t : things)
+            map.things.push_back({int16_t(t.x), int16_t(t.y), int16_t(t.angle), uint16_t(t.type), uint16_t(t.options)});
+    }
+    std::vector<std::pair<std::string, std::string>> extra;
+    if (request.mapInfoLump)
+    {
+        // the level-name patches of the intermission (DOOM.make_level_gfx) are not
+        // rasterised; skip the intermission as the v2 procedural recipes do
+        descriptor.noIntermission = true;
+        extra.emplace_back("MAPINFO", "map " + descriptor.name + " \"" + descriptor.title + "\"\n{\n next = \"" + descriptor.destination +
+            "\"\n sky1 = \"" + descriptor.sky + "\"\n nointermission\n}\n");
+    }
+    result.bytes = std::make_shared<const WadBytes>(V20::WriteMapWad(map, descriptor.name, extra));
+    result.sectors = int(map.sectors.size());
+    result.lines = int(map.linedefs.size());
+    result.vertices = int(map.vertexes.size());
+    return result;
+}
+
+WadHandle MapProvider::PrepareV20(const RoomProfile& profile, uint64_t seed, const ObsidianV20Settings& settings, LevelStats* stats,
+    const std::string& skyName, std::vector<uint8_t>* skyLump, std::vector<GeneratedGraphic>* graphics,
+    const std::function<bool(const std::string&, std::vector<uint8_t>&)>& loadResource)
+{
+    const auto slot = Slot(profile.mapName);
+    if (slot >= maps.size() || maps[slot].bytes)
+        throw std::logic_error("Invalid or already published procedural map identity.");
+    V20LevelRequest request;
+    request.seed = seed;
+    request.settings = settings;
+    request.mapName = profile.mapName;
+    request.nextMap = profile.nextMap;
+    request.skyName = skyLump ? skyName : std::string();
+    request.loadResource = loadResource;
+    request.mapInfoLump = true;
+    auto result = BuildV20Level(request);
+    if (skyLump) *skyLump = std::move(result.sky);
+    if (graphics) *graphics = std::move(result.graphics);
     if (stats)
     {
         *stats = {};
-        stats->sectors = int(level.map.sectors.size());
-        stats->lines = int(level.map.linedefs.size());
-        stats->vertices = int(level.map.vertexes.size());
+        stats->sectors = result.sectors;
+        stats->lines = result.lines;
+        stats->vertices = result.vertices;
     }
-    maps[slot] = {bytes, std::move(descriptor)};
-    return bytes;
+    maps[slot] = {result.bytes, std::move(result.descriptor)};
+    return result.bytes;
 }
 
 WadHandle MapProvider::Find(std::string_view name) const

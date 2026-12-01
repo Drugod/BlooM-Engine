@@ -1,4 +1,4 @@
-# Registro de desarrollo de BlooM Engine
+# Registro de desarrollo de UZBloom
 
 ## Convenciones
 
@@ -93,4 +93,14 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - El corpus destapó comportamiento indefinido heredado de `csg_doom.cc` (inserciones durante recorridos) y una dependencia del orden de evaluación de C++ en `gen_quantity_set`. Ambos se corrigieron. La validación completa se ejecuta ahora con dos configuraciones de compilación (`validate_obsidian_v20.sh`).
 - Corpus final con el port actual: las 4.096 semillas (configuración por defecto de Doom II/Boom) generaron su mapa sin fallos, con una mediana de 6,7 s y una media de 1.964 sectores. Seis semillas repetidas dieron WAD idénticos byte a byte. El corpus mide robustez y determinismo; la equivalencia con v20 se valida por repetición. Detalle en [TESTING.md](TESTING.md).
 - Gráficos generados portados (`v20_gfx.cpp`, dibujo completo de `v20_title.cpp`): INTERPIC, TITLEPIC y RSKY1 son idénticos byte a byte a v20 en 20 capturas, que cubren los cinco tipos de fondo, y los 9 logotipos en 7. El motor registra los logotipos como texturas: algunos mapas usan O_BLACK o CEMENT5 y antes mostraban textura ausente o el cemento de Doom II. Se reprodujo además la llamada `func(mod, LEVEL)` de v20 en `DOOM.end_level`, que impide escribir CWILVxx.
+- No se realizaron commits.
+
+## 2026-12-01 — FASE 1.3, UZBloom: PROCINFO y partida procedural desde el menú
+
+- El responsable autorizó la fase y fijó sus decisiones: el motor pasa a llamarse UZBloom (identidad completa, sin cambiar las firmas de guardado y red), un lump de configuración por IWAD dentro de `uzbloom.pk3` que un mod sustituye entero, la elección Procedural/Clásico tras pulsar *New Game*, semilla aleatoria o fija y generación mapa a mapa. Solo Doom II por ahora.
+- Renombrado: `uzbloom.exe`, `uzbloom.pk3`, título, carpeta y `.ini`, recursos de Windows, soundfont y documentación. `GAMESIG` sigue siendo `UZDOOM`.
+- `PROCINFO` (sintaxis en [LUMP_SPEC.md](LUMP_SPEC.md)): episodios, mapas, opciones de Obsidian, hub, jefe, música e intermisión. Sus mapas se registran como entradas MAPINFO normales.
+- El port admite un modo episodio (planificar N mapas y construir uno, con flujo aleatorio propio) y leer prefabs desde memoria; los recursos de Obsidian van dentro de `uzbloom.pk3`. La paridad con v20 sigue en 47/47.
+- La partida procedural se puede guardar y cargar; las texturas de Obsidian se aplican solo durante la partida procedural y se restauran después.
+- Las pruebas encontraron tres defectos, corregidos: corrupción del montón al añadir un lump durante `G_ParseMapInfo`, el autoguardado con un mapa en memoria (`PutSaveWads`) y un puntero temporal en `MapData::SourceName`. Resultados en [TESTING.md](TESTING.md).
 - No se realizaron commits.

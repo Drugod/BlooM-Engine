@@ -110,8 +110,8 @@ MapData *P_OpenMapData(const char * mapname, bool justcheck)
 	{
 		auto owned = std::unique_ptr<MapData>(map);
 		map->memoryWad = std::move(bytes);
-		map->SourceName = stricmp(mapname, BloomProc::MapProvider::First) == 0
-			? "memory:BPR001" : "memory:BPR002";
+		map->memorySourceName.Format("memory:%s", mapname);
+		map->SourceName = map->memorySourceName.GetChars();
 		map->resource = FResourceFile::OpenResourceFileMemory(map->SourceName,
 			map->memoryWad->data(), map->memoryWad->size(), true);
 		if (!map->resource) return nullptr;
@@ -380,6 +380,8 @@ bool P_CheckMapData(const char *mapname)
 {
 	// Published procedural artifacts have already passed generation validation.
 	if (BloomProc::FindPreparedMap(mapname)) return true;
+	// UZBloom: a map of the procedural game is generated when it is entered
+	if (BloomProc::CampaignMapPending(mapname)) return true;
 	MapData *mapd = P_OpenMapData(mapname, true);
 	if (mapd == NULL) return false;
 	delete mapd;

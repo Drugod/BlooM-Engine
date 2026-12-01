@@ -178,6 +178,9 @@ public:
 	void DeleteAll();
 
 	void ReplaceTexture (FTextureID texid, FGameTexture *newtexture, bool free);
+	// UZBloom: exchanges the textures held by two slots. Names, use types and
+	// IDs stay with the slots, so swapping twice restores the original state.
+	void SwapGameTextures (FTextureID a, FTextureID b);
 
 	int NumTextures () const { return (int)Textures.Size(); }
 

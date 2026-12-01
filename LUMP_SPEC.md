@@ -1,52 +1,131 @@
-# Configuración procedural: responsabilidades propuestas
+# Configuración procedural: PROCINFO y responsabilidades
 
 ## Estado
 
-FASE 1.0 no introduce ninguno de estos parsers. Utiliza un perfil C++ tipado en el adaptador experimental y genera un MAPINFO original para BPR001 con salida MAP02. Los nombres y reglas de este documento siguen pendientes de diseño público.
+**Existente y verificado (FASE 1.3):** el lump `PROCINFO` configura la partida procedural de UZBloom. Su parser, la integración en el menú *New Game*, la generación mapa a mapa, el hub con `UZBloomProc`, el jefe por episodio y el guardado están implementados y probados con Doom II; las comprobaciones están en [TESTING.md](TESTING.md).
 
-`PROCINFO`, `PROCCAMP`, `PROCTHEME`, `PROCPREF`, `PROCACTOR`, `PROCBOSS`, `PROCRULE` y `PROCSKILL` son nombres iniciales propuestos, no nombres reservados, sintaxis definitiva ni parsers implementados. Antes de adoptarlos se deberán comprobar colisiones y acordar esquema, ubicaciones en PK3 y políticas de combinación.
+**Propuesto:** `PROCCAMP`, `PROCTHEME`, `PROCPREF`, `PROCACTOR`, `PROCBOSS`, `PROCRULE` y `PROCSKILL` siguen siendo nombres iniciales, sin parser ni sintaxis. Parte de lo que se les atribuía (episodios, hub, jefe, parámetros de generación) lo cubre ya `PROCINFO` en su forma mínima.
 
-Las definiciones podrán acompañar mods WAD/PK3 o perfiles del motor. BlooM original y BlooM Eternal seguirán siendo mods PK3 que requieren un IWAD compatible. Estos lumps no pueden convertirlos en IWAD ni eludir la selección y validación originales. Debe existir un camino procedural con solo IWAD y recursos del motor, sin BlooM obligatorio.
+Las definiciones acompañan a los mods WAD/PK3 o al motor. BlooM original y BlooM Eternal siguen siendo mods PK3 que requieren un IWAD compatible. `PROCINFO` no convierte un mod en IWAD ni elude la selección y validación originales. El motor trae su propio `PROCINFO` para Doom II, de modo que la partida procedural funciona con solo el IWAD y los recursos del motor.
+
+## PROCINFO
+
+### Ubicación y prioridad
+
+- El motor lleva un `PROCINFO` por IWAD compatible en `uzbloom.pk3`, en carpetas `filter/`: `filter/doom.id.doom2/procinfo.txt` sirve para Doom II y, mientras no tengan uno propio, para TNT y Plutonia (sus nombres `doom.id.doom2.tnt` y `doom.id.doom2.plutonia` empiezan por `doom.id.doom2`).
+- Un mod incluye `procinfo.txt` en la raíz de su PK3 (o un lump `PROCINFO` en su WAD). Se usa el último `PROCINFO` cargado y **sustituye entero** al anterior; no se mezclan claves (decisión del responsable, 2026-12-01).
+- Un `PROCINFO` con errores de sintaxis se rechaza con un mensaje en consola que indica archivo y línea; la partida procedural queda desactivada y el juego clásico sigue disponible.
+
+### Sintaxis
+
+Texto con comentarios `//` y `/* */`. Valores entre comillas o palabras sueltas. Los `;` al final de una propiedad son opcionales.
+
+```
+procedural
+{
+	enabled = true                 // muestra la elección Procedural / Clásico en New Game
+	generator = "obsidian-v20"     // único generador por ahora
+	seed = random                  // random (también 0 o -1) o un número
+	menu = "Procedural"            // texto de la opción procedural ($ para LANGUAGE)
+	normalmenu = "Classic Doom II" // texto de la opción clásica
+	hub = "BLMHUB"                 // opcional: mapa manual que inicia la partida procedural
+}
+
+defaults                           // opciones de Obsidian comunes a todos los episodios
+{
+	config "bosses" = "medium"     // OB_CONFIG: theme, bosses, traps, secrets, health, ammo...
+	param "float_size" = "Progressive" // PARAM (opciones de módulo): float_size, límites...
+}
+
+episode
+{
+	name = "Procedural Hell"       // texto del menú de episodios
+	key = "h"                      // atajo del menú
+	maps = 7                       // 1 a 30
+	prefix = "PE3M"                // nombres de mapa: prefijo + número (máximo 8 caracteres)
+	levelnum = 9301                // levelnum del primer mapa (Teleport_NewMap)
+	next = "endcast"               // tras el último mapa: hub, end o un valor next de MAPINFO
+	boss = "Cyberdemon"            // clase del jefe del último mapa
+	intermission = true            // pantalla de estadísticas entre mapas (false: nointermission)
+	music = "D_RUNNIN", "D_STALKS" // música por mapa, en ciclo; si falta, la de MAP01–MAP32 del IWAD
+	config "theme" = "hell"        // opciones propias del episodio (sustituyen a defaults)
+}
+```
+
+Valores por defecto de un episodio: nombre «Episode N», 7 mapas, prefijo `PEnM` (por ejemplo `PE1M1`), `levelnum` 9000 + 100·N + 1, y `next` al hub si existe o fin del juego (`EndTitle`) si no. Máximo 9 episodios. El parser rechaza nombres de mapa o `levelnum` repetidos y un hub que coincida con un mapa procedural.
+
+`config` y `param` pasan tal cual a `OB_CONFIG` y `PARAM` del port de Obsidian v20; el texto numérico de `param` se guarda como número, igual que los deslizadores de los módulos. Cualquier opción de v20 del perfil Doom II/Boom es válida. Una opción que el port no tenga portada produce un error de generación con su nombre.
+
+### Mapas y MAPINFO
+
+Al cargar los recursos, el motor convierte `PROCINFO` en entradas ZMAPINFO (`levelnum`, `next`, `music`) y las procesa con el parser de MAPINFO del motor después de todos los MAPINFO cargados, de modo que heredan los valores por defecto del juego (intermisión, cielo y demás). Si un mapa de `PROCINFO` ya está definido en el contenido cargado, la partida procedural se desactiva con un mensaje.
+
+Cada mapa se genera en memoria la primera vez que la partida lo necesita: al empezar la partida (primer mapa) o al cruzar la salida del anterior. El título generado por Obsidian sustituye al provisional de MAPINFO. El cielo generado se registra como textura propia (`UZBSemmm`).
+
+### Semilla y determinismo
+
+- `seed = random` genera la semilla en C++ al empezar cada partida (entre 1 y 4.294.967.295) y la escribe en consola. `-procgame -seed N` la fija desde la línea de comandos.
+- La semilla de un episodio se deriva de la semilla de la partida y del número de episodio. Dentro del episodio, v20 planifica los N mapas (temas, nombres, progresión de tamaño y monstruos, como con `length = few`) y construye solo el mapa pedido, con un flujo aleatorio propio derivado de la semilla del episodio y del número de mapa. Así cada mapa se genera bajo demanda y siempre igual.
+- Un mapa queda determinado por la semilla, la configuración (`PROCINFO`), la versión del generador y los recursos del motor.
+
+### Hub y ZScript
+
+Con `hub`, la partida procedural empieza en ese mapa manual del mod. Sus portales llevan a los episodios por `levelnum` (`Teleport_NewMap`) o por nombre (`ChangeLevel`). El último mapa de un episodio vuelve al hub (`next = hub`) y el episodio queda completado. La estructura `UZBloomProc` de ZScript permite al hub consultar el estado:
+
+| Función | Resultado |
+|---|---|
+| `UZBloomProc.Active()` | Hay una partida procedural en curso |
+| `UZBloomProc.EpisodeCount()` | Episodios de `PROCINFO` |
+| `UZBloomProc.EpisodeDone(e)` | El episodio `e` (desde 1) se completó en esta partida |
+| `UZBloomProc.EpisodesDone()` | Número de episodios completados |
+| `UZBloomProc.EpisodeMap(e, m)` | Nombre del mapa `m` del episodio `e` |
+| `UZBloomProc.Seed()` | Semilla de la partida en curso |
+
+Desde ACS: `ScriptCall("UZBloomProc", "EpisodeDone", 1)`. El cierre de portales y el desbloqueo del portal final son lógica del mod; el motor solo informa del estado. El mod de muestra `src/procedural/tests/make_uzbloom_hub_sample.py` cierra el portal de cada episodio completado.
+
+### Jefe
+
+`boss` sustituye, en el último mapa del episodio, al monstruo con más salud inicial (a igual salud, el más alejado del inicio del jugador). El jefe aparece en todas las dificultades. La clase necesita un número de editor (DoomEdNum), por ejemplo declarado en el MAPINFO del mod; si no lo tiene o no existe, se avisa en consola y el mapa se genera sin jefe. Los reemplazos de clase del mod se aplican al aparecer, como en cualquier mapa.
+
+### Guardado
+
+Las partidas procedurales se pueden guardar. La partida guardada incluye la semilla, un resumen (digest) de `PROCINFO`, la versión de la campaña y los episodios completados. Al cargar, el motor regenera el mapa de la partida guardada antes de aplicar su estado. Se rechaza la carga si `PROCINFO` o la versión de la campaña han cambiado.
 
 ## Separación de responsabilidades
 
-| Nombre propuesto | Responsabilidad | Reutilizar en UZDoom; no duplicar |
-|---|---|---|
-| `PROCINFO` | Versión del esquema, identificador del perfil, requisitos, capacidades y referencias a definiciones | Identificación/carga de IWAD, GAMEINFO y gestión de recursos no se reemplazan |
-| `PROCCAMP` | Grafo finito/infinito, episodios, ramas, hubs, nodos manuales/procedurales, progreso y condiciones | MAPINFO para mapas, episodios, clusters, intermisiones y destinos concretos; no crear un segundo cargador de niveles |
-| `PROCTHEME` | Paletas de materiales, estilo, pesos y restricciones arquitectónicas | TEXTURES y resolución de `TexMan` para definir/obtener texturas; referenciar, no redefinir imágenes |
-| `PROCPREF` | Mapas UDMF de prefab, conectores, origen, transformaciones, dependencias y remapeo | Parser UDMF y especiales existentes; no tratar `.dbprefab` del editor como mapa jugable automáticamente |
-| `PROCACTOR` | Roles, grupos, disponibilidad, costes y pesos de población | ZScript/DECORATE para clases; DoomEdNums/SpawnNums y reemplazos para resolución; no definir nuevas clases aquí |
-| `PROCBOSS` | Selección fija o ponderada de encuentros y restricciones de arena/progresión | Estados y comportamiento de actores existentes; condiciones de muerte/victoria mediante mecanismos de contenido existentes cuando sean suficientes |
-| `PROCRULE` | Restricciones de topología, distribución, conectividad y presupuestos | Especiales, ACS y eventos mantienen su semántica; no introducir otro lenguaje de scripting general |
-| `PROCSKILL` | Curvas de presupuesto procedural por etapa/dificultad y tamaño/complejidad | Skills de MAPINFO, CVars y filtros de aparición originales; no redefinir daños y salud globalmente de forma implícita |
+| Nombre | Estado | Responsabilidad | Reutilizar en UZDoom; no duplicar |
+|---|---|---|---|
+| `PROCINFO` | Existente | Activación, generador, semilla, textos del menú, hub, episodios, opciones del generador, jefe por episodio | Identificación/carga de IWAD, GAMEINFO, MAPINFO (los mapas procedurales son entradas MAPINFO normales) |
+| `PROCCAMP` | Propuesto | Grafos de campaña más ricos que episodios lineales con hub: ramas, condiciones y campañas infinitas | MAPINFO para mapas, episodios, clusters, intermisiones y destinos concretos |
+| `PROCTHEME` | Propuesto | Paletas de materiales, estilo, pesos y restricciones arquitectónicas | TEXTURES y resolución de `TexMan` |
+| `PROCPREF` | Propuesto | Mapas UDMF de prefab, conectores, origen, transformaciones, dependencias y remapeo | Parser UDMF y especiales existentes |
+| `PROCACTOR` | Propuesto | Roles, grupos, disponibilidad, costes y pesos de población | ZScript/DECORATE para clases; DoomEdNums/SpawnNums y reemplazos |
+| `PROCBOSS` | Propuesto | Selección ponderada de jefes y arenas; `PROCINFO` ya fija un jefe por episodio | Estados y comportamiento de actores existentes |
+| `PROCRULE` | Propuesto | Restricciones de topología, distribución, conectividad y presupuestos | Especiales, ACS y eventos |
+| `PROCSKILL` | Propuesto | Curvas de presupuesto por dificultad | Skills de MAPINFO, CVars y filtros de aparición originales |
 
-Evaluar si `PROCBOSS` debe ser una sección de actores/campaña y si `PROCSKILL` debe integrarse en reglas. Ocho nombres no implican ocho parsers distintos ni ocho archivos obligatorios.
+## Resolución
 
-## Resolución propuesta
+1. Se mantiene el orden de carga de UZDoom para IWAD y mods.
+2. `PROCINFO`: el último cargado sustituye entero a los anteriores (existente).
+3. Propuesto para los demás nombres: procesar en orden de carga, diagnosticar duplicados en el mismo paquete y permitir reemplazo explícito de definiciones completas.
+4. Evitar mezcla implícita de listas y pesos; cualquier extensión será explícita y determinista.
+5. Errores de sintaxis, generadores desconocidos, IWAD no compatible, recursos ausentes o mapas ya definidos producen diagnósticos y desactivan la partida procedural sin afectar al juego clásico (existente).
 
-1. Mantener el orden de carga que UZDoom haya establecido para IWAD y mods; el catálogo describe el resultado efectivo.
-2. Propuesta: identificadores cualificados por autor/proyecto y versión explícita de esquema. No fijar todavía una gramática.
-3. Propuesta: procesar definiciones procedurales en orden de carga, diagnosticar duplicados en el mismo paquete y permitir reemplazo explícito de una definición completa por paquetes posteriores.
-4. Evitar mezcla profunda implícita de listas y pesos. Si se admite extensión de una definición, tendrá operación explícita, orden determinista y validación posterior. Esta política todavía requiere aprobación.
-5. Resolver referencias y ciclos; crear una representación normalizada inmutable antes de generar.
-6. Versiones principales desconocidas, clases requeridas ausentes o funciones fuera del subconjunto soportado deben producir diagnósticos, no ser ignoradas.
-
-La precedencia de estas propuestas no debe cambiar las prioridades ya existentes de texturas, clases y reemplazos. Un perfil que menciona una clase reemplazada no debe saltarse `GetReplacement` para forzar la clase base.
+La configuración no cambia las prioridades de texturas, clases y reemplazos. Un jefe que nombra una clase reemplazada aparece con el reemplazo del mod.
 
 ## Campañas y caso BlooM Eternal
 
-El grafo externo debe poder representar el hub manual, tres episodios en cualquier orden, cierre persistente de cada portal y desbloqueo del cuarto. Los siete mapas por episodio y sus jefes son parámetros de contenido, no constantes del motor. La decisión «jefe en mapa 7 o mapa adicional» permanece abierta.
+`PROCINFO` ya expresa el hub manual, varios episodios procedurales con su número de mapas, su progresión y su jefe, y la vuelta al hub. El cierre persistente de cada portal y el desbloqueo del cuarto se hacen en el mod con `UZBloomProc`. Los siete mapas por episodio y sus jefes son parámetros de contenido, no constantes del motor. Sigue abierta la decisión «jefe en el mapa 7 o mapa adicional»; con `PROCINFO` cualquiera de las dos se expresa (un episodio de 7 mapas con `boss`, o uno de 8).
 
-Los personajes y recursos se definen en los PK3 de contenido. `PROCINFO` declararía sus requisitos de IWAD/perfil y clases; no cargaría automáticamente `bloom.pk3` ni incorporaría sus activos al motor. Referencias a mapas manuales deben seguir el mismo sistema de recursos que las referencias a mapas procedurales.
+Los personajes y recursos se definen en los PK3 de contenido. `PROCINFO` no carga `bloom.pk3` ni incorpora sus activos al motor.
 
-## Pendiente antes de estabilizar el formato
+## Pendiente
 
-- Nombres finales, gramática y ubicación de definiciones en WAD/PK3.
-- Versionado, operaciones de sustitución/extensión y diagnóstico de colisiones.
-- Límite entre condiciones declarativas y adaptadores ACS/ZScript existentes.
-- Representación de actores sin DoomEdNum y de referencias de prefabs.
-- Validación de campañas infinitas y retención de mapas visitados.
-- Pruebas de configuración con un IWAD sin mods, BlooM como mod opcional y al menos otro perfil ajeno a BlooM.
+- Generadores y `PROCINFO` para otros IWAD (Doom, Heretic, Hexen, Strife).
+- Grafos de campaña más ricos que episodios con hub, campañas infinitas y retención de mapas visitados.
+- Jefes ponderados, arenas dedicadas y actores sin DoomEdNum.
+- Textos del menú localizados en `LANGUAGE` del motor.
+- Cooperativo: la semilla aleatoria tendrá que elegirla el anfitrión y transmitirse.
 
-Los contratos de datos y errores están en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md). No implementar parsers durante la FASE 0.3.
+Los contratos de datos y errores del generador están en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).

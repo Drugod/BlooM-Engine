@@ -51,6 +51,7 @@
 #include "v_draw.h"
 #include "v_font.h"
 #include "vm.h"
+#include "procedural/proc_startup.h"
 
 EXTERN_CVAR(Int, cl_gfxlocalization)
 EXTERN_CVAR(Bool, m_quickexit)
@@ -159,8 +160,103 @@ int GetSpacing(const DListMenuDescriptor &desc)
 	return desc.mLinespacing;
 }
 
+//=============================================================================
+//
+// UZBloom: New Game first asks for the procedural or the classic game when a
+// PROCINFO lump enables the procedural game. The procedural choice shows the
+// procedural episodes (or the hub) in the episode menu instead of MAPINFO's.
+//
+//=============================================================================
+
+static TArray<FEpisode> ClassicEpisodes;
+static bool ProceduralEpisodesShown = false;
+#define NAME_UZBloomModeMenu FName("UZBloomModeMenu")
+#define NAME_UZBloomProcedural FName("UZBloomProcedural")
+#define NAME_UZBloomClassic FName("UZBloomClassic")
+
+static void UZBloom_UseEpisodes(bool procedural)
+{
+	if (procedural != ProceduralEpisodesShown)
+	{
+		if (procedural)
+		{
+			ClassicEpisodes = AllEpisodes;
+			AllEpisodes.Clear();
+			for (const auto& e : BloomProc::ProceduralEpisodes())
+			{
+				FEpisode ep;
+				ep.mEpisodeName = e.name.c_str();
+				ep.mEpisodeMap = e.map.c_str();
+				ep.mShortcut = e.key.empty() ? 0 : (char)tolower((unsigned char)e.key[0]);
+				ep.mNoSkill = false;
+				AllEpisodes.Push(ep);
+			}
+		}
+		else
+		{
+			AllEpisodes = ClassicEpisodes;
+		}
+		ProceduralEpisodesShown = procedural;
+	}
+	// the episode menu sets 'autoselect' for a single episode: do not keep it
+	// for the other list
+	DMenuDescriptor **desc = MenuDescriptors.CheckKey(NAME_EpisodeMenu);
+	if (desc != nullptr && (*desc)->IsKindOf(RUNTIME_CLASS(DListMenuDescriptor)))
+	{
+		static_cast<DListMenuDescriptor*>(*desc)->mAutoselect = -1;
+	}
+}
+
+static bool UZBloom_StartupModeMenu()
+{
+	DMenuDescriptor **desc = MenuDescriptors.CheckKey(NAME_UZBloomModeMenu);
+	if (desc == nullptr || !(*desc)->IsKindOf(RUNTIME_CLASS(DListMenuDescriptor))) return false;
+	DListMenuDescriptor *ld = static_cast<DListMenuDescriptor*>(*desc);
+	for (unsigned i = 0; i < ld->mItems.Size(); i++)
+	{
+		FName n = ld->mItems[i]->mAction;
+		if (n == NAME_UZBloomProcedural || n == NAME_UZBloomClassic)
+		{
+			ld->mItems.Resize(i);
+			break;
+		}
+	}
+	const int spacing = GetSpacing(*ld);
+	const int posx = (int)ld->mXpos;
+	int posy = (int)ld->mYpos;
+	ld->mSelectedItem = ld->mItems.Size();
+	for (int i = 0; i < 2; i++)
+	{
+		const bool procedural = i == 0;
+		const std::string text = BloomProc::ProceduralMenuText(procedural);
+		const char key = text.empty() ? 0 : (char)tolower((unsigned char)(text[0] == '$' && text.size() > 1 ? 0 : text[0]));
+		auto it = CreateListMenuItemText(posx, posy, spacing, key, text.c_str(), ld->mFont, ld->mFontColor, ld->mFontColor2,
+			procedural ? NAME_UZBloomProcedural : NAME_UZBloomClassic, 0);
+		ld->mItems.Push(it);
+		GC::WriteBarrier(*desc, it);
+		posy += spacing;
+	}
+	return true;
+}
+
 bool M_SetSpecialMenu(FName& menu, int param)
 {
+	if (BloomProc::ProceduralMenuAvailable())
+	{
+		if (menu == NAME_PlayerclassMenu)
+		{
+			// New Game: choose first
+			if (UZBloom_StartupModeMenu()) menu = NAME_UZBloomModeMenu;
+		}
+		else if (menu == NAME_UZBloomProcedural || menu == NAME_UZBloomClassic)
+		{
+			const bool procedural = menu == NAME_UZBloomProcedural;
+			BloomProc::SelectNewGameMode(procedural);
+			UZBloom_UseEpisodes(procedural);
+			menu = NAME_PlayerclassMenu;
+		}
+	}
+
 	// some menus need some special treatment
 	switch (menu.GetIndex())
 	{

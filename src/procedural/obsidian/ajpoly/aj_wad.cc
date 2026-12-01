@@ -98,7 +98,7 @@ bool wad_c::ReadDirEntry() {
         return false;
     }
 #else
-    size_t len = fread(&entry, sizeof(entry), 1, fp);
+    size_t len = Fread(&entry, sizeof(entry), 1);
     if (len != 1) {
         SetErrorMsg("Trouble reading wad directory --> %s", strerror(errno));
         return false;
@@ -136,7 +136,7 @@ bool wad_c::ReadDirectory() {
         return false;
     }
 #else
-    size_t len = fread(&header, sizeof(header), 1, fp);
+    size_t len = Fread(&header, sizeof(header), 1);
     if (len != 1) {
         SetErrorMsg("Error reading wad header --> %s", strerror(errno));
         return false;
@@ -156,7 +156,7 @@ bool wad_c::ReadDirectory() {
 #ifdef HAVE_PHYSFS
     PHYSFS_seek(fp, dir_start);
 #else
-    fseek(fp, dir_start, SEEK_SET);
+    Fseek(dir_start);
 #endif
 
     for (int i = 0; i < num_entries; i++) {
@@ -223,6 +223,40 @@ void wad_c::DetermineLevels() {
         }
     }
 }
+
+#ifndef HAVE_PHYSFS
+size_t wad_c::Fread(void *dst, size_t size, size_t count) {
+    if (!use_mem) return fread(dst, size, count, fp);
+    size_t done = 0;
+    while (done < count && mem_pos + size <= mem.size()) {
+        memcpy((byte *)dst + done * size, mem.data() + mem_pos, size);
+        mem_pos += size;
+        ++done;
+    }
+    return done;
+}
+
+void wad_c::Fseek(long pos) {
+    if (!use_mem) {
+        fseek(fp, pos, SEEK_SET);
+        return;
+    }
+    mem_pos = pos < 0 ? mem.size() : (size_t(pos) < mem.size() ? size_t(pos) : mem.size());
+}
+
+wad_c *wad_c::OpenMemory(const char *name, const byte *data, size_t size) {
+    wad_c *wad = new wad_c();
+    wad->mem.assign(data, data + size);
+    wad->use_mem = true;
+    if (!wad->ReadDirectory()) {
+        delete wad;
+        return NULL;
+    }
+    wad->DetermineLevels();
+    (void)name;
+    return wad;
+}
+#endif
 
 wad_c *wad_c::Open(const char *filename) {
 #ifdef HAVE_PHYSFS
@@ -323,9 +357,9 @@ byte *wad_c::ReadLump(const char *name, int *length, int level) {
             return NULL;
         }
 #else
-        fseek(fp, L->start, SEEK_SET);
+        Fseek(L->start);
 
-        size_t len = fread(data, L->length, 1, fp);
+        size_t len = Fread(data, L->length, 1);
         if (len != 1) {
             SetErrorMsg("Trouble reading lump '%s' --> %s", name,
                         strerror(errno));
@@ -356,6 +390,22 @@ bool LoadWAD(const char *wad_filename) {
 
     return true;  // OK
 }
+
+#ifndef HAVE_PHYSFS
+bool LoadWADMemory(const char *name, const unsigned char *data, size_t size) {
+    FreeWAD();
+
+    the_wad = wad_c::OpenMemory(name, data, size);
+
+    if (!the_wad) {
+        return false;  // error will be set
+    }
+
+    the_wad->the_file = name;
+
+    return true;  // OK
+}
+#endif
 
 void FreeWAD() {
     if (the_wad) {

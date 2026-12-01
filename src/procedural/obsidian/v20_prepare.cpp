@@ -7,6 +7,7 @@
 // 2018-2022 MsrSgtShooterPerson, Dashodanger and the Obsidian team.
 // GPL-2.0-or-later, used under the GPLv3 option.
 #include "v20_prepare.h"
+#include "v20_generate.h"
 
 #include "v20_level.h"
 #include "v20_luastr.h"
@@ -67,7 +68,10 @@ void DOOM_get_levels(Context& c, const Value&)
 
 	const Value length = OB_CONFIG["length"];
 	double MAP_NUM = 1;
-	if (Is(length, "few")) MAP_NUM = 4;
+	// UZBloom episode extension: an episode of any length, planned as "few"
+	const bool uzEpisode = c.episodeMaps > 0;
+	if (uzEpisode) MAP_NUM = c.episodeMaps;
+	else if (Is(length, "few")) MAP_NUM = 4;
 	else if (Is(length, "episode"))
 		MAP_NUM = 11;
 	else if (Is(length, "game"))
@@ -139,14 +143,14 @@ void DOOM_get_levels(Context& c, const Value&)
 		LEV->Set("secret_exit", GAME->Get("SECRET_EXITS")[LEV->Get("name")]);
 
 		// secret levels
-		if (map == 31 || map == 32)
+		if (!uzEpisode && (map == 31 || map == 32))
 		{
 			LEV->Set("is_secret", Value::Boolean(true));
 			if (Is(OB_CONFIG["game"], "tnt") && (Is(OB_CONFIG["theme"], "original") || Is(OB_CONFIG["theme"], "mostly_original")))
 				LEV->Set("theme_name", "egypt");
 		}
 
-		if (map == 23)
+		if (!uzEpisode && map == 23)
 		{
 			Table* style_list = c.New();
 			Table* barrels = c.New();
@@ -156,7 +160,7 @@ void DOOM_get_levels(Context& c, const Value&)
 		}
 
 		// Not called "The Chasm" for nothing, right?
-		if (map == 24)
+		if (!uzEpisode && map == 24)
 		{
 			Table* style_list = c.New();
 			Table* steepness = c.New();
@@ -166,7 +170,9 @@ void DOOM_get_levels(Context& c, const Value&)
 		}
 
 		// the 'dist_to_end' value is used for Boss monster decisions
-		if (map >= 26 && map <= 29)
+		// (an UZBloom episode sets it below from the end of the episode)
+		if (uzEpisode) {}
+		else if (map >= 26 && map <= 29)
 			LEV->Set("dist_to_end", 30 - map);
 		else if (map == 11 || map == 20)
 			LEV->Set("dist_to_end", 1);
@@ -174,7 +180,8 @@ void DOOM_get_levels(Context& c, const Value&)
 			LEV->Set("dist_to_end", 2);
 
 		// prebuilt levels
-		if (PARAM["bool_prebuilt_levels"] == Value(1)) LEV->Set("prebuilt", GAME->Get("PREBUILT_LEVELS")[LEV->Get("name")]);
+		// (an UZBloom episode is fully procedural)
+		if (!uzEpisode && PARAM["bool_prebuilt_levels"] == Value(1)) LEV->Set("prebuilt", GAME->Get("PREBUILT_LEVELS")[LEV->Get("name")]);
 
 		if (LEV->Get("prebuilt")) LEV->Set("name_class", Or(LEV->Get("prebuilt")["name_class"], "BOSS"));
 
@@ -208,8 +215,15 @@ void DOOM_get_levels(Context& c, const Value&)
 		if (MAP_NUM == 1 || LuaMod(map, 10) == 3) LEV->Set("demo_lump", Format2("DEMO%d", ep_index));
 	}
 
+	// UZBloom episode: the last three levels lead to the boss, as in EPISODE
+	if (uzEpisode)
+	{
+		Table* levels = T(GAME->Get("levels"));
+		const double n = double(levels->Length());
+		for (double d = 1; d <= 3 && d <= n; ++d) T(levels->Get(n - d + 1))->Set("dist_to_end", d);
+	}
 	// handle "dist_to_end" for FEW and EPISODE lengths
-	if (!Is(length, "single") && !Is(length, "game"))
+	else if (!Is(length, "single") && !Is(length, "game"))
 	{
 		Table* levels = T(GAME->Get("levels"));
 		const double n = double(levels->Length());
@@ -1095,6 +1109,7 @@ void Level_make_level(Context& c, Table* LEV)
 	ob_invoke_hook_with_table(c, "end_level", LEVEL);
 
 	// gui.end_level(): the CSG backend writes the Doom map of this level
+	c.Stage(StageGeometry);
 	Csg::dummy_wall_tex = error_mat["t"].AsString();
 	Csg::dummy_plane_tex = Or(error_mat["f"], error_mat["t"]).AsString();
 	Csg::Doom::BeginLevel();
@@ -1110,6 +1125,16 @@ void Level_make_level(Context& c, Table* LEV)
 }
 
 // level.lua:2732, up to the first Level_make_level
+// UZBloom: the random stream of level k of an episode (SplitMix64 of the
+// campaign seed and the level number)
+uint64_t EpisodeLevelSeed(uint64_t seed, int level)
+{
+	uint64_t z = seed + 0x9E3779B97F4A7C15ull * uint64_t(level + 1);
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+	return z ^ (z >> 31);
+}
+
 void Level_make_all(Context& c)
 {
 	Table* GAME = T(c.Global("GAME"));
@@ -1176,6 +1201,13 @@ void Level_make_all(Context& c)
 
 		for (const auto& [__, LEV] : Pairs("scripts/level.lua:2840", T(EPI["levels"])))
 		{
+			// UZBloom episode: only the requested level is built, from a random
+			// stream of its own, so that each map can be generated on demand
+			if (c.buildLevel > 0)
+			{
+				if (!(LEV["id"].IsNumber() && LEV["id"].AsNumber() == c.buildLevel)) continue;
+				c.random.Reseed(EpisodeLevelSeed(c.seed, c.buildLevel));
+			}
 			T(LEV)->Set("allowances", c.New());
 
 			if (PARAM["float_historical_oblige_v2"]) throw NotPorted("Level_make_all: historical Oblige v2 levels");

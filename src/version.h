@@ -72,6 +72,7 @@
 #define SAVEVER 4560
 
 // This is so that derivates can use the same savegame versions without worrying about engine compatibility
+// UZBloom keeps the UZDoom signature: its traditional saves, demos and network games stay compatible.
 #define GAMESIG "UZDOOM"
 
 // list of compatible ports, ex.:
@@ -82,17 +83,17 @@
 	#define LOAD_GZDOOM_4142_SAVES 1
 #endif
 
-#define BASEWAD "uzdoom.pk3"
+#define BASEWAD "uzbloom.pk3"
 // Set OPTIONALWAD to "" (null) to disable searching for it
 #define OPTIONALWAD "game_support.pk3"
 
 // More stuff that needs to be different for derivatives.
-#define GAMENAME "UZDoom"
-#define WGAMENAME L"UZDoom"
-#define GAMENAMELOWERCASE "uzdoom"
-#define APPID "org.zdoom.UZDoom"
+#define GAMENAME "UZBloom"
+#define WGAMENAME L"UZBloom"
+#define GAMENAMELOWERCASE "uzbloom"
+#define APPID "io.github.drugod.UZBloom"
 #define QUERYIWADDEFAULT true
-#define BUGS_URL "https://github.com/UZDoom/UZDoom/issues"
+#define BUGS_URL "https://github.com/Drugod/BlooM-Engine/issues"
 
 #define UPDATER_URL "https://zdoom.org/uzdoom-updates.php?r={}&f={}"
 #define UPDATER_URL_BACKUP "https://github.com/UZDoom/UZDoom/releases/{}/{}/{}"

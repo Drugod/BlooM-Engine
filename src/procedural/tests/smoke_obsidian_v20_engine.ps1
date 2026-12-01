@@ -12,8 +12,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $rt = (Resolve-Path -LiteralPath $RuntimeDirectory).Path
-$exe = Join-Path $rt 'uzdoom.exe'
+# UZBloom (uzbloom.exe) reads the Obsidian resources from uzbloom.pk3; older
+# runtimes (uzdoom.exe) from an obsidian folder
+$exe = Join-Path $rt 'uzbloom.exe'
+if (!(Test-Path $exe)) { $exe = Join-Path $rt 'uzdoom.exe' }
 $res = Join-Path $rt 'obsidian'
+$resArg = $(if (Test-Path $res) { '-obsidianres "{0}"' -f $res } else { '' })
 $iwad = (Resolve-Path 'wads/Doom2.wad').Path
 $out = (New-Item -ItemType Directory -Force $OutputDirectory).FullName
 
@@ -31,7 +35,7 @@ foreach ($s in $Seed) {
         'quit'
     $actions | Set-Content -LiteralPath "$work/sample.cfg" -Encoding ASCII
     $configArg = $(if ($Config) { '-obsidianconfig "{0}"' -f $Config } else { '' }) + $(if ($Param) { ' -obsidianparam "{0}"' -f $Param } else { '' })
-    $argsLine = '-iwad "{0}" -noautoload -noautoexec -nosound -window -stdout -config "{1}/run.ini" -savedir "{1}" -skill 3 -procedural -obsidian-v20 -obsidianres "{2}" {3} -seed {4} -procexport +exec "{1}/sample.cfg"' -f $iwad, $work, $res, $configArg, $s
+    $argsLine = '-iwad "{0}" -noautoload -noautoexec -nosound -window -stdout -config "{1}/run.ini" -savedir "{1}" -skill 3 -procedural -obsidian-v20 {2} {3} -seed {4} -procexport +exec "{1}/sample.cfg"' -f $iwad, $work, $resArg, $configArg, $s
     $log = "$work/stdout.log"
     $start = Get-Date
     $p = Start-Process -FilePath $exe -WorkingDirectory $work -ArgumentList $argsLine -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$work/stderr.log" -PassThru

@@ -28,6 +28,11 @@
 #include "image.h"
 #include "texturemanager.h"
 #include "widgets/themedata.h"
+#include "utf8.h"
+
+#include <vector>
+
+uint8_t* GetHexChar(int codepoint);
 
 // Hexen startup screen
 #define ST_PROGRESS_X			64			// Start of notches x screen pos.
@@ -38,11 +43,17 @@ class FGenericStartScreen : public FStartScreen
 {
 	FBitmap Background;
 	int NotchPos = 0;
+	// UZBloom: the status line above the progress bar and the pixels it covers
+	static constexpr int StatusScale = 2;
+	static constexpr int StatusHeight = 16 * StatusScale + 8;
+	static constexpr int StatusTop = 480 * 2 - 30 - 12 - StatusHeight;
+	std::vector<RgbQuad> StatusBackground;
 
 public:
 	FGenericStartScreen(int max_progress);
 
 	bool DoProgress(int) override;
+	void LoadingStatus(const char *message, int colors) override;
 };
 
 
@@ -80,6 +91,62 @@ FGenericStartScreen::FGenericStartScreen(int max_progress)
 
 		}
 	}
+	// keep what lies under the status line to redraw it between messages
+	const int pitch = StartupBitmap.GetWidth();
+	const auto pixels = (const RgbQuad*)StartupBitmap.GetPixels();
+	StatusBackground.assign(pixels + StatusTop * pitch, pixels + (StatusTop + StatusHeight) * pitch);
+}
+
+//==========================================================================
+//
+// FGenericStartScreen :: LoadingStatus (UZBloom)
+//
+// Writes what is being loaded, centred above the progress bar.
+//
+//==========================================================================
+
+void FGenericStartScreen::LoadingStatus(const char *message, int colors)
+{
+	const int pitch = StartupBitmap.GetWidth();
+	auto pixels = (RgbQuad*)StartupBitmap.GetPixels();
+	std::copy(StatusBackground.begin(), StatusBackground.end(), pixels + StatusTop * pitch);
+
+	// width of the text in font pixels (the console font is 8 or 16 wide)
+	int width = 0;
+	const uint8_t *text = (const uint8_t*)message;
+	while (int code = GetCharFromString(text))
+	{
+		const uint8_t *glyph = GetHexChar(code);
+		width += (glyph && *glyph == 32) ? 16 : 8;
+	}
+	int x = (pitch - width * StatusScale) / 2;
+	if (x < 0) x = 0;
+	const int y = StatusTop + 4;
+	const RgbQuad fg = { 0xd8, 0xd8, 0xd8, 255 };
+
+	text = (const uint8_t*)message;
+	while (int code = GetCharFromString(text))
+	{
+		const uint8_t *glyph = GetHexChar(code);
+		if (!glyph) { x += 8 * StatusScale; continue; }
+		const int bytes = *glyph++ == 32 ? 2 : 1;
+		const int glyphwidth = 8 * bytes;
+		if (x + glyphwidth * StatusScale > pitch) break;
+		for (int row = 0; row < 16; ++row)
+		{
+			for (int col = 0; col < glyphwidth; ++col)
+			{
+				const uint8_t bits = glyph[row * bytes + col / 8];
+				if (!(bits & (0x80 >> (col % 8)))) continue;
+				for (int sy = 0; sy < StatusScale; ++sy)
+					for (int sx = 0; sx < StatusScale; ++sx)
+						pixels[(y + row * StatusScale + sy) * pitch + x + col * StatusScale + sx] = fg;
+			}
+		}
+		x += glyphwidth * StatusScale;
+	}
+	if (StartupTexture)
+		StartupTexture->CleanHardwareData(true);
 }
 
 //==========================================================================

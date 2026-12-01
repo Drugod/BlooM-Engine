@@ -20,6 +20,7 @@
 #include "../obsidian/v20_replay.h"
 #include "../obsidian/rapidjson_config.h"
 #include "../obsidian/v20_random.h"
+#include "../proc_info.h"
 
 #ifdef BLOOM_TEST_OBSIDIAN_V20
 #include <obsidian_main/sys_xoshiro.h>
@@ -1630,6 +1631,27 @@ int TestLogoCheck(const char* wadPath)
 	return matches ? 0 : 1;
 }
 
+// PROCINFO of UZBloom: parse a lump and print what the engine derives from it
+int TestProcInfo(const char* path)
+{
+	std::ifstream in(path, std::ios::binary);
+	if (!in) throw std::runtime_error(std::string("cannot read ") + path);
+	const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	const auto info = BloomProc::ParseProcInfo(text, path);
+	std::cout << "enabled " << info.enabled << ", generator " << info.generator << ", seed " << (info.randomSeed ? std::string("random") : std::to_string(info.seed))
+			  << ", hub '" << info.hub << "', menu '" << info.menuProcedural << "' / '" << info.menuNormal << "', digest " << std::hex << info.Digest() << std::dec << std::endl;
+	for (size_t e = 1; e <= info.episodes.size(); ++e)
+	{
+		const auto& ep = info.episodes[e - 1];
+		std::cout << "episode " << e << " '" << ep.name << "': " << ep.maps << " maps " << ep.MapName(1) << ".." << ep.MapName(ep.maps)
+				  << ", levelnum " << ep.levelnum << ", after the last: '" << info.NextMap(int(e), ep.maps) << "', boss '" << ep.boss << "'" << std::endl;
+		for (const auto& [k, v] : info.Config(int(e))) std::cout << "  config " << k << " = " << v << std::endl;
+		for (const auto& [k, v] : info.Param(int(e))) std::cout << "  param " << k << " = " << v << std::endl;
+	}
+	std::cout << info.MapInfo({"D_RUNNIN", "D_STALKS"});
+	return 0;
+}
+
 int GenerateNative(const char* dataPath, const char* seedText, const char* outPath)
 {
 	// "embedded": the data compiled into the port (Store::DoomMakeAll)
@@ -1667,6 +1689,25 @@ int GenerateNative(const char* dataPath, const char* seedText, const char* outPa
 			if (eq != std::string::npos) options.param.emplace_back(item.substr(0, eq), item.substr(eq + 1));
 			start = end + 1;
 		}
+	}
+	// UZBloom episode extension: V20_EPISODE="maps:level" plans that many maps
+	// and builds one of them
+	if (const char* text = std::getenv("V20_EPISODE"))
+	{
+		options.episodeMaps = std::atoi(text);
+		if (const char* colon = std::strchr(text, ':')) options.buildLevel = std::atoi(colon + 1);
+	}
+	// V20_MEMORY_RESOURCES=1: prefab WADs are handed over as bytes, as the engine
+	// reads them from uzbloom.pk3
+	if (std::getenv("V20_MEMORY_RESOURCES"))
+	{
+		const std::string root = options.resourceRoot;
+		options.loadResource = [root](const std::string& path, std::vector<uint8_t>& out) {
+			std::ifstream in(root + "/" + path, std::ios::binary);
+			if (!in) return false;
+			out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			return true;
+		};
 	}
 	const auto game = V20::Generate(data, options);
 
@@ -1980,6 +2021,7 @@ int main(int argc, char** argv)
 	{
 		if (argc == 5 && std::string_view(argv[1]) == "--generate") return GenerateNative(argv[2], argv[3], argv[4]);
 		if (argc == 3 && std::string_view(argv[1]) == "--logo-check") return TestLogoCheck(argv[2]);
+		if (argc == 3 && std::string_view(argv[1]) == "--procinfo") return TestProcInfo(argv[2]);
 		if (argc == 5 && std::string_view(argv[1]) == "--setup-random") return TestSetupRandom(argv[2], argv[3], argv[4]);
 		if (argc == 6 && std::string_view(argv[1]) == "--stage")
 			return TestStage(argv[2], argv[3], argv[4], argv[5]);

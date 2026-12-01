@@ -1,8 +1,8 @@
-# Visión de BlooM Engine
+# Visión de UZBloom
 
 ## Identidad y situación actual
 
-BlooM Engine será un fork universal de UZDoom, desarrollado nativamente en C++, con generación procedural de mapas y campañas roguelike. La base actual declara UZDoom `5.1.0-pre`; las capacidades procedurales descritas aquí son objetivos o propuestas, no funcionalidades implementadas.
+UZBloom (antes BlooM Engine) será un fork universal de UZDoom, desarrollado nativamente en C++, con generación procedural de mapas y campañas roguelike. La base actual declara UZDoom `5.1.0-pre`; las capacidades procedurales descritas aquí son objetivos o propuestas, no funcionalidades implementadas.
 
 BlooM Procedural Core se implementa íntegramente en C++ dentro de UZDoom. Obsidian sirve como referencia y fuente selectiva de algoritmos con procedencia documentada. El núcleo procedural funciona en memoria, sin Lua, LuaJIT ni procesos externos. Se mantienen los lenguajes de scripting originales de UZDoom.
 
@@ -12,7 +12,7 @@ El prototipo de Doom II conserva el generador rectangular y añade una primera g
 
 | Producto o recurso | Papel |
 |---|---|
-| BlooM Engine | Motor universal; no requiere `bloom.pk3` |
+| UZBloom | Motor universal; no requiere `bloom.pk3` |
 | IWAD compatible | Datos base necesarios para el juego o mod que dependa de ellos |
 | BlooM original | Mod PK3 del crossover Doom/Blood; requiere un IWAD compatible de Doom |
 | BlooM Eternal | Primer proyecto de contenido procedural; inicialmente un mod PK3 dependiente de un IWAD compatible |

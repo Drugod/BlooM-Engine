@@ -226,6 +226,41 @@ ListMenu "EpisodeMenu"
 
 //-------------------------------------------------------------------------------------------
 //
+// UZBloom: procedural or classic game
+// New Game shows this menu first when a PROCINFO lump enables the procedural
+// game. The engine adds the two items with the texts of PROCINFO.
+//
+//-------------------------------------------------------------------------------------------
+
+ListMenu "UZBloomModeMenu"
+{
+	IfGame(Doom, Heretic, Hexen, Strife)
+	{
+		NetgameMessage "$NEWGAME"
+	}
+	IfGame(Chex)
+	{
+		NetgameMessage "$CNEWGAME"
+	}
+
+	IfGame(Doom, Chex)
+	{
+		StaticPatch 96, 14, "M_NEWG", 0, "$MNU_NEWGAME"
+		Position 48, 63
+		linespacing 16
+	}
+	IfGame(Strife)
+	{
+		Position 48, 63
+	}
+	IfGame(Heretic, Hexen)
+	{
+		Position 80, 50
+	}
+}
+
+//-------------------------------------------------------------------------------------------
+//
 // The skill menu
 // Most of this will be filled in at runtime
 //

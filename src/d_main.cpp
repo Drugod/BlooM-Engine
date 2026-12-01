@@ -3772,6 +3772,8 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 
 	// [RH] Parse through all loaded mapinfo lumps
 	if (!batchrun) Printf ("G_ParseMapInfo: Load map definitions.\n");
+	// UZBloom: the procedural configuration; G_ParseMapInfo adds its maps
+	BloomProc::LoadProcInfo(iwad_info->Autoname.GetChars());
 	G_ParseMapInfo (iwad_info->MapInfo);
 	CheckDefaultSkill();
 	CheckEpisodeCmd();
@@ -3890,6 +3892,10 @@ static int D_InitGame(const FIWADInfo* iwad_info, std::vector<FileSys::ResourceN
 	if (BloomProc::PrepareSession(iwad_info->Autoname.GetChars()))
 	{
 		startmap = BloomProc::StartupMap();
+		autostart = true;
+	}
+	else if (BloomProc::CampaignAutostart(startmap))
+	{
 		autostart = true;
 	}
 

@@ -4,6 +4,7 @@
 #include "proc_director.h"
 #include "proc_combat.h"
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -36,6 +37,32 @@ struct GeneratedGraphic
     std::vector<uint8_t> data;
 };
 
+// A thing of a generated classic-format map (UZBloom adjustments such as
+// the boss of an episode).
+struct V20Thing
+{
+    int x = 0, y = 0, angle = 0, type = 0, options = 0;
+};
+
+// One level of the Obsidian v20 port, as a PWAD with the map lumps.
+struct V20LevelRequest
+{
+    uint64_t seed = 0;
+    ObsidianV20Settings settings;
+    // UZBloom episode: plan episodeMaps levels and build level buildLevel;
+    // 0 builds a single level (length "single")
+    int episodeMaps = 0, buildLevel = 0;
+    std::string mapName, nextMap, skyName;
+    // resources from the engine file system instead of settings.resources
+    std::function<bool(const std::string&, std::vector<uint8_t>&)> loadResource;
+    // last changes to the things before the WAD is written
+    std::function<void(std::vector<V20Thing>&)> adjustThings;
+    // add a MAPINFO lump to the PWAD (the -obsidian-v20 prototype)
+    bool mapInfoLump = false;
+    // receives the Obsidian::V20::GenerationStage while the level is built
+    std::atomic<int>* progress = nullptr;
+};
+
 struct LevelStats
 {
     int rooms, connections, sectors, lines, attempts, bends, direct;
@@ -66,7 +93,8 @@ public:
     // as a Doom patch (empty when the level has none, then the IWAD sky is used).
     // graphics receives the generated patches and flats (logos).
     WadHandle PrepareV20(const RoomProfile& profile, uint64_t seed, const ObsidianV20Settings& settings, LevelStats* stats = nullptr,
-        const std::string& skyName = {}, std::vector<uint8_t>* skyLump = nullptr, std::vector<GeneratedGraphic>* graphics = nullptr);
+        const std::string& skyName = {}, std::vector<uint8_t>* skyLump = nullptr, std::vector<GeneratedGraphic>* graphics = nullptr,
+        const std::function<bool(const std::string&, std::vector<uint8_t>&)>& loadResource = {});
     WadHandle Find(std::string_view name) const;
     const MapDescriptor* Describe(std::string_view name) const;
 
@@ -79,6 +107,16 @@ private:
     };
     std::array<Entry, 2> maps;
 };
+
+struct V20LevelResult
+{
+    WadHandle bytes;
+    MapDescriptor descriptor;
+    std::vector<uint8_t> sky;               // Doom patch, empty for the IWAD sky
+    std::vector<GeneratedGraphic> graphics; // logos (patches and flats)
+    int sectors = 0, lines = 0, vertices = 0;
+};
+V20LevelResult BuildV20Level(const V20LevelRequest& request);
 
 void ExportArtifact(const std::filesystem::path& path, const WadBytes& bytes);
 }

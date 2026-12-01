@@ -1,10 +1,10 @@
-# BlooM Engine: instrucciones de trabajo
+# UZBloom: instrucciones de trabajo
 
 ## Alcance y estado
 
-Este repositorio es un fork de UZDoom. La fase autorizada es la FASE 1.2.9: portado nativo íntegro a C++ de Obsidian v20 (`Obsidian-v20-20250522`, commit `cdb1b64d`), sin Lua ni otros lenguajes en el motor, con paridad validada contra la referencia. Se conservan el modelo intermedio propio, el proveedor en memoria y el cargador original.
+Este repositorio es UZBloom (antes BlooM Engine), un fork de UZDoom. La FASE 1.2.9 portó a C++ Obsidian v20 (`Obsidian-v20-20250522`, commit `cdb1b64d`), sin Lua ni otros lenguajes en el motor. La fase autorizada es la FASE 1.3 (2026-12-01): renombrado a UZBloom, lump `PROCINFO` por IWAD en `uzbloom.pk3` sustituible por un mod, elección Procedural/Clásico en *New Game*, semilla aleatoria, generación mapa a mapa, hub y guardado; solo Doom II. Se conservan el modelo intermedio propio, el proveedor en memoria y el cargador original.
 
-Obtener autorización explícita antes de avanzar a una fase posterior a la 1.2.9. Una fase propuesta en [ROADMAP.md](ROADMAP.md) no concede esa autorización. No cambiar de rama, realizar commits, pushes ni instalar programas sin autorización. No delegar a otros agentes salvo petición explícita del usuario o instrucciones aplicables.
+Obtener autorización explícita antes de avanzar a una fase posterior a la 1.3. Una fase propuesta en [ROADMAP.md](ROADMAP.md) no concede esa autorización. No cambiar de rama, realizar commits, pushes ni instalar programas sin autorización. No delegar a otros agentes salvo petición explícita del usuario o instrucciones aplicables.
 
 ## Modelo de recursos obligatorio
 

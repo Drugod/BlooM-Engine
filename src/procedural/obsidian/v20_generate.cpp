@@ -18,10 +18,24 @@ GeneratedGame Generate(const Store& data, const GenerateOptions& options)
 	auto c = ContextFromData(data, options.seed);
 	c->resourceRoot = options.resourceRoot;
 	c->drawTitles = options.drawTitles;
+	c->loadResource = options.loadResource;
+	c->progress = options.progress;
+	c->Stage(StagePlanning);
+	c->seed = options.seed;
+	if (options.episodeMaps > 0)
+	{
+		if (options.episodeMaps > 30) throw std::runtime_error("An episode has at most 30 maps.");
+		if (options.buildLevel < 1 || options.buildLevel > options.episodeMaps) throw std::runtime_error("Invalid episode level.");
+		c->episodeMaps = options.episodeMaps;
+		c->buildLevel = options.buildLevel;
+	}
 
 	Table* OB_CONFIG = c->Global("OB_CONFIG").AsTable();
 	OB_CONFIG->Set("seed", Value(std::to_string(options.seed)));
 	for (const auto& [name, value] : options.config) OB_CONFIG->Set(Value(name), Value(value));
+	// an UZBloom episode follows the "few" branches of v20 (progression from
+	// the first to the last level) with its own number of levels
+	if (c->episodeMaps > 0) OB_CONFIG->Set("length", Value("few"));
 	Table* PARAM = c->Global("PARAM").AsTable();
 	for (const auto& [name, value] : options.param)
 	{

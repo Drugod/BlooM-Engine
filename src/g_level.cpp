@@ -603,6 +603,11 @@ void G_InitNew (const char *mapname, bool bTitleLevel)
 	ST_CreateStatusBar(bTitleLevel);
 	setsizeneeded = true;
 
+	// UZBloom: a new game starts or ends the procedural game, whose maps are
+	// generated when first needed (also when a savegame is loaded)
+	if (!savegamerestore) BloomProc::BeginNewGame(mapname);
+	BloomProc::EnsureCampaignMap(mapname);
+
 	// [RH] If this map doesn't exist, bomb out
 	if (!P_CheckMapData(mapname))
 	{

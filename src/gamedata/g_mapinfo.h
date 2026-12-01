@@ -32,6 +32,7 @@
 #include "hwrenderer/postprocessing/hw_postprocess.h"
 #include "maps.h"
 #include "sc_man.h"
+#include <string>
 #include "screenjob.h"
 #include "vectors.h"
 
@@ -102,6 +103,9 @@ struct FMapInfoParser
 	void ParseEpisodeInfo ();
 	void ParseSkill ();
 	void ParseMapInfo (int lump, level_info_t &gamedefaults, level_info_t &defaultinfo);
+	// UZBloom: a MAPINFO held in memory (the maps of PROCINFO)
+	void ParseMapInfoText (const char *name, const std::string &text, level_info_t &gamedefaults, level_info_t &defaultinfo);
+	void ParseMapInfoBody (level_info_t &gamedefaults, level_info_t &defaultinfo);
 
 	void ParseOpenBrace();
 	bool ParseCloseBrace();

@@ -40,6 +40,8 @@ Table* Seed_init(Context& c, Table* LEVEL);
 void Fab_update_skip_prob(Context& c);
 void Level_make_level(Context& c, Table* LEV);
 void Level_make_all(Context& c);
+// UZBloom episode extension: the seed of the random stream of level k
+uint64_t EpisodeLevelSeed(uint64_t seed, int level);
 
 // ob_build_setup random parts (v20_factory.cpp): the Oblige v2 level plans
 // of DOOM.factory_setup and the prefab probabilities of Fab_load_all_definitions

@@ -10,6 +10,7 @@
 #include "v20_random.h"
 #include "v20_sky.h"
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <initializer_list>
@@ -56,6 +57,19 @@ struct Context
 	std::vector<Gfx::Lump> gfxLumps;
 	// rasterise TITLEPIC / INTERPIC (the decisions run either way)
 	bool drawTitles = true;
+	// UZBloom: reads a resource by its path relative to resourceRoot
+	// (games/doom/fabs/...) from the engine file system; when unset, the files
+	// are read from resourceRoot on disk
+	std::function<bool(const std::string&, std::vector<uint8_t>&)> loadResource;
+	// UZBloom episode extension (not in v20): plan an episode of episodeMaps
+	// levels as length "few" does and build only level buildLevel (1-based),
+	// with a random stream of its own derived from seed
+	int episodeMaps = 0, buildLevel = 0;
+	uint64_t seed = 0;
+	// UZBloom: the stage of the generation (GenerationStage), for a loading
+	// screen in another thread
+	std::atomic<int>* progress = nullptr;
+	void Stage(int stage) { if (progress) progress->store(stage, std::memory_order_relaxed); }
 
 	Table* New() { return arena.NewTable(); }
 	Value Global(std::string_view name) const { return globals->Get(Value(name)); }

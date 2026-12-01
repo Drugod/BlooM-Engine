@@ -4,7 +4,7 @@
 
 Los riesgos de diseño se registran aparte de los fallos reproducidos. «Verificado» indica lectura de código o ejecución con evidencia. La autorización actual cubre la FASE 1.2.9.
 
-BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Esta dependencia de contenido no debe trasladarse al núcleo de BlooM Engine. El futuro catálogo usará los recursos finales cargados y respetará reemplazos. La habitación básica con Doom II sin BlooM está implementada; el catálogo general no.
+BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Esta dependencia de contenido no debe trasladarse al núcleo de UZBloom. El futuro catálogo usará los recursos finales cargados y respetará reemplazos. La habitación básica con Doom II sin BlooM está implementada; el catálogo general no.
 
 ## Observaciones verificadas
 
@@ -28,8 +28,19 @@ FASE 1.2.9 (`-obsidian-v20`). El port nativo de Obsidian v20 reproduce v20 en es
 - v20 no es determinista entre ejecuciones con la misma semilla. Influyen el orden de tablas de LuaJIT, las direcciones de memoria en el CSG (`HandleOverlaps`, `SortBrushes`) y el planificador Oblige v2 de `factory_setup`. Por eso la paridad se valida por repetición, y en el mapa se acepta hasta un 1 % de linedefs distintas, con sectores iguales como conjunto. El port fija un orden reproducible.
 - Perfil soportado: Doom II, Boom y los módulos activos del perfil de referencia. Activar módulos desactivados (`misc`, `historical_versions`, `debugger`, módulos ZDoom) o usar otros juegos y puertos requiere portar la fusión de módulos de `ob_build_setup` o incrustar sus datos.
 - El cielo generado de BPR002 se registra al preparar la transición (`AddFromBuffer`, `CreateTexture`, `AddAlias`), es decir, a mitad de sesión (véase R03). Solo añade una textura nueva con nombre propio y no recarga recursos.
-- Los logotipos generados (CEMENT1/2/4/5 y planos O_*) se registran una vez por sesión con los colores del primer mapa y sustituyen texturas del IWAD hasta que el proceso termina. Una partida no procedural iniciada después en el mismo proceso los vería. El motor no usa el TITLEPIC ni el INTERPIC generados.
-- Cada mapa tarda entre 5 y 10 s en generarse y bloquea la preparación del mapa. [Evidencias](TESTING.md)
+- Los logotipos generados (CEMENT1/2/4/5 y planos O_*) y los WAD de datos de Obsidian sustituyen texturas solo mientras dura la partida procedural; al empezar una partida clásica se restauran (FASE 1.3). Las texturas con nombres nuevos (O_*, LIFTFLAT, cielos `UZBS*`) quedan registradas, sin efecto en mapas que no las usan. El motor no usa el TITLEPIC ni el INTERPIC generados.
+- Cada mapa tarda entre 2 y 15 s en generarse. En la partida de `PROCINFO` se genera en un hilo de trabajo mientras la ventana sigue atendiendo mensajes, pero no se dibuja ningún aviso de «generando»: la pantalla se queda en el último fotograma. [Evidencias](TESTING.md)
+
+FASE 1.3 (`PROCINFO`, UZBloom). Límites conocidos:
+
+- Solo Doom II (y TNT/Plutonia por el filtro `doom.id.doom2`, sin probar). Otros IWAD necesitan generador y `PROCINFO` propios.
+- Generar cada mapa por separado implica que los mapas de un episodio no son los mismos que daría una única ejecución de v20 con `length = few`: cada uno usa un flujo aleatorio propio y no se construyen los anteriores. La planificación del episodio (temas, nombres, progresión) es la de v20.
+- La partida procedural es de un jugador; no admite grabar demos. La semilla aleatoria no se comparte en red.
+- Los textos del menú vienen de `PROCINFO`; los del `PROCINFO` del motor están en inglés y no hay entradas en `LANGUAGE`.
+- La intermisión de un jugador de UZDoom solo avanza con teclas; las pruebas automáticas usan `intermission = false`.
+- Cierre intermitente al arrancar con 0xC0000409 y sin salida en consola, observado también con el ejecutable de la FASE 1.2.9 (tres veces en unas 40 ejecuciones de esta fase). No se ha encontrado la causa; no está relacionado con `PROCINFO`, porque ocurre antes de cualquier salida del motor.
+- El parámetro de CMake `ZDOOM_EXE_NAME` es de tipo `FILEPATH`: pasarlo como `-DZDOOM_EXE_NAME=uzbloom` lo convierte en una ruta absoluta y rompe el enlazado; hay que usar `-DZDOOM_EXE_NAME:STRING=uzbloom`. Una configuración nueva usa ya `uzbloom` por defecto.
+- `README.md` empieza con una presentación de UZBloom y conserva después el texto de UZDoom. Los metadatos de Linux (`src/posix/freedesktop`), los flujos de GitHub, el icono y la marca siguen siendo los de UZDoom.
 
 El Combat Director usa las dimensiones del perfil Doom II y verifica dimensiones y clases cargadas durante la publicación. Las sustituciones dinámicas de actores por eventos del nivel requieren validación futura. Los costes de munición, daño y amenaza adyacente son estimaciones. La economía cubre una familia de arma y munición obligatoria, y la activación por retorno depende de que el atajo tenga un umbral libre.
 

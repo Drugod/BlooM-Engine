@@ -8,8 +8,8 @@ if not exist "wads\Doom2.wad" (
   pause
   exit /b 1
 )
-set "BLOOM_RUNTIME=build-runtime-phase1.2.9-v20"
-if not exist "%BLOOM_RUNTIME%\uzdoom.exe" (
+set "BLOOM_RUNTIME=build-runtime-phase1.3-uzbloom"
+if not exist "%BLOOM_RUNTIME%\uzbloom.exe" (
   echo Falta el runtime %BLOOM_RUNTIME%.
   pause
   exit /b 1
@@ -17,6 +17,7 @@ if not exist "%BLOOM_RUNTIME%\uzdoom.exe" (
 set "BLOOM_LAYOUT=-proclevel -procrooms 10 -procvertical 1 -procdetail 2"
 if /i "%~2"=="obsidian-native" set "BLOOM_LAYOUT=-obsidian-native -procspacing 2 -procdetail 2 -skill 3"
 if /i "%~2"=="obsidian-global" set "BLOOM_LAYOUT=-obsidian-native -procglobalgrower -procspacing 2 -procdetail 2 -skill 3"
+if /i "%~2"=="obsidian-v20" set "BLOOM_LAYOUT=-obsidian-v20 -skill 3"
 if /i "%~2"=="combat" set "BLOOM_LAYOUT=-proccombat -skill 3"
 if /i "%~2"=="combat-low" set "BLOOM_LAYOUT=-proccombat -proccombatprofile 0 -skill 2"
 if /i "%~2"=="combat-high" set "BLOOM_LAYOUT=-proccombat -proccombatprofile 2 -skill 4"
@@ -37,5 +38,5 @@ if /i "%~2"=="root" set "BLOOM_LAYOUT=-procgrammar"
 if /i "%~2"=="rectangle" set "BLOOM_LAYOUT="
 if /i "%~2"=="-procexport" set "BLOOM_EXPORT=-procexport"
 if /i "%~3"=="-procexport" set "BLOOM_EXPORT=-procexport"
-"%BLOOM_RUNTIME%\uzdoom.exe" -iwad "wads\Doom2.wad" -noautoload -noautoexec -config "%BLOOM_RUNTIME%\config\procedural.ini" -savedir "%BLOOM_RUNTIME%\saves" -procedural -seed "%BLOOM_SEED%" %BLOOM_LAYOUT% %BLOOM_EXPORT%
+"%BLOOM_RUNTIME%\uzbloom.exe" -iwad "wads\Doom2.wad" -noautoload -noautoexec -config "%BLOOM_RUNTIME%\config\procedural.ini" -savedir "%BLOOM_RUNTIME%\saves" -procedural -seed "%BLOOM_SEED%" %BLOOM_LAYOUT% %BLOOM_EXPORT%
 endlocal

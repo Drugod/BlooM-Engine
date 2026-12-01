@@ -1,0 +1,62 @@
+// UZBloom procedural configuration for Doom II (also TNT and Plutonia, which
+// use the doom.id.doom2 filter, unless a more specific one is added).
+//
+// A mod replaces this whole lump with a PROCINFO of its own (procinfo.txt in
+// the root of its PK3, or a PROCINFO lump in its WAD).
+//
+// procedural { ... }   enabled, generator, seed (random or a number), the two
+//                      New Game menu texts and an optional manual hub map
+// defaults { ... }     Obsidian options shared by every episode:
+//                        config "name" = value   (OB_CONFIG: theme, bosses, traps...)
+//                        param "name" = value    (module options: float_size...)
+// episode { ... }      name, key, maps (1-30), prefix (map names), levelnum,
+//                      next (hub, end or a MAPINFO next value), boss (actor
+//                      class of the last map), music, and its own options
+//
+// Each map is generated when the game first needs it: a new game generates
+// the first map, an exit generates the next one.
+
+procedural
+{
+	enabled = true
+	generator = "obsidian-v20"
+	seed = random
+	menu = "Procedural"
+	normalmenu = "Classic Doom II"
+}
+
+defaults
+{
+	// the episode grows from the first to the last map
+	param "float_size" = "Progressive"
+	param "float_level_lower_bound" = 20
+	param "float_level_upper_bound" = 55
+	// weapons and items carry over from map to map
+	param "bool_pistol_starts" = 0
+	config "bosses" = "medium"
+}
+
+episode
+{
+	name = "Procedural Base"
+	key = "b"
+	maps = 7
+	config "theme" = "tech"
+}
+
+episode
+{
+	name = "Procedural City"
+	key = "c"
+	maps = 7
+	config "theme" = "urban"
+}
+
+episode
+{
+	name = "Procedural Hell"
+	key = "h"
+	maps = 7
+	next = "endcast"
+	config "theme" = "hell"
+}

@@ -884,6 +884,9 @@ set (PCH_SOURCES
 	procedural/obsidian/v20_items.cpp
 	procedural/proc_provider.cpp
 	procedural/proc_startup.cpp
+	procedural/proc_info.cpp
+	procedural/proc_campaign.cpp
+	procedural/proc_textures.cpp
 	d_defcvars.cpp
 	d_anonstats.cpp
 	d_net.cpp
