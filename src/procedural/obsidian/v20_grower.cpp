@@ -5,6 +5,7 @@
 #include "v20_grower.h"
 
 #include "v20_area.h"
+#include "v20_director.h"
 #include "v20_connect.h"
 #include "v20_obsidian.h"
 #include "v20_seed.h"
@@ -390,6 +391,8 @@ void Area_create_rooms(Context& c, Table* LEVEL, Table* SEEDS)
 
 	Grower_create_rooms(c, LEVEL, SEEDS);
 	c.Reached("Grower_create_rooms(LEVEL, SEEDS)");
+	// UZBloom director: bridges between rooms (classic: no director)
+	if (c.director) Director_after_grower(c, LEVEL, SEEDS);
 
 	Area_divvy_up_borders(c, LEVEL, SEEDS);
 	c.Reached("Area_divvy_up_borders(LEVEL, SEEDS)");

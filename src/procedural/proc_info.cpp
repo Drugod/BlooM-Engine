@@ -125,7 +125,7 @@ public:
 				ParseProcedural(info);
 			}
 			else if (block == "defaults")
-				ParseOptions(info.config, info.param, "defaults");
+				ParseOptions(info.config, info.param, info.director, "defaults");
 			else if (block == "episode")
 			{
 				if (cur.kind == Token::String) Advance(); // optional identifier
@@ -190,14 +190,14 @@ private:
 		if (v < low || v > high) lex.Fail(t.line, "value out of range (" + std::to_string(low) + " to " + std::to_string(high) + ")");
 		return v;
 	}
-	// config "name" = value  /  param "name" = value
-	bool Option(const std::string& key, OptionList& config, OptionList& param)
+	// config "name" = value  /  param "name" = value  /  director "name" = value
+	bool Option(const std::string& key, OptionList& config, OptionList& param, OptionList& director)
 	{
-		if (key != "config" && key != "param") return false;
+		if (key != "config" && key != "param" && key != "director") return false;
 		const Token name = Value();
 		ExpectPunct('=');
 		const Token value = Value();
-		auto& list = key == "config" ? config : param;
+		auto& list = key == "config" ? config : key == "param" ? param : director;
 		// a later entry replaces an earlier one
 		auto it = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.first == name.text; });
 		if (it != list.end()) it->second = value.text;
@@ -230,19 +230,27 @@ private:
 			else if (k == "menu") info.menuProcedural = v.text;
 			else if (k == "normalmenu") info.menuNormal = v.text;
 			else if (k == "hub") info.hub = v.text;
+			else if (k == "profile") info.profile = Profile(v);
 			else lex.Fail(key.line, "unknown procedural property '" + key.text + "'");
 			SkipSemicolon();
 		}
 		Advance();
 	}
 
-	void ParseOptions(OptionList& config, OptionList& param, const char* block)
+	std::string Profile(const Token& v)
+	{
+		const std::string p = Lower(v.text);
+		if (p != "classic" && p != "advanced") lex.Fail(v.line, "unknown profile '" + v.text + "' (classic or advanced)");
+		return p;
+	}
+
+	void ParseOptions(OptionList& config, OptionList& param, OptionList& director, const char* block)
 	{
 		ExpectPunct('{');
 		while (!IsPunct('}'))
 		{
-			const Token key = Expect(Token::Word, "config or param");
-			if (!Option(Lower(key.text), config, param)) lex.Fail(key.line, std::string("unknown ") + block + " property '" + key.text + "'");
+			const Token key = Expect(Token::Word, "config, param or director");
+			if (!Option(Lower(key.text), config, param, director)) lex.Fail(key.line, std::string("unknown ") + block + " property '" + key.text + "'");
 		}
 		Advance();
 	}
@@ -256,7 +264,7 @@ private:
 		{
 			const Token key = Expect(Token::Word, "a property");
 			const std::string k = Lower(key.text);
-			if (Option(k, e.config, e.param)) continue;
+			if (Option(k, e.config, e.param, e.director)) continue;
 			ExpectPunct('=');
 			const Token v = Value();
 			if (k == "name") e.name = v.text;
@@ -267,6 +275,7 @@ private:
 			else if (k == "next") e.next = v.text;
 			else if (k == "boss") e.boss = v.text;
 			else if (k == "intermission") e.intermission = Bool(v);
+			else if (k == "profile") e.profile = Profile(v);
 			else if (k == "music")
 			{
 				e.music.push_back(v.text);
@@ -382,6 +391,24 @@ OptionList ProcInfo::Param(int episode) const
 	return out;
 }
 
+std::string ProcInfo::Profile(int episode) const
+{
+	const auto& e = episodes.at(size_t(episode - 1));
+	return e.profile.empty() ? profile : e.profile;
+}
+
+OptionList ProcInfo::Director(int episode) const
+{
+	OptionList out = director;
+	for (const auto& [k, v] : episodes.at(size_t(episode - 1)).director)
+	{
+		auto it = std::find_if(out.begin(), out.end(), [&](const auto& p) { return p.first == k; });
+		if (it != out.end()) it->second = v;
+		else out.emplace_back(k, v);
+	}
+	return out;
+}
+
 std::string ProcInfo::MapInfo(const std::vector<std::string>& iwadMusic) const
 {
 	std::string out = "// UZBloom: maps of the procedural campaign (PROCINFO)\n";
@@ -411,13 +438,21 @@ uint64_t ProcInfo::Digest() const
 	// FNV-1a over a canonical text of the configuration
 	std::string text = generator + '\n' + hub + '\n';
 	auto add = [&](const OptionList& list) { for (const auto& [k, v] : list) text += k + '=' + v + '\n'; };
+	// the profile and the director options are only part of the text when
+	// present: configurations without them keep their earlier digest
+	auto add_profile = [&](const std::string& p, const OptionList& d) {
+		if (!p.empty() && p != "classic") text += "profile=" + p + '\n';
+		for (const auto& [k, v] : d) text += "director." + k + '=' + v + '\n';
+	};
 	add(config);
 	add(param);
+	add_profile(profile, director);
 	for (const auto& e : episodes)
 	{
 		text += e.prefix + '/' + std::to_string(e.maps) + '/' + e.boss + '/' + e.next + (e.intermission ? "" : "/ni") + '\n';
 		add(e.config);
 		add(e.param);
+		add_profile(e.profile, e.director);
 	}
 	uint64_t h = 0xcbf29ce484222325ull;
 	for (unsigned char ch : text) { h ^= ch; h *= 0x100000001b3ull; }

@@ -124,6 +124,57 @@ La autorización de FASE 1.0 sustituye la propuesta anterior de usar solo un eje
 
 La entrada de contenido es un IWAD válido y, opcionalmente, PWAD/PK3 cargados mediante UZDoom. BlooM original y BlooM Eternal son mods PK3 dependientes de un IWAD compatible. Ninguno es obligatorio para generar mapas. El catálogo procede del conjunto final cargado, no de todos los archivos disponibles en `wads/`.
 
+### UZBloom Advanced Level Design Director (FASE 1.4)
+
+Estado: **en curso**. Código en `src/procedural/obsidian/v20_director.h/.cpp`. Con el perfil clásico `Context::director` es nulo y ningún gancho se ejecuta.
+
+#### 1.4.0 — Análisis del pipeline (hecho)
+
+- v20 produce un **árbol** de habitaciones: cada brote del Grower crea una habitación nueva unida a otra existente, y `Connect_finalize` convierte esos enlaces en conexiones. El estilo `cycles` de `defs.lua` no lo usa ningún código, y `is_cycle` solo se consulta (alturas en `Room_floor_ceil_heights`, iluminación en `Layout_indoor_lighting`), nunca se asigna. El jugador vuelve siempre por el mismo camino.
+- `Quest_make_quests` divide el árbol en quests cerrando una conexión (`Quest_eval_divide_at_conn` recorre los dos lados sin pasar por ella). Una conexión que cierre un ciclo antes de esa división rompería el reparto de llaves.
+- Las habitaciones casi nunca se tocan: `Area_divvy_up_borders` reparte los seeds libres entre habitaciones como áreas `void` o `scenic`. En el corpus, la mayoría de los lados entre habitaciones distintas dan a esas áreas o a chunks (escaleras, armarios).
+- Las alturas se deciden en `Room_floor_ceil_heights`, después de las puertas (`Room_reckon_doors`); las ventanas, en `Room_border_up`; los interruptores locales, en `Layout_add_traps`.
+- Los directores de las fases 1.2.4b y 1.2.6 trabajan sobre el generador propio de BlooM, no sobre v20. Se reutilizan sus ideas (roles, intención validada, ahorro de retorno), no su código.
+
+Puntos de intervención elegidos:
+
+| Gancho | Momento | Decisión |
+|---|---|---|
+| `Director_begin_level` | antes de `Level_init` | patrón del mapa y flujo aleatorio propio (semilla, receta, nombre del nivel) |
+| `Director_after_grower` | tras `Grower_create_rooms` | **puentes**: extiende un área de suelo sobre 1–2 seeds libres hasta tocar una habitación a 3 o más habitaciones de distancia en el árbol |
+| `Director_after_quests` | tras `Quest_make_quests` | conexiones circulares (`is_cycle`, fuera de la división en quests) según la relación de cerraduras |
+| `Director_after_heights` | tras `Room_set_sky_heights` | resuelve cada conexión con las alturas reales |
+| `Director_after_borders` | tras `Room_border_up` | instala las ventanas de las conexiones no transitables |
+| `Director_verify` | tras el backend CSG | comprueba los recorridos sobre el mapa Doom |
+
+#### 1.4.1 — Circularidad (primera entrega)
+
+Relación de cerraduras entre las dos habitaciones (cerraduras de quest en la ruta desde el inicio):
+
+- mismas cerraduras: bucle libre;
+- una cerradura de diferencia: bucle con la misma cerradura (segunda puerta con llave, que el jugador puede ver antes de tener la llave);
+- una contenida en la otra: atajo con interruptor en el lado de más cerraduras (barrotes `intraroom` de v20, interruptor en un armario de esa habitación);
+- otro caso: solo una caída desde el lado de más cerraduras o una ventana.
+
+Con las alturas reales: escalón de hasta 24 → bucle con puerta o arco; diferencia de 25 a 96 entre habitaciones con las mismas cerraduras → bucle con escalones (el `edge_steps` de `render.lua`, que v20 nunca alcanza, portado); diferencia mayor → caída de un solo sentido si la habitación baja no está tras más cerraduras que la alta; resto → ventana (según `anticipation`) o nada. Se exige altura libre de 112 (puerta) o 128 (ventana). Las puertas con llave de v20 solo existen de 2 seeds, así que el director usa aberturas de 2 seeds cuando la pared compartida lo permite.
+
+Patrones (`main_loop`, `hub`, `figure_eight`, `nested`, `spiral`, `parallel`, `vertical_return`) son **preferencias** de puntuación al elegir pares: longitud de la ruta cerrada, paso por el hub, solape con bucles ya elegidos (un cruce para la figura de ocho, contención para los anidados), retorno de habitaciones tardías a tempranas y preferencia por caídas. No se garantiza que el patrón elegido aparezca: depende de las habitaciones que se tocan.
+
+No implementado todavía en 1.4.1: anidamiento y figura de ocho verificados como tales, retorno a una misma sala por una tercera entrada como objetivo, atajos con interruptor observados en el corpus (implementados, ninguno se materializó), pasillos nuevos más largos que 2 seeds.
+
+#### Principios de Romero: fuentes
+
+Reglas documentadas por John Romero:
+
+1. Según la [Doom Wiki](https://www.doomwiki.org/wiki/John_Romero): cambiar la altura del suelo al cambiar su textura; texturas de borde entre segmentos de pared y puertas distintos; alineación estricta de texturas; contraste en todo el nivel (luz y oscuridad, espacios estrechos y abiertos); si el jugador ve el exterior, debe poder llegar a él; varias zonas secretas en cada nivel; que el nivel haga volver al jugador a las mismas zonas varias veces; puntos de referencia fáciles de reconocer.
+2. En su autobiografía *Doom Guy: Life in First Person* (citada en [I Cast Light!, 2024](https://icastlight.blogspot.com/2024/01/lessons-from-hell-john-romeros-level.html)): inicio que ofrezca decisiones o impresione; inicio acorde a su propósito; reutilizar zonas para afianzar la comprensión del espacio; contraste en luz, sonido y acción; cambios de textura de pared o suelo acompañados de cambio de altura o textura de borde; al menos cuatro secretos; al resolver una parte, el jugador ya sabe adónde ir; aprovechar las capacidades del motor.
+
+Principios de FPS clásicos añadidos por UZBloom (no atribuidos a Romero): compresión y expansión espacial, anticipación visual de objetivos, ritmo de exploración y combate, atajos desbloqueables desde el lado posterior. La aplicación de estas reglas (1.4.2) está **pendiente**; 1.4.1 cubre la reutilización y el retorno.
+
+#### Pendiente (1.4.2–1.4.5)
+
+1.4.2 reglas constructivas, espaciales y lumínicas; 1.4.3 relaciones visuales verificadas y landmarks con prefabs de v20; 1.4.4 transformaciones y ritmo de combate; 1.4.5 corpus diferencial, plantas y partidas completas.
+
 ## Contratos entre componentes
 
 | Contrato propuesto | Entrada | Salida | Invariantes |

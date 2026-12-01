@@ -19,6 +19,11 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
 | K07 | La FASE 1.2.4a verificó el arranque de los IWAD locales y Deathkings sobre Hexen | La prueba automatizada registra carga y posición inicial. El inventario y sus resultados figuran en TESTING.md |
 | K08 | Captura automática fallida en Doom II; posteriormente hubo captura de BlooM MAP01; Escape detuvo control visual | Mantener separado lo visto, lo registrado y lo confirmado por el usuario |
 
+- FASE 1.4 (director avanzado, primera entrega): la circularidad depende de que las habitaciones de v20 se toquen o queden a 1–2 seeds; los mapas pequeños del principio de un episodio a menudo no tienen ningún par válido y salen como en el clásico. Los patrones son preferencias, no garantías. Los atajos con interruptor están implementados pero no aparecieron en el corpus de 12 mapas (faltan armarios libres o pares con cerraduras anidadas). Los cierres que no caben en el objetivo de `circularity` se descartan.
+- El analizador de navegación de `Director_verify` no modela pendientes (`Plane_Align`), suelos 3D ni todos los mecanismos de prefabs: en algunos mapas de v20, también en el perfil clásico, no encuentra el camino a todas las llaves o a la salida. Por eso la ruta original de un bucle se marca «no modelada» cuando no alcanza sus dos lados sin la puerta nueva. El paso por la puerta sí se exige siempre.
+- Los bucles con escalones usan el `edge_steps` de `render.lua`, que v20 nunca ejecuta; su aspecto (peldaños estrechos de hasta 64 unidades de fondo, sin marco) está pendiente de evaluación visual.
+- `-procprofile` cambia el digest: una partida guardada con un perfil no se carga con el otro.
+
 ## Riesgos arquitectónicos
 
 La FASE 1.2.7 tiene un modo `obsidian-native` experimental. Su adaptador puede conservar el contorno ortogonal de una mitad proyectada cuando el recorte afectaría a una ruta, un portal u otro sector. El portado global y la paridad arquitectónica con Obsidian siguen abiertos. [Cobertura](OBSIDIAN_AUDIT.md) · [Comparación](TESTING.md)

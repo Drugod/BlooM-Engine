@@ -8,6 +8,7 @@
 #include "v20_cave.h"
 
 #include "v20_area.h"
+#include "v20_director.h"
 
 #include <functional>
 
@@ -119,6 +120,8 @@ void Room_build_all(Context& c, Table* LEVEL, Table* SEEDS)
 
 	Layout_indoor_lighting(c, LEVEL);
 	c.Reached("Layout_indoor_lighting(LEVEL)");
+	// UZBloom director: light contrast and light on goals
+	if (c.director) Director_after_lighting(c, LEVEL);
 
 	Autodetail_get_level_svolume(c, LEVEL);
 	c.Reached("Autodetail_get_level_svolume(LEVEL)");
@@ -146,16 +149,21 @@ void Room_build_all(Context& c, Table* LEVEL, Table* SEEDS)
 
 	Room_set_sky_heights(c, LEVEL);
 	c.Reached("Room_set_sky_heights(LEVEL)");
+	// UZBloom director: resolve the planned loops with the real heights
+	if (c.director) Director_after_heights(c, LEVEL, SEEDS);
 
 	// this does other stuff (crates, free-standing cages, etc..)
 	Layout_decorate_rooms(c, LEVEL, 2, SEEDS);
 	c.Reached("Layout_decorate_rooms(LEVEL, 2, SEEDS)");
+	// UZBloom director: the monuments of the landmarks
+	if (c.director) Director_after_decorate(c, LEVEL, SEEDS);
 
 	Layout_scenic_vistas(c, LEVEL, SEEDS);
 	c.Reached("Layout_scenic_vistas(LEVEL, SEEDS)");
 
 	Room_border_up(c, LEVEL, SEEDS);
 	c.Reached("Room_border_up(LEVEL, SEEDS)");
+	if (c.director) Director_after_borders(c, LEVEL, SEEDS);
 
 	Autodetail_plain_walls(c, LEVEL);
 	c.Reached("Autodetail_plain_walls(LEVEL)");

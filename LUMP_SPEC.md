@@ -29,12 +29,14 @@ procedural
 	menu = "Procedural"            // texto de la opción procedural ($ para LANGUAGE)
 	normalmenu = "Classic Doom II" // texto de la opción clásica
 	hub = "BLMHUB"                 // opcional: mapa manual que inicia la partida procedural
+	profile = "classic"            // classic (Obsidian v20 tal cual, por defecto) o advanced (FASE 1.4)
 }
 
 defaults                           // opciones de Obsidian comunes a todos los episodios
 {
 	config "bosses" = "medium"     // OB_CONFIG: theme, bosses, traps, secrets, health, ammo...
 	param "float_size" = "Progressive" // PARAM (opciones de módulo): float_size, límites...
+	director "circularity" = 0.6   // solo con profile = "advanced": intensidades de 0 a 1 y patrón
 }
 
 episode
@@ -49,12 +51,21 @@ episode
 	intermission = true            // pantalla de estadísticas entre mapas (false: nointermission)
 	music = "D_RUNNIN", "D_STALKS" // música por mapa, en ciclo; si falta, la de MAP01–MAP32 del IWAD
 	config "theme" = "hell"        // opciones propias del episodio (sustituyen a defaults)
+	profile = "advanced"           // opcional: perfil de este episodio
+	director "pattern" = "hub"     // opcional: opciones del director de este episodio
 }
 ```
 
 Valores por defecto de un episodio: nombre «Episode N», 7 mapas, prefijo `PEnM` (por ejemplo `PE1M1`), `levelnum` 9000 + 100·N + 1, y `next` al hub si existe o fin del juego (`EndTitle`) si no. Máximo 9 episodios. El parser rechaza nombres de mapa o `levelnum` repetidos y un hub que coincida con un mapa procedural.
 
 `config` y `param` pasan tal cual a `OB_CONFIG` y `PARAM` del port de Obsidian v20; el texto numérico de `param` se guarda como número, igual que los deslizadores de los módulos. Cualquier opción de v20 del perfil Doom II/Boom es válida. Una opción que el port no tenga portada produce un error de generación con su nombre.
+
+### Perfiles de generación (FASE 1.4)
+
+- `profile = "classic"` (por defecto): el port de Obsidian v20 sin cambios. Un `PROCINFO` sin `profile` sigue generando los mismos mapas y conserva el digest de sus partidas guardadas.
+- `profile = "advanced"`: UZBloom Advanced Level Design Director sobre el mismo port (véase [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md)). Se puede fijar en `procedural` o por episodio.
+- `director "nombre" = valor` en `defaults` o en un episodio. Opciones: `circularity`, `shortcuts`, `vertical` y `anticipation`, números de 0 a 1 (por defecto 0,6; 0,5; 0,5; 0,5), y `pattern` (`main_loop`, `hub`, `figure_eight`, `nested`, `spiral`, `parallel` o `vertical_return`; sin él, el patrón se elige por mapa a partir de la semilla). Un nombre desconocido o un valor no numérico produce un error de generación.
+- `-procprofile classic|advanced` sustituye el perfil de todos los episodios del `PROCINFO` cargado, para pruebas.
 
 ### Mapas y MAPINFO
 
@@ -89,7 +100,7 @@ Desde ACS: `ScriptCall("UZBloomProc", "EpisodeDone", 1)`. El cierre de portales 
 
 ### Guardado
 
-Las partidas procedurales se pueden guardar. La partida guardada incluye la semilla, un resumen (digest) de `PROCINFO`, la versión de la campaña y los episodios completados. Al cargar, el motor regenera el mapa de la partida guardada antes de aplicar su estado. Se rechaza la carga si `PROCINFO` o la versión de la campaña han cambiado.
+Las partidas procedurales se pueden guardar. La partida guardada incluye la semilla, un resumen (digest) de `PROCINFO`, la versión de la campaña y los episodios completados. Al cargar, el motor regenera el mapa de la partida guardada antes de aplicar su estado. Se rechaza la carga si `PROCINFO` o la versión de la campaña han cambiado. El digest incluye el perfil y las opciones del director cuando existen y, si algún episodio usa el perfil avanzado, la versión de la receta del director (`DirectorRecipe`, hoy 1): otra receta generaría otros mapas con la misma semilla, así que la partida se rechaza en lugar de cargarse en un mapa distinto.
 
 ## Separación de responsabilidades
 

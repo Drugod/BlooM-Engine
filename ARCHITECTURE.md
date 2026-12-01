@@ -12,6 +12,14 @@
 - Port: [v20_generate.h](src/procedural/obsidian/v20_generate.h) añade `episodeMaps`/`buildLevel` (episodio planificado como `length = few` con un nivel construido y flujo aleatorio propio) y `loadResource` (prefabs desde `uzbloom.pk3`); `ajpoly` lee WAD desde memoria.
 - Recursos: `wadsrc_obsidian/static/obsidian` (prefabs y datos de Obsidian v20, GPL) se empaqueta en `uzbloom.pk3` junto a `wadsrc/static`. Configuración de Doom II en `wadsrc/static/filter/doom.id.doom2/procinfo.txt`.
 
+### Director avanzado de FASE 1.4
+
+`src/procedural/obsidian/v20_director.cpp` añade decisiones de diseño sobre el pipeline de v20 sin sustituirlo. `GenerateOptions::director` (`DirectorOptions`) crea un `DirectorState` al que apunta `Context::director`; con el perfil clásico es nulo y los ganchos no se ejecutan, de modo que el clásico sigue idéntico a v20 (paridad 47/47 y md5 iguales). Ganchos: `Director_begin_level` y `Director_after_quests` en `v20_level_build.cpp`; `Director_after_grower` en `Area_create_rooms` (`v20_grower.cpp`); `Director_after_heights` y `Director_after_borders` en `Room_build_all` (`v20_room_build.cpp`); `Director_verify` tras `CSG_DOOM_Write` (`v20_prepare.cpp`). El director tiene su propio SplitMix64; las conexiones que crea son conexiones `edge` normales de v20 marcadas `is_cycle` y `uzb_cycle`, de modo que puertas, alturas, iluminación y render las tratan con su código. Dos cambios mínimos en el port, inertes en el clásico: `try_intraroom_lock` no cierra conexiones `uzb_cycle`, y `Render_edge` dibuja los bordes `steps` (portado de `render.lua:808-930`, que v20 nunca alcanza).
+
+`Director_verify` analiza el mapa Doom resultante: sectores enlazados por linedefs de dos caras, escalón máximo 24, altura libre 56, puertas, ascensores, suelos, techos, escaleras construidas (Boom) y teletransportes del jugador, con familias de especiales tomadas de `wadsrc/static/xlat/base.txt` y los tipos generalizados de Boom. Para cada conexión comprueba el paso por la zona de la puerta en ambos sentidos (o solo hacia abajo en una caída) y la ruta original sin cruzar esa zona.
+
+En el motor, `V20LevelRequest::profile` y `director` llevan la configuración de `PROCINFO` al port; `CampaignDigest` añade la receta del director al digest de las partidas guardadas.
+
 ### Núcleo v20 en FASE 1.2.9
 
 El código nuevo vive en `src/procedural/obsidian/`. `v20_random` reproduce el estado y las conversiones de fastPRNG por instancia. `seed` contiene la celda cuadrada, sus mitades enlazadas y la vecindad dirigida. Los identificadores de una mitad retirada por `Join` quedan invalidados. La conversión de recortes exteriores de `proc_level.cpp` ya consume el perímetro de seeds de v20 y conserva el orden de los puntos que esperaba el realizador 1.2.8.

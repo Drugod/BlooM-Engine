@@ -1028,6 +1028,27 @@ Comprobaciones con `uzbloom.exe` compilado tras el cambio (`build-bloom-phase124
 - `smoke_uzbloom_campaign.ps1 -Seed 4242 -RuntimeDirectory build-runtime-phase1.3-uzbloom-test`: 7/7 con código 0; misma posición tras cargar (-1080, -512, 8).
 - No verificado: tema claro del lanzador en ejecución (solo vista previa del banner sobre blanco), iconos de macOS y Linux en sus sistemas.
 
+## FASE 1.4 — UZBloom Advanced Level Design Director (primera entrega)
+
+Compilaciones del 2026-12-01: `build-procedural-tests-rwdi` (`obsidian_v20_tests`, `RelWithDebInfo`) y `build-bloom-phase124a` (`uzbloom.exe` 5.1.0-pre.373, `uzbloom.pk3`). Runtime de pruebas `build-runtime-phase1.3-uzbloom-test`. Artefactos en `build-phase14/` (ignorado por Git).
+
+### Herramientas
+
+- `obsidian_v20_tests.exe --generate embedded <semilla> <wad>` con `V20_DIRECTOR=advanced[;circularity=..;pattern=..]` genera con el director e imprime su informe; `V20_DIRECTOR=classic` genera el perfil clásico y solo ejecuta el análisis del mapa. `UZB_NAV_DEBUG=1` vuelca la frontera de lo alcanzable y `UZB_NAV_REACH=<archivo>` escribe un carácter por sector (1 alcanzable).
+- `build-phase14/gen.sh <semilla> <mapa> <tema> <wad> [director]` (episodio de 7 mapas, `float_size=Progressive` 20–55), `build-phase14/corpus.sh` (mapas 2, 4 y 6 por semilla, temas tech/urban/hell en turno) y `build-phase14/compare.sh` (PWAD clásico y avanzado del mismo mapa, registro y planta con los cierres marcados).
+
+### Resultados
+
+- **Perfil clásico intacto.** `validate_obsidian_v20.sh` con el ejecutable que incluye el director: 47/47 PASS (`build-phase129-reference/validate-phase14a.txt`) y de nuevo 47/47 con el código final, que incluye puentes, escalones y atajos (`validate-phase14b.txt`). Semilla 123456, mapa 4 de 7, tech: md5 `feee8cdd…`, igual que en la FASE 1.3, con y sin el análisis activado. `smoke_uzbloom_campaign.ps1 -Seed 4242` con el motor nuevo: 7/7, misma posición tras cargar (-1080, -512, 8) que en 1.3.
+- **Determinismo del avanzado.** Semilla 4242, mapa 4, urban: tres generaciones con md5 `c3b4209e…`. En el motor, `-procprofile advanced`, PE1M2 guardado y cargado en otro proceso: mismo mapa (1.633 sectores y el mismo informe) y misma posición (-1895, -1056, 8). La misma partida con el perfil clásico se rechaza («this savegame was made with another procedural configuration»).
+- **Corpus avanzado** (semillas 1, 777, 4242 y 2002; mapas 2, 4 y 6; 12 mapas, todos generados con código 0): 13 puentes, 42 pares candidatos, 40 conexiones planificadas. Resultado: 10 bucles de ida y vuelta (8 con escalones), 2 bucles con llave, 6 caídas de un sentido, 1 ventana y 21 descartadas; ruta cerrada más larga, 7 habitaciones. Verificación sobre el mapa Doom: 12 bucles y 6 caídas verificados, **0 fallos**. Atajos con interruptor: 0.
+- Antes de los puentes, los mismos mapas tenían 1–2 cierres cada uno, casi todos caídas; los mapas pequeños siguen pudiendo quedar sin ninguno (semilla 1, mapa 2; semilla 4242, PE1M1 en el motor).
+- Ejemplos para Ultimate Doom Builder en `build-phase14/compare/` (`4242-4-urban`, `2002-4-urban`, `4242-2-tech`, `4242-6-hell`, cada uno `-classic.wad` y `-advanced.wad`, con su planta `.png` y su registro).
+
+### Límites de estas comprobaciones
+
+El analizador no modela pendientes, suelos 3D ni todos los mecanismos de prefabs (véase [KNOWN_ISSUES.md](KNOWN_ISSUES.md)): en algunos mapas, también clásicos, no alcanza todas las llaves o la salida. No hay todavía partidas completas sin trucos ni evaluación visual de los bucles con escalones; ambas forman parte de 1.4.5 y de la evaluación del responsable.
+
 ## Plan de pruebas futuro
 
 | Grupo | Casos y aceptación |

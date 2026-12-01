@@ -840,6 +840,7 @@ set (PCH_SOURCES
 	procedural/obsidian/v20_area_chunks.cpp
 	procedural/obsidian/v20_quest.cpp
 	procedural/obsidian/v20_level_build.cpp
+	procedural/obsidian/v20_director.cpp
 	procedural/obsidian/v20_quest_major.cpp
 	procedural/obsidian/v20_quest_order.cpp
 	procedural/obsidian/v20_quest_zones.cpp

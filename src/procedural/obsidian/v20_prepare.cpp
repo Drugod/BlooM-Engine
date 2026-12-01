@@ -13,6 +13,7 @@
 #include "v20_luastr.h"
 #include "v20_obsidian.h"
 #include "v20_room.h"
+#include "v20_director.h"
 #include "v20_seed.h"
 #include "csg/csg_main.h"
 #include "csg/doom_output.h"
@@ -1115,6 +1116,7 @@ void Level_make_level(Context& c, Table* LEV)
 	Csg::Doom::BeginLevel();
 	Csg::CSG_DOOM_Write();
 	Csg::Doom::FinishedLevels().emplace_back(LEVEL->Get("name").AsString(), Csg::Doom::Output());
+	if (c.director) Director_verify(c, LEVEL, Csg::Doom::FinishedLevels().back().second);
 	Csg::CSG_end_level();
 
 	// v20: these loops clear LEVEL[value] and SEEDS[value]

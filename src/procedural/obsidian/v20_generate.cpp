@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 
 namespace BloomProc::Obsidian::V20
@@ -20,6 +21,14 @@ GeneratedGame Generate(const Store& data, const GenerateOptions& options)
 	c->drawTitles = options.drawTitles;
 	c->loadResource = options.loadResource;
 	c->progress = options.progress;
+	std::unique_ptr<DirectorState> director;
+	if (options.director.enabled)
+	{
+		director = std::make_unique<DirectorState>();
+		director->options = options.director;
+		director->seed = options.seed;
+		c->director = director.get();
+	}
 	c->Stage(StagePlanning);
 	c->seed = options.seed;
 	if (options.episodeMaps > 0)
@@ -73,6 +82,9 @@ GeneratedGame Generate(const Store& data, const GenerateOptions& options)
 				level.prebuiltMap = arg[2].AsString();
 			}
 		level.map = std::move(map);
+		if (director)
+			for (const auto& report : director->reports)
+				if (report.level == name) level.director = report;
 		game.levels.push_back(std::move(level));
 	}
 	Csg::Doom::FinishedLevels().clear();

@@ -1647,6 +1647,8 @@ int TestProcInfo(const char* path)
 				  << ", levelnum " << ep.levelnum << ", after the last: '" << info.NextMap(int(e), ep.maps) << "', boss '" << ep.boss << "'" << std::endl;
 		for (const auto& [k, v] : info.Config(int(e))) std::cout << "  config " << k << " = " << v << std::endl;
 		for (const auto& [k, v] : info.Param(int(e))) std::cout << "  param " << k << " = " << v << std::endl;
+		std::cout << "  profile " << info.Profile(int(e)) << std::endl;
+		for (const auto& [k, v] : info.Director(int(e))) std::cout << "  director " << k << " = " << v << std::endl;
 	}
 	std::cout << info.MapInfo({"D_RUNNIN", "D_STALKS"});
 	return 0;
@@ -1709,7 +1711,35 @@ int GenerateNative(const char* dataPath, const char* seedText, const char* outPa
 			return true;
 		};
 	}
+	// UZBloom Advanced: V20_DIRECTOR="advanced[;circularity=0.8;pattern=hub;...]"
+	if (const char* text = std::getenv("V20_DIRECTOR"))
+	{
+		std::string list(text);
+		// "classic": the classic profile, analysed by Director_verify
+		options.director.enabled = list.rfind("advanced", 0) == 0 || list.rfind("classic", 0) == 0;
+		options.director.plan = list.rfind("advanced", 0) == 0;
+		size_t start = 0;
+		while (start < list.size())
+		{
+			size_t end = list.find(';', start);
+			if (end == std::string::npos) end = list.size();
+			const std::string item = list.substr(start, end - start);
+			const size_t eq = item.find('=');
+			if (eq != std::string::npos)
+			{
+				const std::string key = item.substr(0, eq), value = item.substr(eq + 1);
+				if (key == "pattern") options.director.pattern = value;
+				else if (key == "circularity") options.director.circularity = std::atof(value.c_str());
+				else if (key == "shortcuts") options.director.shortcuts = std::atof(value.c_str());
+				else if (key == "vertical") options.director.vertical = std::atof(value.c_str());
+				else if (key == "anticipation") options.director.anticipation = std::atof(value.c_str());
+			}
+			start = end + 1;
+		}
+	}
 	const auto game = V20::Generate(data, options);
+	for (const auto& level : game.levels)
+		if (level.director) std::cout << level.director->Text();
 
 	// all levels in one PWAD: concatenate the per-map directories
 	std::vector<std::pair<std::string, std::vector<uint8_t>>> lumps;

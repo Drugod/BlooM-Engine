@@ -69,6 +69,9 @@ struct Context
 	// UZBloom: the stage of the generation (GenerationStage), for a loading
 	// screen in another thread
 	std::atomic<int>* progress = nullptr;
+	// UZBloom Advanced Level Design Director (v20_director.h); null with the
+	// classic profile, which then runs v20 unchanged
+	struct DirectorState* director = nullptr;
 	void Stage(int stage) { if (progress) progress->store(stage, std::memory_order_relaxed); }
 
 	Table* New() { return arena.NewTable(); }

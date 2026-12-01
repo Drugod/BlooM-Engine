@@ -43,6 +43,9 @@
 FARG(procgame, "Play", "Start the procedural game of PROCINFO", "[episode]",
 	"Skips the menus and starts the procedural game defined by the PROCINFO lump at its hub or at the first map of the episode "
 	"(1 by default). -seed sets the seed and -skill the difficulty.");
+FARG(procprofile, "Play", "Generation profile of the procedural game", "classic|advanced",
+	"Overrides the profile of every episode of PROCINFO: classic (Obsidian v20 as is) or advanced (UZBloom Advanced "
+	"Level Design Director). Savegames record it.");
 EXTERN_FARG(seed);
 EXTERN_FARG(obsidianres);
 EXTERN_FARG(procexport);
@@ -375,6 +378,8 @@ void Generate(int e, int m)
 	if (C.resourceDir.empty()) request.loadResource = LoadObsidianResource;
 	request.episodeMaps = ep.maps;
 	request.buildLevel = m;
+	request.profile = C.info.Profile(e);
+	request.director = C.info.Director(e);
 	request.mapName = name;
 	request.skyName = SkyName(e, m);
 	if (m == ep.maps && !ep.boss.empty())
@@ -437,6 +442,14 @@ void Generate(int e, int m)
 	Loading.Show("Loading procedural map: " + result.descriptor.title, 1.0);
 	Loading.Close();
 	if (before != SimulationRngState()) throw std::logic_error("Generation changed the simulation RNG state.");
+	if (!result.directorReport.empty())
+	{
+		// the summary always, the connection by connection detail as a
+		// developer notification
+		const size_t eol = result.directorReport.find('\n');
+		Printf("%s\n", result.directorReport.substr(0, eol).c_str());
+		if (eol != std::string::npos) DPrintf(DMSG_NOTIFY, "%s", result.directorReport.c_str() + eol + 1);
+	}
 
 	if (!result.sky.empty())
 	{
@@ -491,6 +504,17 @@ void LoadProcInfo(const char* iwadAutoname)
 		return;
 	}
 	C.loaded = true;
+	if (const char* profile = Args->CheckValue(FArg_procprofile))
+	{
+		const FString p = FString(profile).MakeLower();
+		if (p.Compare("classic") == 0 || p.Compare("advanced") == 0)
+		{
+			C.info.profile = p.GetChars();
+			for (auto& e : C.info.episodes) e.profile.clear();
+			Printf("UZBloom: procedural profile %s (-procprofile).\n", p.GetChars());
+		}
+		else Printf(TEXTCOLOR_RED "UZBloom: unknown -procprofile '%s' (classic or advanced).\n", profile);
+	}
 	if (!C.info.enabled) return;
 	if (C.info.generator != "obsidian-v20")
 	{
@@ -660,6 +684,18 @@ const MapDescriptor* CampaignDescriptor(const char* name)
 	return &it->second.descriptor;
 }
 
+// The digest a savegame records: the PROCINFO configuration and, when an
+// episode uses the advanced profile, the director's recipe (another recipe
+// builds other maps from the same seed)
+uint64_t CampaignDigest()
+{
+	uint64_t h = C.info.Digest();
+	bool advanced = false;
+	for (int e = 1; e <= int(C.info.episodes.size()); ++e) advanced |= C.info.Profile(e) == "advanced";
+	if (advanced) h = (h ^ (0x5A17B100ull + uint64_t(Obsidian::V20::DirectorRecipe))) * 0x100000001b3ull;
+	return h;
+}
+
 void WriteCampaign(FSerializer& arc)
 {
 	if (!C.active) return;
@@ -667,7 +703,7 @@ void WriteCampaign(FSerializer& arc)
 	{
 		FString seed, digest;
 		seed.Format("%" PRIu64, C.seed);
-		digest.Format("%016" PRIx64, C.info.Digest());
+		digest.Format("%016" PRIx64, CampaignDigest());
 		int version = CampaignVersion;
 		int completed = int(C.completed);
 		arc("seed", seed)("digest", digest)("version", version)("completed", completed);
@@ -688,7 +724,7 @@ void ReadCampaign(FSerializer& arc)
 	arc.EndObject();
 	if (!ProceduralMenuAvailable()) I_Error("UZBloom: this savegame needs the procedural game of its PROCINFO.");
 	FString current;
-	current.Format("%016" PRIx64, C.info.Digest());
+	current.Format("%016" PRIx64, CampaignDigest());
 	if (version != CampaignVersion || current.CompareNoCase(digest) != 0)
 		I_Error("UZBloom: this savegame was made with another procedural configuration or UZBloom version.");
 	StartSession(strtoull(seed.GetChars(), nullptr, 10), uint32_t(completed));

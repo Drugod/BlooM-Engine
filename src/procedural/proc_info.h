@@ -28,6 +28,8 @@ struct ProcEpisode
 	std::vector<std::string> music; // music per map (cycled); IWAD's when empty
 	OptionList config;	// Obsidian OB_CONFIG options of this episode
 	OptionList param;	// Obsidian PARAM (module) options of this episode
+	std::string profile; // generation profile of this episode; "" inherits
+	OptionList director; // level design director options of this episode
 
 	std::string MapName(int map) const { return prefix + std::to_string(map); }
 };
@@ -43,6 +45,10 @@ struct ProcInfo
 	std::string hub;		// manual map that starts the procedural game
 	OptionList config;		// defaults for every episode
 	OptionList param;
+	// generation profile: "classic" (Obsidian v20 as is) or "advanced"
+	// (UZBloom Advanced Level Design Director, FASE 1.4)
+	std::string profile = "classic";
+	OptionList director;	// director options for every episode
 	std::vector<ProcEpisode> episodes;
 
 	// the episode and map (1-based) of a procedural map name; false if none
@@ -54,6 +60,8 @@ struct ProcInfo
 	// options of an episode: defaults, then the episode's own
 	OptionList Config(int episode) const;
 	OptionList Param(int episode) const;
+	std::string Profile(int episode) const;
+	OptionList Director(int episode) const;
 	// a stable digest of the configuration (savegames, determinism)
 	uint64_t Digest() const;
 };

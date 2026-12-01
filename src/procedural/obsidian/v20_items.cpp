@@ -222,6 +222,9 @@ void Item_pickups_for_class(Context& c, Table* LEVEL, const Value& CL)
 			}
 		if (PARAM["float_strength"] == Value(12)) bonus = bonus * 2;
 		if (Is(stat, "health") && R["hazard_health"]) bonus = bonus + N(R["hazard_health"]) * hf;
+		// UZBloom director (FASE 1.4.4): a reward after a fight (never set
+		// by the classic profile)
+		if (Is(stat, "health") && R["uzb_reward"]) bonus = bonus + N(R["uzb_reward"]) * hf;
 		if (PARAM["bool_scale_items_with_map_size"] && PARAM["bool_scale_items_with_map_size"] == Value(1))
 			bonus = bonus * (1 + N(Get(LEVEL, "map_W")) / 75);
 		return bonus;

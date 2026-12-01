@@ -61,6 +61,11 @@ struct V20LevelRequest
     bool mapInfoLump = false;
     // receives the Obsidian::V20::GenerationStage while the level is built
     std::atomic<int>* progress = nullptr;
+    // UZBloom generation profile: "classic" (Obsidian v20 as is) or
+    // "advanced" (level design director), and the director's options
+    // (circularity, shortcuts, vertical, anticipation: 0..1; pattern)
+    std::string profile = "classic";
+    std::vector<std::pair<std::string, std::string>> director;
 };
 
 struct LevelStats
@@ -115,6 +120,8 @@ struct V20LevelResult
     std::vector<uint8_t> sky;               // Doom patch, empty for the IWAD sky
     std::vector<GeneratedGraphic> graphics; // logos (patches and flats)
     int sectors = 0, lines = 0, vertices = 0;
+    // UZBloom Advanced: the director's report of the level (else empty)
+    std::string directorReport;
 };
 V20LevelResult BuildV20Level(const V20LevelRequest& request);
 

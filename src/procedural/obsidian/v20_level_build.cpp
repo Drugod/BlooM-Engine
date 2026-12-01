@@ -8,12 +8,14 @@
 #include "v20_room.h"
 #include "v20_battle.h"
 #include "v20_generate.h"
+#include "v20_director.h"
 
 namespace BloomProc::Obsidian::V20
 {
 void Level_build_it(Context& c, Table* LEVEL, Table* SEEDS)
 {
 	c.Stage(StageLayout);
+	if (c.director) Director_begin_level(c, LEVEL);
 	Level_init(c, LEVEL);
 	c.Reached("Level_init(LEVEL)");
 
@@ -23,6 +25,8 @@ void Level_build_it(Context& c, Table* LEVEL, Table* SEEDS)
 	c.Stage(StageQuests);
 	Quest_make_quests(c, LEVEL);
 	c.Reached("Quest_make_quests(LEVEL)");
+	// UZBloom director: circular routes over the quest tree
+	if (c.director) Director_after_quests(c, LEVEL, SEEDS);
 
 	c.Stage(StageRooms);
 	Room_build_all(c, LEVEL, SEEDS);

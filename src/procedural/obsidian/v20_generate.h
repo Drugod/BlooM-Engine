@@ -8,10 +8,12 @@
 #include "v20_gfx.h"
 #include "v20_sky.h"
 #include "csg/doom_output.h"
+#include "v20_director.h"
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,6 +42,9 @@ struct GenerateOptions
 	int episodeMaps = 0, buildLevel = 0;
 	// UZBloom: receives the GenerationStage while the level is built
 	std::atomic<int>* progress = nullptr;
+	// UZBloom: generation profile. Disabled: Obsidian Classic (v20 as is);
+	// enabled: UZBloom Advanced, with the level design director
+	DirectorOptions director;
 };
 
 // UZBloom: stages of a generation, in order (GenerateOptions::progress)
@@ -64,6 +69,8 @@ struct GeneratedLevel
 	std::string prebuiltFile, prebuiltMap;
 	// the sky patch of the level's episode (see GeneratedGame::skyPatches)
 	std::string skyPatch;
+	// UZBloom Advanced: what the director planned and verified (else empty)
+	std::optional<DirectorReport> director;
 };
 
 struct GeneratedGame

@@ -4,6 +4,7 @@
 #include "proc_grammar.h"
 #include "proc_shapes.h"
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 
@@ -89,6 +90,26 @@ V20LevelResult BuildV20Level(const V20LevelRequest& request)
     options.param = request.settings.param;
     // the engine keeps its own title and intermission pictures
     options.drawTitles = false;
+    if (request.profile == "advanced")
+    {
+        options.director.enabled = true;
+        for (const auto& [key, value] : request.director)
+        {
+            if (key == "pattern") options.director.pattern = value;
+            else
+            {
+                char* end = nullptr;
+                const double number = std::strtod(value.c_str(), &end);
+                if (value.empty() || !end || *end) throw std::runtime_error("director option '" + key + "' needs a number from 0 to 1");
+                const double clamped = std::clamp(number, 0.0, 1.0);
+                if (key == "circularity") options.director.circularity = clamped;
+                else if (key == "shortcuts") options.director.shortcuts = clamped;
+                else if (key == "vertical") options.director.vertical = clamped;
+                else if (key == "anticipation") options.director.anticipation = clamped;
+                else throw std::runtime_error("unknown director option '" + key + "'");
+            }
+        }
+    }
     if (request.episodeMaps > 0)
     {
         options.episodeMaps = request.episodeMaps;
@@ -114,7 +135,8 @@ V20LevelResult BuildV20Level(const V20LevelRequest& request)
     for (const auto& g : game.graphics)
         if (g.section == 'P' || g.section == 'F') result.graphics.push_back({g.section, g.name, g.data});
     descriptor.seed = request.seed;
-    descriptor.profileId = "obsidian-v20";
+    descriptor.profileId = options.director.enabled ? "uzbloom-advanced-" + std::to_string(V20::DirectorRecipe) : "obsidian-v20";
+    if (level.director) result.directorReport = level.director->Text();
     std::string title = level.description.empty() ? std::string("UZBloom - Obsidian v20") : level.description;
     title.erase(std::remove_if(title.begin(), title.end(), [](char ch) { return ch == '"' || ch == '\\' || ch == '\r' || ch == '\n'; }), title.end());
     if (title.size() > 80) title.resize(80);

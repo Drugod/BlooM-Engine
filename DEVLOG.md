@@ -106,3 +106,12 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - A petición del responsable, la generación muestra una pantalla de carga con el logotipo, la fase actual y la barra, al empezar una partida procedural, al cargar una partida guardada y al pasar de mapa. La pantalla de arranque genérica escribe también el texto de cada paso; esto último no se ha verificado visualmente.
 - Identidad visual de UZBloom con el logotipo que entregó el responsable (U gris y Z roja sobre negro): `BOOTLOGO` de las pantallas de arranque y carga, icono del ejecutable de Windows (`icon1.ico`), iconos de macOS, X11 y freedesktop, y banners del lanzador. El tema del lanzador (`ui/theme.txt`) pasa a negro, gris y rojo (`#000000`, `#808080`, `#fa0101`); el acento colorea también las barras de progreso. Los recursos se generan con `branding/uzbloom/make_assets.py` a partir de `branding/uzbloom/uzbloom-logo-source.png`.
 - No se realizaron commits.
+
+## 2026-12-01 — FASE 1.4, UZBloom Advanced Level Design Director (primera entrega)
+
+- El responsable autorizó la fase con su alcance completo (circularidad, reglas de Romero, anticipación, landmarks, transformaciones, ritmo, perfiles y comparación) en subfases 1.4.0–1.4.5, conservando Obsidian Classic como referencia inalterada y solo `DOOM2.WAD`.
+- 1.4.0: v20 genera un árbol de habitaciones (el estilo `cycles` no se usa) y las habitaciones casi nunca se tocan; la división en quests supone un árbol. Puntos de intervención fijados y documentados en [PROCEDURAL_SPEC.md](PROCEDURAL_SPEC.md).
+- 1.4.1 (primera entrega): director en `v20_director.cpp` con puentes tras el Grower, conexiones circulares tras las quests según las cerraduras, resolución con las alturas reales (bucle, bucle con escalones, bucle con llave, atajo con interruptor, caída o ventana) y verificación sobre el mapa Doom. Se portó `edge_steps` de `render.lua`, que v20 nunca alcanza.
+- Integración: `profile` y `director` en `PROCINFO`, `-procprofile`, receta del director en el digest de las partidas guardadas. El perfil por defecto sigue siendo `classic`.
+- El analizador de navegación necesitó varias iteraciones: los mapas de v20 usan especiales generalizados de Boom, ascensores que suben, escaleras construidas por interruptor y pendientes; las familias de especiales se toman de `xlat/base.txt`.
+- Corpus de 12 mapas: 18 cierres verificados (10 bucles, 2 con llave, 6 caídas) y 0 fallos; clásico 47/47 y md5 iguales. Pendientes 1.4.2–1.4.5. No se realizaron commits.

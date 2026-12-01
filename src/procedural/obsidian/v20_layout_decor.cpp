@@ -115,7 +115,9 @@ struct Decor
 		for (const auto& [_, C] : Pairs("scripts/layout.lua:1484", T(R["conns"])))
 		{
 			const Value N_ = Conn_other_room(C, R);
-			if ((Is(C["kind"], "edge") || Is(C["kind"], "joiner") || Is(C["kind"], "terminator")) && !C["lock"] &&
+			// UZBloom: the director's loops (never present with the classic
+			// profile) are not locked by a local switch
+			if ((Is(C["kind"], "edge") || Is(C["kind"], "joiner") || Is(C["kind"], "terminator")) && !C["lock"] && !C["uzb_cycle"] &&
 				!(N_["is_secret"] || R["is_secret"]) && !N_["is_start"] && N(N_["lev_along"]) > N(R["lev_along"]) &&
 				joiner_not_large(C))
 				conn_list->Insert(C);

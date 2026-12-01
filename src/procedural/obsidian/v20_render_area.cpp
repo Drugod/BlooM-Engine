@@ -591,10 +591,53 @@ void Render_edge(Context& c, Table* LEVEL, Value E, const Value& SEEDS)
 		}
 	};
 
+	// render.lua:808 make_step_brush and :884 edge_steps. v20 never creates a
+	// "steps" edge (Junction_make_steps is commented out in area.lua), so
+	// this only runs for the UZBloom director's loops; both step modes are
+	// "narrow" as in v20 (calc_step_A_mode and calc_step_B_mode return early)
+	auto edge_steps = [&]() {
+		const Value mat = Need(E["steps_mat"]);
+		const double steps_z1 = N(E["steps_z1"]), steps_z2 = N(E["steps_z2"]);
+		if (!(steps_z2 > steps_z1)) throw std::runtime_error("assertion failed: steps_z2 > steps_z1");
+		const double diff_h = steps_z2 - steps_z1;
+		if (!(diff_h > 8)) throw std::runtime_error("assertion failed: diff_h > 8");
+		int num_steps = 1;
+		while (diff_h / num_steps > 24) ++num_steps;
+		double thick = 16.0 * num_steps;
+		if (thick > 64) thick = 64;
+		const int sdir = int(N(E["dir"]));
+		Value S = E["S"];
+		for (int k = 0; k < int(N(Or(E["long"], 1))); ++k, S = Seed_neighbor(c, T(S), Geom::Right(sdir), {}, SEEDS))
+		for (int i = 1; i <= num_steps; ++i)
+		{
+			const double z = steps_z1 + i * diff_h / (num_steps + 1);
+			const double TK = thick * (num_steps + 1 - i) / num_steps;
+			double ax = N(S["x1"]), ay = N(S["y1"]), bx = N(S["x2"]), by = N(S["y2"]);
+			if (sdir == 2) { by = ay; std::swap(ax, bx); }
+			if (sdir == 8) ay = by;
+			if (sdir == 4) bx = ax;
+			if (sdir == 6) { ax = bx; std::swap(ay, by); }
+			double adx = 0, ady = 0, bdx = 0, bdy = 0;
+			if (sdir == 8) { ady = bdy = -1; adx = 0.5; bdx = -0.5; }
+			else if (sdir == 2) { ady = bdy = 1; adx = -0.5; bdx = 0.5; }
+			else if (sdir == 4) { adx = bdx = 1; ady = 0.5; bdy = -0.5; }
+			else if (sdir == 6) { adx = bdx = -1; ady = -0.5; bdy = 0.5; }
+			else throw std::runtime_error("bad dir in make_step_brush");
+			Table* brush = c.New();
+			brush->Insert(Fields(c, { { "x", bx }, { "y", by } }));
+			brush->Insert(Fields(c, { { "x", ax }, { "y", ay } }));
+			brush->Insert(Fields(c, { { "x", ax + adx * TK }, { "y", ay + ady * TK } }));
+			brush->Insert(Fields(c, { { "x", bx + bdx * TK }, { "y", by + bdy * TK } }));
+			brush->Insert(Fields(c, { { "t", z } }));
+			brushlib::set_mat(c, LEVEL, brush, mat, mat);
+			Trans_brush(c, brush);
+		}
+	};
+
 	const Value kind = E["kind"];
 	if (Is(kind, "wall")) edge_wall();
 	else if (Is(kind, "sky_edge") && A["floor_h"]) edge_outer_sky();
-	else if (Is(kind, "steps")) throw NotPorted("Render_edge steps");
+	else if (Is(kind, "steps")) edge_steps();
 	else if (Is(kind, "railing")) straddle_railing();
 	else if (Is(kind, "fence")) straddle_fence();
 	else if (Is(kind, "doorway") || Is(kind, "window")) straddle_door();
