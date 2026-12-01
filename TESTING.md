@@ -1000,6 +1000,21 @@ Errores encontrados y corregidos durante la fase:
 - `SourceName` del mapa en memoria apuntaba a un texto temporal; se guarda en `MapData::memorySourceName`.
 - La intermisión de un jugador solo avanza con eventos de tecla, que la consola no genera; las pruebas usan `intermission = false`.
 
+### Pantalla de carga
+
+Al generar un mapa de la partida de `PROCINFO` se dibuja una pantalla como la de arranque (fondo negro, `BOOTLOGO`, barra) con el paso actual encima de la barra: «Generating procedural map N of M - <fase>» (fases: planning the episode, growing the layout, placing keys and switches, building rooms, placing monsters, placing items, building the geometry), «Loading saved game: rebuilding map N of M - <fase>» al cargar una partida, y «Loading procedural map: <título>» al terminar. El port informa de la fase con un contador atómico (`GenerateOptions::progress`); el hilo principal dibuja con el 2D del juego y atiende los mensajes de la ventana. La primera versión reutilizaba la textura de `FStartScreen` y fuera del arranque solo producía un fotograma negro o el último del arranque; se sustituyó por el dibujo con texturas registradas.
+
+Capturas de la ventana (`PrintWindow`) en `build-runtime-phase1.3-uzbloom-test/capture-*`, ventana de 1280×800:
+
+| Caso | Texto observado |
+|---|---|
+| Partida nueva desde el juego (`map PE1M1`) | «Generating procedural map 1 of 7 - building rooms», barra a ~40 % |
+| Arranque directo (`-procgame 1`) | «Generating procedural map 1 of 7 - building rooms» |
+| Carga de partida guardada (`load procedural.zds`) | «Loading saved game: rebuilding map 2 of 3 - growing the layout» |
+| Transición entre mapas (`changemap +`) | «Generating procedural map 2 of 3 - building rooms» |
+
+La batería `smoke_uzbloom_campaign.ps1` repetida con este ejecutable pasó 7/7 (con la misma posición del jugador tras cargar). `validate_obsidian_v20.sh` con el ejecutable de pruebas que incluye el aviso de fases: 47/47 PASS (`build-phase129-reference/validate-phase13b.txt`).
+
 Límites de estas pruebas: la elección en el menú se verificó con capturas y con `openmenu`; el recorrido completo con teclado (elegir dificultad y empezar) no está automatizado. Los portales del hub se probaron con `changemap`, no recorriéndolos. Hubo cierres intermitentes al arrancar con 0xC0000409 y sin ninguna salida: uno en una ejecución de la batería con `uzbloom.exe` (la repetición pasó completa) y dos con el ejecutable de la FASE 1.2.9 (uno de ellos en 12 arranques seguidos; `uzbloom.exe` pasó 12 de 12). Véase [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Plan de pruebas futuro

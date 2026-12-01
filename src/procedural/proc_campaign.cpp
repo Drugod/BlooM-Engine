@@ -17,7 +17,10 @@
 #include "m_random.h"
 #include "printf.h"
 #include "serializer.h"
-#include "startscreen.h"
+#include "i_time.h"
+#include "texturemanager.h"
+#include "v_draw.h"
+#include "v_font.h"
 #include "v_video.h"
 #include "obsidian/v20_generate.h"
 #include "v_text.h"
@@ -42,6 +45,7 @@ FARG(procgame, "Play", "Start the procedural game of PROCINFO", "[episode]",
 EXTERN_FARG(seed);
 EXTERN_FARG(obsidianres);
 EXTERN_FARG(procexport);
+EXTERN_FARG(nostartup);
 
 namespace BloomProc
 {
@@ -259,41 +263,72 @@ void PlaceBoss(std::vector<V20Thing>& things, int bossNumber, const std::string&
 	things[size_t(best)].options &= ~16; // not "not in single player"
 }
 
-// The start screen of the engine (logo and progress bar) as the loading
-// screen of a procedural map, with the current step above the bar.
+// The loading screen of a procedural map, drawn like the start screen of the
+// engine (black, BOOTLOGO, progress bar) with the current step above the bar.
+// It uses the game's 2D drawer, as the start screen's own texture is only
+// uploaded while the engine starts.
 class LoadingScreen
 {
 public:
 	void Open()
 	{
-		if (!start && screen) start.reset(GetGameStartScreen(Steps));
-		pos = 0;
-		text.clear();
+		open = screen != nullptr && !Args->CheckParm(FArg_nostartup);
+		fraction = 0;
+		last = 0;
 	}
-	bool IsOpen() const { return bool(start); }
-	void Show(const std::string& status, double fraction)
+	bool IsOpen() const { return open; }
+	void Show(const std::string& status, double value)
 	{
-		if (!start) return;
+		if (!open) return;
+		fraction = std::max(fraction, std::clamp(value, 0.0, 1.0));
 		const bool changed = status != text;
-		if (changed)
-		{
-			text = status;
-			start->LoadingStatus(text.c_str(), 0);
-		}
-		const int target = std::clamp(int(fraction * Steps), 0, Steps);
-		if (target > pos)
-		{
-			start->Progress(target - pos);
-			pos = target;
-		}
-		start->Render(changed || target >= Steps);
+		text = status;
+		const uint64_t now = I_msTime();
+		if (!changed && fraction < 1.0 && now - last < 30) return;
+		last = now;
+		Draw();
 	}
-	void Close() { start.reset(); }
+	void Close() { open = false; }
 
 private:
-	static constexpr int Steps = 1000;
-	std::unique_ptr<FStartScreen> start;
-	int pos = 0;
+	void Draw()
+	{
+		screen->BeginFrame();
+		twod->ClearClipRect();
+		I_GetEvent();
+		const int w = screen->GetWidth(), h = screen->GetHeight();
+		twod->Begin(w, h);
+		ClearRect(twod, 0, 0, w, h, -1, 0xff000000);
+		// a 1280 x 960 frame as the generic start screen, centred
+		const double scale = std::min(w / 1280.0, h / 960.0);
+		const double ox = (w - 1280 * scale) / 2, oy = (h - 960 * scale) / 2;
+		const FTextureID logoId = TexMan.CheckForTexture("BOOTLOGO", ETextureType::Any);
+		if (auto logo = logoId.isValid() ? TexMan.GetGameTexture(logoId) : nullptr)
+		{
+			const double lw = logo->GetDisplayWidth() * scale, lh = logo->GetDisplayHeight() * scale;
+			DrawTexture(twod, logo, ox + 640 * scale - lw / 2, oy + 440 * scale - lh / 2, DTA_DestWidthF, lw, DTA_DestHeightF, lh, TAG_DONE);
+		}
+		const int bx = int(ox + 440 * scale), by = int(oy + 930 * scale);
+		const int bw = int(400 * scale), bh = std::max(2, int(8 * scale));
+		ClearRect(twod, bx, by, bx + bw, by + bh, -1, 0xff202020);
+		if (fraction > 0) ClearRect(twod, bx, by, bx + int(bw * fraction), by + bh, -1, accent);
+		if (FFont* font = NewSmallFont ? NewSmallFont : SmallFont)
+		{
+			const double ts = std::max(1.0, std::floor(scale * 2));
+			const double tw = font->StringWidth(text.c_str()) * ts;
+			DrawText(twod, font, CR_GRAY, w / 2.0 - tw / 2, by - (font->GetHeight() + 6) * ts, text.c_str(),
+				DTA_ScaleX, ts, DTA_ScaleY, ts, TAG_DONE);
+		}
+		twod->End();
+		screen->Update();
+		twod->OnFrameDone();
+	}
+
+	// the accent color of the start screen's progress bar
+	static constexpr uint32_t accent = 0xff2a7f8f;
+	bool open = false;
+	double fraction = 0;
+	uint64_t last = 0;
 	std::string text;
 } Loading;
 

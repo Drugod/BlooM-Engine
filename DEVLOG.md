@@ -103,4 +103,5 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - El port admite un modo episodio (planificar N mapas y construir uno, con flujo aleatorio propio) y leer prefabs desde memoria; los recursos de Obsidian van dentro de `uzbloom.pk3`. La paridad con v20 sigue en 47/47.
 - La partida procedural se puede guardar y cargar; las texturas de Obsidian se aplican solo durante la partida procedural y se restauran después.
 - Las pruebas encontraron tres defectos, corregidos: corrupción del montón al añadir un lump durante `G_ParseMapInfo`, el autoguardado con un mapa en memoria (`PutSaveWads`) y un puntero temporal en `MapData::SourceName`. Resultados en [TESTING.md](TESTING.md).
+- A petición del responsable, la generación muestra una pantalla de carga con el logotipo, la fase actual y la barra, al empezar una partida procedural, al cargar una partida guardada y al pasar de mapa. La pantalla de arranque genérica escribe también el texto de cada paso; esto último no se ha verificado visualmente.
 - No se realizaron commits.

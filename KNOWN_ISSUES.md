@@ -29,7 +29,7 @@ FASE 1.2.9 (`-obsidian-v20`). El port nativo de Obsidian v20 reproduce v20 en es
 - Perfil soportado: Doom II, Boom y los módulos activos del perfil de referencia. Activar módulos desactivados (`misc`, `historical_versions`, `debugger`, módulos ZDoom) o usar otros juegos y puertos requiere portar la fusión de módulos de `ob_build_setup` o incrustar sus datos.
 - El cielo generado de BPR002 se registra al preparar la transición (`AddFromBuffer`, `CreateTexture`, `AddAlias`), es decir, a mitad de sesión (véase R03). Solo añade una textura nueva con nombre propio y no recarga recursos.
 - Los logotipos generados (CEMENT1/2/4/5 y planos O_*) y los WAD de datos de Obsidian sustituyen texturas solo mientras dura la partida procedural; al empezar una partida clásica se restauran (FASE 1.3). Las texturas con nombres nuevos (O_*, LIFTFLAT, cielos `UZBS*`) quedan registradas, sin efecto en mapas que no las usan. El motor no usa el TITLEPIC ni el INTERPIC generados.
-- Cada mapa tarda entre 2 y 15 s en generarse. En la partida de `PROCINFO` se genera en un hilo de trabajo mientras la ventana sigue atendiendo mensajes, pero no se dibuja ningún aviso de «generando»: la pantalla se queda en el último fotograma. [Evidencias](TESTING.md)
+- Cada mapa tarda entre 2 y 15 s en generarse. En la partida de `PROCINFO` se genera en un hilo de trabajo y se muestra una pantalla de carga con la fase y una barra. Mientras el motor construye el mapa (nodos) queda en pantalla el último fotograma, «Loading procedural map: …». La barra avanza por fases; dentro de una fase su avance es estimado por tiempo. El prototipo `-obsidian-v20` no tiene pantalla de carga. [Evidencias](TESTING.md)
 
 FASE 1.3 (`PROCINFO`, UZBloom). Límites conocidos:
 
@@ -38,6 +38,8 @@ FASE 1.3 (`PROCINFO`, UZBloom). Límites conocidos:
 - La partida procedural es de un jugador; no admite grabar demos. La semilla aleatoria no se comparte en red.
 - Los textos del menú vienen de `PROCINFO`; los del `PROCINFO` del motor están en inglés y no hay entradas en `LANGUAGE`.
 - La intermisión de un jugador de UZDoom solo avanza con teclas; las pruebas automáticas usan `intermission = false`.
+- El texto de estado añadido a la pantalla de arranque genérica (`FGenericStartScreen::LoadingStatus`, «Loading graphics», «Init game engine»…) no se ha verificado visualmente: el arranque dura unos 2 s y Windows no muestra la ventana hasta el final.
+- El logotipo de la pantalla de carga es `BOOTLOGO` (el de UZDoom) hasta que se sustituya por el de UZBloom.
 - Cierre intermitente al arrancar con 0xC0000409 y sin salida en consola, observado también con el ejecutable de la FASE 1.2.9 (tres veces en unas 40 ejecuciones de esta fase). No se ha encontrado la causa; no está relacionado con `PROCINFO`, porque ocurre antes de cualquier salida del motor.
 - El parámetro de CMake `ZDOOM_EXE_NAME` es de tipo `FILEPATH`: pasarlo como `-DZDOOM_EXE_NAME=uzbloom` lo convierte en una ruta absoluta y rompe el enlazado; hay que usar `-DZDOOM_EXE_NAME:STRING=uzbloom`. Una configuración nueva usa ya `uzbloom` por defecto.
 - `README.md` empieza con una presentación de UZBloom y conserva después el texto de UZDoom. Los metadatos de Linux (`src/posix/freedesktop`), los flujos de GitHub, el icono y la marca siguen siendo los de UZDoom.
