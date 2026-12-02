@@ -22,6 +22,12 @@ Conservar el recorrido de `FLevelLocals::SpawnMapThing`, `PClassActor::GetReplac
 
 Catalogar por herencia/flags es una ayuda, no autorización para insertar cualquier actor. Los perfiles deberán excluir auxiliares y declarar dependencias. Mods que asumen nombres de mapas, tags o campañas fijas pueden requerir adaptación externa aunque sigan funcionando correctamente en modo tradicional.
 
+FASE 1.5 (existente):
+- Los mapas del ensamblador de prefabs son UDMF (`namespace = "zdoom"`) cargados por el cargador original; sus cosas pasan por el recorrido normal de aparición, así que los reemplazos del mod (por ejemplo, los selectores de monstruos de BlooM sobre los números de Doom) se aplican igual que en un mapa hecho a mano.
+- Las bibliotecas ACS globales del mod (`LOADACS`) se ejecutan en esos mapas; las salas no llevan ACS propio.
+- `uzbloom.pk3` registra los números de editor 32740–32742 (`UZBPrefabInfo`, `UZBPrefabSlot`, `UZBPrefabSpot`) para Ultimate Doom Builder. En un mapa normal esas cosas desaparecen al aparecer. Un mod que use los mismos números para sus actores los sustituye con su propio MAPINFO, y entonces no debe usarlos como marcas de prefab.
+- Con `generator = "obsidian-v20"` (el `PROCINFO` del motor) nada cambia: el generador v20 y su paridad no se tocan.
+
 ## Guardados y hubs
 
 El mapa exacto debe estar disponible antes de restaurar un guardado. `FLevelLocals::Serialize` comprueba checksum y tamaños de arrays; no omitir esas comprobaciones. Preservar `SnapshotLevel`, `UnSnapshotLevel`, traslado de jugadores/inventarios y scripts de retorno.

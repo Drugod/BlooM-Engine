@@ -798,6 +798,11 @@ set (PCH_SOURCES
 	procedural/proc_detail.cpp
 	procedural/proc_director.cpp
 	procedural/proc_autoplay.cpp
+	procedural/prefab/prefab_udmf.cpp
+	procedural/prefab/prefab_specials.cpp
+	procedural/prefab/prefab_geom.cpp
+	procedural/prefab/prefab.cpp
+	procedural/prefab/prefab_assembler.cpp
 	procedural/proc_progression.cpp
 	procedural/proc_combat.cpp
 	procedural/obsidian/grower.cpp

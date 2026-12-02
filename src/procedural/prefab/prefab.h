@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Prefabs of UZBloom (FASE 1.5, PREFAB_SPEC.md): UDMF maps marked with the
+// things 32740-32742 and the user_* fields; the validator; and the copy of a
+// prefab into a map with a rotation, a translation, a height offset and new
+// tags, line ids and thing ids.
+#pragma once
+
+#include "prefab_geom.h"
+#include "prefab_udmf.h"
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace BloomProc::Prefab
+{
+constexpr int InfoThing = 32740, SlotThing = 32741, SpotThing = 32742;
+constexpr int SpecVersion = 1;
+
+struct Diagnostic
+{
+	std::string code;
+	bool error = true;
+	std::string prefab;
+	std::string message;
+};
+
+// What a thing type is, for the things of the prefabs and the populations.
+enum ThingClass : int { Decoration = 0, Monster = 1, Pickup = 2, Key = 4, PlayerStart = 8 };
+using ClassifyThing = std::function<int(int type)>;
+// Doom and Doom II editor numbers, for tools that run without the engine.
+int DoomThingClass(int type);
+
+struct Connector
+{
+	int line = -1;
+	bool door = false;
+	Vec2 a, b; // the line, v1 to v2, with the room on its right
+	Vec2 n;	   // outward unit normal
+	bool axis = false; // aligned with the axes (matches far more pieces)
+	double len = 0;
+	int sector = -1;
+	double floor = 0, ceil = 0;
+	std::string wall; // the wall texture of the line
+};
+
+struct Slot
+{
+	Vec2 p;
+	int angle = 0;
+	std::string place = "floor", zone;
+	double size = 32;
+};
+
+struct Spot
+{
+	Vec2 p;
+	int angle = 0;
+	std::string kind;
+	int count = 1;
+};
+
+struct Prefab
+{
+	std::string id, source, map;
+	UdmfDoc doc; // without the marker things
+	std::string kind, zone = "neutral", role = "any";
+	std::vector<std::string> targets; // decor: zones where it may go ("any")
+	double weight = 1;
+	int minLevel = 1, maxLevel = 99;
+	bool keepThings = false, noRotate = false;
+	double size = 0;
+	Vec2 anchor; // the info thing
+	std::vector<Connector> conns;
+	std::vector<Slot> slots;
+	std::vector<Spot> spots;
+	bool hasExit = false, geometry = false;
+	bool startable = false; // a place for the player start next to the connectors
+	Vec2 startPoint;
+	bool valid = false;	 // no errors
+	bool usable = false; // valid and of a kind the assembler of this version uses
+	double minX = 0, minY = 0, maxX = 0, maxY = 0;
+	std::vector<std::pair<Vec2, Vec2>> segments; // every line but those of control sectors, for overlap tests
+	std::vector<std::pair<Vec2, Vec2>> outline;	 // one-sided lines of the same: inside/outside tests
+	// control sectors (3D floors, transfers...): closed sectors apart from the
+	// room whose position does not matter; the assembler moves them out of the way
+	std::vector<int> controlSectors;
+	std::vector<int> controlVertices;
+	std::vector<Diagnostic> diags;
+	uint64_t hash = 0;
+
+	int AxisConnectors() const
+	{
+		int n = 0;
+		for (const auto& c : conns) n += c.axis;
+		return n;
+	}
+	bool IsRoom() const { return kind == "room" || kind == "section"; }
+	bool IsLink() const { return kind == "hallway" || kind == "junction"; }
+	bool IsDecor() const { return kind == "decor"; }
+};
+
+struct PrefabEnv
+{
+	ClassifyThing classify = DoomThingClass;
+};
+
+Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env);
+// every UDMF map of a WAD
+std::vector<Prefab> LoadPrefabWad(const std::vector<uint8_t>& wad, const std::string& source, const PrefabEnv& env);
+
+// A placement: quarter turns counterclockwise, then a translation; dz is added
+// to every height.
+struct Xform
+{
+	int rot = 0;
+	double dx = 0, dy = 0, dz = 0;
+	Vec2 Apply(Vec2 p) const;
+	Vec2 Turn(Vec2 v) const; // rotation only
+};
+
+struct IdAllocator
+{
+	int tag = 1, line = 1, tid = 1;
+};
+
+struct InstanceInfo
+{
+	size_t vertex = 0, line = 0, side = 0, sector = 0, thing = 0; // first index in the map
+	size_t lines = 0, sectors = 0;
+};
+
+// Appends the prefab, transformed and with new ids, to out. Things that
+// filter() rejects are left out.
+InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDoc& out, const std::function<bool(const Block&)>& filter = {});
+
+std::string Join(const std::vector<std::string>& v, const char* sep = ", ");
+}

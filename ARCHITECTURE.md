@@ -2,6 +2,18 @@
 
 ## Base auditada
 
+### Ensamblador de prefabs de FASE 1.5
+
+Módulo `src/procedural/prefab/`, sin dependencias del motor (lo compilan también las herramientas de `src/procedural/tests`):
+
+- [prefab_udmf.cpp](src/procedural/prefab/prefab_udmf.cpp): lee y escribe TEXTMAP conservando todos los campos, conocidos o no, y el contenedor PWAD.
+- [prefab_specials.cpp](src/procedural/prefab/prefab_specials.cpp): tabla de especiales (números de `actionspecials.h`) con el significado de cada argumento (tag, ID de línea, TID), su efecto para la progresión (puerta, movimiento, teletransporte, salida) y los no admitidos (polyobjects, ACS, portales).
+- [prefab_geom.cpp](src/procedural/prefab/prefab_geom.cpp): modelo del mapa UDMF. Localiza sectores, comprueba cruces y contornos, y explora la progresión (`Explore`/`ExploreFrom`) con espacios verticales por sector (3D floors sólidos), agua nadable, pendientes (`Plane_Align`, planos, alturas de vértice), puertas, ascensores, teletransportes, llaves y salidas; nunca pasa por sectores mortales.
+- [prefab.cpp](src/procedural/prefab/prefab.cpp): ficha, conectores, huecos y puntos de cada prefab, validador con los códigos de [PREFAB_SPEC.md](PREFAB_SPEC.md), sectores de control trasladables y copia transformada (`Instance`): giro de 90°, traslación, altura, flats alineados (`hw_flats.cpp`), planos, ángulos y renumeración de tags, IDs de línea y TID según la tabla de especiales.
+- [prefab_assembler.cpp](src/procedural/prefab/prefab_assembler.cpp): crecimiento sin solapes (rejilla de segmentos, 8 unidades de separación, contornos), juntas de 16 unidades (paso, puerta o puerta con llave), pasillos y cuartos de salida generados a medida, llaves por regiones de progresión real, población, zonas de material, decoración (grupos de actores e islas), overlays de pared con campo de intensidad y verificación final del mapa. Sus decisiones salen de un SplitMix64 propio derivado de la semilla, el mapa, la receta y el número de intento.
+
+En el motor, [proc_campaign.cpp](src/procedural/proc_campaign.cpp) acepta `generator = "prefabs"`, lee el catálogo de `prefabs/*.wad` (`EnsureCatalog`, una vez por proceso), clasifica los tipos de cosa con `DoomEdMap` (monstruo, objeto, llave, inicio; un `RandomSpawner` es lo que suelta), genera cada mapa en el hilo principal (milisegundos) y lo publica como PWAD UDMF en memoria por el mismo camino que los mapas v20 (`FindCampaignMap`, `P_CheckMapData`). El jefe del episodio se coloca como en v20. El digest de los guardados incluye la receta del ensamblador y el del catálogo. Las cosas de marcado 32740–32742 son actores de `uzbloom.pk3` que desaparecen al aparecer. Herramientas: `uzb_prefab` (check, assemble, mass, explain, fix), `prefab_tests`, `make_prefab_sample.py`, `cut_prefabs.py` y `smoke_prefab_assembler.ps1`.
+
 ### Partida procedural de FASE 1.3 (UZBloom)
 
 - [proc_info.cpp](src/procedural/proc_info.cpp): parser de `PROCINFO`, independiente del motor (lo usa también `obsidian_v20_tests --procinfo`). Produce episodios, opciones de Obsidian por episodio, el ZMAPINFO de los mapas y un resumen para los guardados.

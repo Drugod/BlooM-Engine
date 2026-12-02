@@ -326,7 +326,7 @@ En el parser actual, `UDMFParser::ParseThing` interpreta `type` como número de 
 
 ## Prefabs
 
-Contrato inicial: mapa UDMF más manifiesto externo con ID, versión, dimensiones, origen, conectores, recursos y transformaciones autorizadas. Tras composición, reconstruir BSP y blockmap del mapa completo; no concatenar nodos de los prefabs.
+**Existente (FASE 1.5).** El contrato vigente está en [PREFAB_SPEC.md](PREFAB_SPEC.md): mapa UDMF con una ficha y marcas `user_*` en el propio mapa (sin manifiesto externo), en la carpeta `prefabs/` de los PK3 cargados. Tras la composición, el cargador original reconstruye BSP y blockmap del mapa completo; no se concatenan nodos. El ensamblador está descrito en [ARCHITECTURE.md](ARCHITECTURE.md) y sus opciones en [LUMP_SPEC.md](LUMP_SPEC.md).
 
 Remapear tags/TIDs/IDs por su significado. No desplazar todos los argumentos numéricos de especiales: muchos no son referencias. ACS compilado, portales y polyobjects requieren contratos específicos; quedan fuera del primer subconjunto. No reinterpretar arbitrariamente propiedades `user_` de un mod.
 

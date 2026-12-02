@@ -23,3 +23,45 @@ struct UZBloomProc native
 	// the seed of the running procedural game ("0" without one)
 	native static String Seed();
 }
+
+//-----------------------------------------------------------------------------
+//
+// Marks of the prefabs of the prefab assembler (PREFAB_SPEC.md): editor
+// numbers 32740-32742. The assembler takes them out of the maps it builds;
+// in any other map they vanish when spawned. Their user_* fields are set in
+// Ultimate Doom Builder (Custom tab).
+//
+//-----------------------------------------------------------------------------
+
+class UZBPrefabInfo : Actor
+{
+	//$Category UZBloom prefabs
+	//$Title Prefab info (user_kind, user_zone...)
+	//$Sprite internal:Info
+	Default
+	{
+		+NOBLOCKMAP
+		+NOSECTOR
+		+NOINTERACTION
+	}
+	States
+	{
+	Spawn:
+		TNT1 A 0;
+		Stop;
+	}
+}
+
+class UZBPrefabSlot : UZBPrefabInfo
+{
+	//$Category UZBloom prefabs
+	//$Title Decoration slot (user_place, user_size)
+	//$Sprite internal:Sound
+}
+
+class UZBPrefabSpot : UZBPrefabInfo
+{
+	//$Category UZBloom prefabs
+	//$Title Gameplay spot (user_spot: start, key, monster, item)
+	//$Sprite internal:Arrow
+}

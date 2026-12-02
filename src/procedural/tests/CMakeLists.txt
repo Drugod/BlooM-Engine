@@ -37,6 +37,13 @@ add_executable(obsidian_v20_tests obsidian_v20_tests.cpp ../proc_info.cpp
     ../obsidian/v20_player.cpp ../obsidian/v20_monster_fill.cpp ../obsidian/v20_fight.cpp ../obsidian/v20_items.cpp)
 add_test(NAME obsidian_v20_primitives COMMAND obsidian_v20_tests)
 
+# FASE 1.5: prefab assembler, validator and tools
+set(PREFAB_SOURCES ../prefab/prefab_udmf.cpp ../prefab/prefab_specials.cpp ../prefab/prefab_geom.cpp
+    ../prefab/prefab.cpp ../prefab/prefab_assembler.cpp)
+add_executable(uzb_prefab uzb_prefab.cpp ../proc_info.cpp ${PREFAB_SOURCES})
+add_executable(prefab_tests prefab_tests.cpp ../proc_info.cpp ${PREFAB_SOURCES})
+add_test(NAME prefab_assembler COMMAND prefab_tests)
+
 set(OBSIDIAN_V20_SOURCE "" CACHE PATH "Optional pinned Obsidian source for test-only RNG comparison")
 if(OBSIDIAN_V20_SOURCE)
     target_sources(obsidian_v20_tests PRIVATE

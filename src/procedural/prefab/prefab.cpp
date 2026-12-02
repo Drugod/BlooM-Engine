@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "prefab.h"
+#include "prefab_specials.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <sstream>
+
+namespace BloomProc::Prefab
+{
+namespace
+{
+constexpr double Pi = 3.14159265358979323846;
+
+const std::set<std::string> AssembledKinds = {"room", "section", "hallway", "junction", "decor"};
+const std::set<std::string> LaterKinds = {"entrance", "wall", "corner", "window", "stair", "lift", "courtyard", "arena", "landmark", "secret"};
+
+std::string Lower(std::string s)
+{
+	for (auto& c : s)
+		if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+	return s;
+}
+
+std::vector<std::string> SplitList(const std::string& text)
+{
+	std::vector<std::string> out;
+	std::string cur;
+	for (char c : text + ",")
+	{
+		if (c == ',' || c == ' ' || c == ';')
+		{
+			if (!cur.empty()) out.push_back(Lower(cur));
+			cur.clear();
+		}
+		else
+			cur += c;
+	}
+	return out;
+}
+
+std::vector<int> Ids(const Block& b)
+{
+	std::vector<int> ids;
+	if (const int id = b.Int("id", 0)) ids.push_back(id);
+	std::istringstream more(b.Str("moreids"));
+	int v;
+	while (more >> v)
+		if (v) ids.push_back(v);
+	return ids;
+}
+
+struct Checker
+{
+	Prefab& p;
+	void Add(const char* code, bool error, const std::string& message) { p.diags.push_back({code, error, p.id, message}); }
+};
+}
+
+std::string Join(const std::vector<std::string>& v, const char* sep)
+{
+	std::string out;
+	for (const auto& s : v) out += (out.empty() ? "" : sep) + s;
+	return out;
+}
+
+int DoomThingClass(int type)
+{
+	switch (type)
+	{
+	case 1: case 2: case 3: case 4: case 11: return PlayerStart;
+	case 5: case 6: case 13: case 38: case 39: case 40: return Key | Pickup;
+	case 7: case 9: case 16: case 58: case 64: case 65: case 66: case 67: case 68: case 69: case 71: case 72: case 84: case 88:
+	case 3001: case 3002: case 3003: case 3004: case 3005: case 3006: return Monster;
+	case 8: case 17: case 82: case 83: case 2001: case 2002: case 2003: case 2004: case 2005: case 2006: case 2007: case 2008:
+	case 2010: case 2011: case 2012: case 2013: case 2014: case 2015: case 2018: case 2019: case 2022: case 2023: case 2024:
+	case 2025: case 2026: case 2045: case 2046: case 2047: case 2048: case 2049: return Pickup;
+	default: return Decoration;
+	}
+}
+
+Vec2 Xform::Turn(Vec2 v) const
+{
+	switch (rot & 3)
+	{
+	case 1: return {-v.y, v.x};
+	case 2: return {-v.x, -v.y};
+	case 3: return {v.y, -v.x};
+	default: return v;
+	}
+}
+
+Vec2 Xform::Apply(Vec2 p) const
+{
+	const Vec2 r = Turn(p);
+	return {r.x + dx, r.y + dy};
+}
+
+Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env)
+{
+	Prefab p;
+	p.source = source;
+	p.map = map;
+	p.id = source + ":" + map;
+	p.hash = Fnv1a(textmap.data(), textmap.size());
+	Checker c{p};
+	try
+	{
+		p.doc = ParseUdmf(textmap);
+	}
+	catch (const std::exception& e)
+	{
+		c.Add("ParseError", true, e.what());
+		return p;
+	}
+	if (p.doc.ns != "zdoom" && p.doc.ns != "gzdoom") c.Add("BadNamespace", true, "namespace \"" + p.doc.ns + "\" (zdoom expected)");
+
+	// markers
+	int infos = 0;
+	std::vector<Block> kept;
+	for (auto& t : p.doc.things)
+	{
+		const int type = t.Int("type");
+		const Vec2 at{t.Num("x"), t.Num("y")};
+		if (type == InfoThing)
+		{
+			++infos;
+			p.anchor = at;
+			p.kind = Lower(t.Str("user_kind"));
+			p.zone = Lower(t.Str("user_zone", "neutral"));
+			p.role = Lower(t.Str("user_role", "any"));
+			p.targets = SplitList(t.Str("user_target", "any"));
+			p.weight = t.Num("user_weight", 1);
+			p.minLevel = t.Int("user_minlevel", 1);
+			p.maxLevel = t.Int("user_maxlevel", 99);
+			p.keepThings = t.Flag("user_keepthings");
+			p.noRotate = t.Flag("user_norotate");
+			p.size = t.Num("user_size", 0);
+			continue;
+		}
+		if (type == SlotThing)
+		{
+			Slot s;
+			s.p = at;
+			s.angle = t.Int("angle");
+			s.place = Lower(t.Str("user_place", "floor"));
+			s.size = t.Num("user_size", 32);
+			s.zone = Lower(t.Str("user_zone"));
+			if (s.place != "floor" && s.place != "wall" && s.place != "ceiling") c.Add("BadSlot", true, "user_place \"" + s.place + "\"");
+			p.slots.push_back(s);
+			continue;
+		}
+		if (type == SpotThing)
+		{
+			Spot s;
+			s.p = at;
+			s.angle = t.Int("angle");
+			s.kind = Lower(t.Str("user_spot"));
+			s.count = std::max(1, t.Int("user_count", 1));
+			if (s.kind != "start" && s.kind != "key" && s.kind != "monster" && s.kind != "item") c.Add("BadSpot", true, "user_spot \"" + s.kind + "\"");
+			p.spots.push_back(s);
+			continue;
+		}
+		kept.push_back(std::move(t));
+	}
+	p.doc.things = std::move(kept);
+	if (infos != 1) c.Add("NoInfo", true, infos ? "more than one UZBPrefabInfo (32740)" : "no UZBPrefabInfo (32740)");
+	if (AssembledKinds.count(p.kind)) {}
+	else if (LaterKinds.count(p.kind)) c.Add("LaterKind", false, "user_kind \"" + p.kind + "\" is not assembled by version 1");
+	else if (infos == 1) c.Add("BadKind", true, "user_kind \"" + p.kind + "\"");
+	if (p.zone.empty() || p.zone.find_first_of(", ") != std::string::npos) c.Add("BadZone", true, "user_zone \"" + p.zone + "\"");
+	if (!(p.weight > 0)) c.Add("BadKind", true, "user_weight must be greater than 0");
+	if (p.role != "start" && p.role != "exit" && p.role != "any") c.Add("BadKind", true, "user_role \"" + p.role + "\"");
+
+	// bounds and segments
+	p.geometry = !p.doc.lines.empty();
+	p.minX = p.minY = 1e18;
+	p.maxX = p.maxY = -1e18;
+	auto grow = [&](double x, double y) {
+		p.minX = std::min(p.minX, x);
+		p.maxX = std::max(p.maxX, x);
+		p.minY = std::min(p.minY, y);
+		p.maxY = std::max(p.maxY, y);
+	};
+	for (const auto& v : p.doc.vertices) grow(v.Num("x"), v.Num("y"));
+	for (const auto& t : p.doc.things) grow(t.Num("x"), t.Num("y"));
+	if (p.minX > p.maxX) p.minX = p.maxX = p.minY = p.maxY = 0;
+
+	const MapGeom g(p.doc);
+	// references inside the prefab
+	std::set<int> tags, lineIds, tids;
+	for (const auto& s : p.doc.sectors)
+		for (int id : Ids(s)) tags.insert(id);
+	for (const auto& l : p.doc.lines)
+		for (int id : Ids(l)) lineIds.insert(id);
+	for (const auto& t : p.doc.things)
+		if (const int id = t.Int("id")) tids.insert(id);
+	auto checkSpecial = [&](const Block& b, const std::string& where) {
+		const int special = b.Int("special");
+		if (!special) return;
+		const auto& info = FindSpecial(special);
+		if (info.support != Support::Yes)
+		{
+			c.Add("UnsupportedSpecial", true, where + ": special " + std::to_string(special) + " (" + SupportName(info.support) + ")");
+			return;
+		}
+		for (int a = 0; a < 5; ++a)
+		{
+			const int v = b.Int("arg" + std::to_string(a));
+			if (!v) continue;
+			const Ref r = info.args[a];
+			const bool ok = r == Ref::None || (r == Ref::Tag && tags.count(v)) || (r == Ref::Line && lineIds.count(v)) || (r == Ref::Tid && tids.count(v));
+			if (!ok)
+				c.Add("DanglingReference", true,
+					where + ": special " + std::to_string(special) + " arg" + std::to_string(a) + " = " + std::to_string(v) + " has no " +
+						(r == Ref::Tag ? "sector tag" : r == Ref::Line ? "line id" : "thing id") + " in the prefab");
+		}
+		const int lock = b.Int("locknumber", 0) ? b.Int("locknumber", 0) : info.lockArg >= 0 ? b.Int("arg" + std::to_string(info.lockArg)) : 0;
+		if (lock) c.Add("UnsupportedSpecial", true, where + ": locked special (lock " + std::to_string(lock) + "); the assembler places locks and keys");
+		if (b.Has("arg0str")) c.Add("UnsupportedSpecial", true, where + ": arg0str (named ACS script)");
+		if (info.effect == Effect::Exit) p.hasExit = true;
+	};
+	for (size_t i = 0; i < p.doc.lines.size(); ++i) checkSpecial(p.doc.lines[i], "line " + std::to_string(i));
+	for (size_t i = 0; i < p.doc.things.size(); ++i)
+	{
+		const auto& t = p.doc.things[i];
+		const int type = t.Int("type");
+		checkSpecial(t, "thing " + std::to_string(i));
+		if ((type >= 9300 && type <= 9303) || (type >= 9070 && type <= 9075))
+			c.Add("UnsupportedThing", true, "thing " + std::to_string(i) + ": type " + std::to_string(type) + " (polyobject or camera path)");
+		const int cls = env.classify ? env.classify(type) : Decoration;
+		if (cls & PlayerStart) c.Add("RemovedThing", false, "thing " + std::to_string(i) + ": player start removed (use a start spot)");
+		else if (cls & Key) c.Add("RemovedThing", false, "thing " + std::to_string(i) + ": key removed (the assembler places keys)");
+	}
+
+	// connectors
+	for (size_t i = 0; i < p.doc.lines.size(); ++i)
+	{
+		const auto& l = p.doc.lines[i];
+		if (!l.Has("user_conn")) continue;
+		const std::string type = Lower(l.Str("user_conn"));
+		const std::string where = "connector line " + std::to_string(i);
+		if (type != "open" && type != "door")
+		{
+			c.Add("BadConnector", true, where + ": user_conn \"" + type + "\" (open or door)");
+			continue;
+		}
+		const auto& gl = g.lines[i];
+		if (l.Has("sideback")) c.Add("BadConnector", true, where + " has two sides");
+		if (gl.front < 0)
+		{
+			c.Add("BadConnector", true, where + " has no front sector");
+			continue;
+		}
+		if (gl.special) c.Add("BadConnector", true, where + " has a special");
+		Connector k;
+		k.line = int(i);
+		k.door = type == "door";
+		k.a = g.verts[size_t(gl.v1)];
+		k.b = g.verts[size_t(gl.v2)];
+		k.len = std::hypot(k.b.x - k.a.x, k.b.y - k.a.y);
+		if (k.len < 64 || k.len > 512)
+		{
+			c.Add("BadConnector", true, where + ": length " + FormatNumber(k.len) + " (64 to 512)");
+			continue;
+		}
+		k.n = {-(k.b.y - k.a.y) / k.len, (k.b.x - k.a.x) / k.len};
+		k.axis = k.a.x == k.b.x || k.a.y == k.b.y;
+		k.sector = gl.front;
+		// where the player stands at the connector: on a solid 3D floor that
+		// covers the sector floor, if there is one
+		{
+			const auto& S = g.sectors[size_t(k.sector)];
+			const auto& sp = S.spaces[size_t(S.main)];
+			k.floor = sp.floor;
+			k.ceil = sp.ceil;
+		}
+		if (k.ceil - k.floor < 72) c.Add("BadConnector", true, where + ": headroom " + FormatNumber(k.ceil - k.floor) + " (72 or more)");
+		if (g.sectors[size_t(k.sector)].hazard >= 2) c.Add("BadConnector", true, where + ": in front of a sector that kills (Damage_InstantDeath)");
+		const int side = l.Int("sidefront", -1);
+		k.wall = side >= 0 && size_t(side) < p.doc.sides.size() ? p.doc.sides[size_t(side)].Str("texturemiddle", "-") : "-";
+		// nothing within 32 units outside the connector
+		const Vec2 d{(k.b.x - k.a.x) / k.len, (k.b.y - k.a.y) / k.len};
+		auto local = [&](Vec2 q) { return Vec2{(q.x - k.a.x) * d.x + (q.y - k.a.y) * d.y, (q.x - k.a.x) * k.n.x + (q.y - k.a.y) * k.n.y}; };
+		// the strip outside the connector, including its ends: a line there
+		// (a recess wall, for instance) would meet the joint
+		bool clear = true;
+		for (size_t j = 0; j < g.lines.size(); ++j)
+		{
+			if (j == i) continue;
+			const Vec2 p0 = local(g.verts[size_t(g.lines[j].v1)]), p1 = local(g.verts[size_t(g.lines[j].v2)]);
+			// Liang-Barsky clip against u in [-0.25, len + 0.25], v in [0.5, 32]
+			double t0 = 0, t1 = 1;
+			const double du = p1.x - p0.x, dv = p1.y - p0.y;
+			bool hit = true;
+			for (const auto& [p, q] : {std::pair{-du, p0.x + 0.25}, std::pair{du, k.len + 0.25 - p0.x}, std::pair{-dv, p0.y - 0.5}, std::pair{dv, 32 - p0.y}})
+			{
+				if (p == 0)
+				{
+					if (q < 0) hit = false;
+					continue;
+				}
+				const double t = q / p;
+				if (p < 0) t0 = std::max(t0, t);
+				else t1 = std::min(t1, t);
+			}
+			hit = hit && t0 <= t1;
+			if (hit)
+			{
+				c.Add("BadConnector", true, where + ": line " + std::to_string(j) + " lies within 32 units outside the connector");
+				clear = false;
+				break;
+			}
+		}
+		if (clear && k.ceil - k.floor >= 72 && !gl.special) p.conns.push_back(k);
+	}
+
+	// control sectors: the front of a control special (3D floor, transfer of
+	// heights or light, plane copy) and joined to no other sector
+	{
+		std::set<int> controls;
+		for (const auto& l : g.lines)
+			if (l.front >= 0 && (l.special == 160 || l.special == 209 || l.special == 210 || l.special == 211 || l.special == 50 || l.special == 118))
+				controls.insert(l.front);
+		for (const auto& l : g.lines)
+			if (l.front >= 0 && l.back >= 0 && l.front != l.back) controls.erase(l.front), controls.erase(l.back);
+		// a sector the player can stand in is part of the room, whatever its lines carry
+		for (const auto& k : p.conns)
+		{
+			const auto reach = ExploreFrom(g, k.sector, {}, true);
+			for (auto it = controls.begin(); it != controls.end();) it = reach.reached[size_t(*it)] ? controls.erase(it) : std::next(it);
+		}
+		// a control sector sharing a vertex with the room is not apart from it
+		std::set<int> roomVerts;
+		for (const auto& l : g.lines)
+			if (!controls.count(l.front)) roomVerts.insert(l.v1), roomVerts.insert(l.v2);
+		for (const auto& l : g.lines)
+			if (controls.count(l.front) && (roomVerts.count(l.v1) || roomVerts.count(l.v2))) controls.erase(l.front);
+		std::set<int> verts;
+		for (const auto& l : g.lines)
+			if (controls.count(l.front)) verts.insert(l.v1), verts.insert(l.v2);
+		p.controlSectors.assign(controls.begin(), controls.end());
+		p.controlVertices.assign(verts.begin(), verts.end());
+	}
+	for (const auto& l : g.lines)
+	{
+		if (l.front >= 0 && std::binary_search(p.controlSectors.begin(), p.controlSectors.end(), l.front) && l.back < 0) continue;
+		p.segments.push_back({g.verts[size_t(l.v1)], g.verts[size_t(l.v2)]});
+		if (l.back < 0) p.outline.push_back(p.segments.back());
+	}
+
+	// kinds
+	if (p.IsRoom() && p.conns.empty()) c.Add("NoConnector", true, "a " + p.kind + " needs at least one connector");
+	if (p.IsLink() && p.conns.size() < 2) c.Add("NoConnector", true, "a " + p.kind + " needs at least two connectors");
+	if (p.IsDecor() && !p.conns.empty()) c.Add("BadConnector", true, "decor has no connectors");
+	if (p.IsDecor() && !p.geometry && p.doc.things.empty()) c.Add("BadKind", true, "decor without geometry or things");
+	if (p.role == "exit" && !p.hasExit) c.Add("BadKind", true, "user_role \"exit\" without an exit special (Exit_Normal...)");
+	if (p.IsDecor() && p.size <= 0)
+	{
+		double r = 16;
+		for (const auto& v : p.doc.vertices) r = std::max(r, std::hypot(v.Num("x") - p.anchor.x, v.Num("y") - p.anchor.y));
+		for (const auto& t : p.doc.things) r = std::max(r, std::hypot(t.Num("x") - p.anchor.x, t.Num("y") - p.anchor.y) + 16);
+		p.size = r;
+	}
+
+	for (int s : g.OpenSectors()) c.Add("OpenSector", false, "sector " + std::to_string(s) + " has an open contour");
+	for (const auto& [a, b] : g.Crossings(4))
+		c.Add("BadGeometry", true, "lines " + std::to_string(a) + " and " + std::to_string(b) + " cross");
+
+	// every connector reachable from every other one (the player may enter
+	// by any of them), and every spot and exit from the first one
+	if ((p.IsRoom() || p.IsLink()) && !p.conns.empty())
+	{
+		// the sector in front of each connector
+		for (size_t from = 1; from < p.conns.size(); ++from)
+		{
+			const auto r = ExploreFrom(g, p.conns[from].sector, {});
+			for (size_t k = 0; k < p.conns.size() && r.startSector >= 0; ++k)
+				if (!r.reached[size_t(p.conns[k].sector)])
+				{
+					c.Add("Unreachable", true, "connector line " + std::to_string(p.conns[k].line) + " is not reachable from connector line " + std::to_string(p.conns[from].line));
+					break;
+				}
+		}
+		const auto r = ExploreFrom(g, p.conns[0].sector, {});
+		if (r.startSector < 0) c.Add("Unreachable", true, "no sector in front of the first connector");
+		else
+		{
+			for (size_t k = 0; k < p.conns.size(); ++k)
+				if (!r.reached[size_t(p.conns[k].sector)])
+					c.Add("Unreachable", true, "connector line " + std::to_string(p.conns[k].line) + " is not reachable from connector line " + std::to_string(p.conns[0].line));
+			for (size_t k = 0; k < p.spots.size(); ++k)
+			{
+				const int s = g.SectorAt(p.spots[k].p.x, p.spots[k].p.y);
+				if (s < 0 || !r.reached[size_t(s)]) c.Add("Unreachable", true, p.spots[k].kind + " spot " + std::to_string(k) + " is not reachable");
+			}
+			if (p.hasExit && !r.exit) c.Add("Unreachable", true, "the exit is not reachable");
+			// a room most of which the player never enters is a poor room
+			double total = 0, reached = 0;
+			for (size_t s = 0; s < g.sectors.size(); ++s)
+			{
+				total += g.sectors[s].area;
+				if (r.reached[s]) reached += g.sectors[s].area;
+			}
+			// where the player may start: the biggest reachable sector with room
+			{
+				std::vector<int> list;
+				for (size_t s = 0; s < g.sectors.size(); ++s)
+					if (r.reached[s] && !g.sectors[s].hazard && g.sectors[s].ceil - g.sectors[s].floor >= 56) list.push_back(int(s));
+				std::stable_sort(list.begin(), list.end(), [&](int a, int b) { return g.sectors[size_t(a)].area > g.sectors[size_t(b)].area; });
+				int tried = 0;
+				for (int s : list)
+				{
+					Vec2 q;
+					if (!g.InteriorPoint(s, 24, q)) continue;
+					// from there every connector is reachable (no drop it cannot leave)
+					if (++tried > 12) break;
+					const auto back = ExploreFrom(g, s, {});
+					bool all = true;
+					for (const auto& k : p.conns) all = all && back.reached[size_t(k.sector)];
+					if (!all) continue;
+					p.startPoint = q;
+					p.startable = true;
+					break;
+				}
+			}
+			if (total > 0 && reached < 0.5 * total)
+				c.Add("UnreachableArea", false, "only " + std::to_string(int(100 * reached / total)) + " % of the floor area is reachable from the connectors");
+		}
+	}
+
+	p.valid = std::none_of(p.diags.begin(), p.diags.end(), [](const Diagnostic& d) { return d.error; });
+	p.usable = p.valid && AssembledKinds.count(p.kind);
+	return p;
+}
+
+std::vector<Prefab> LoadPrefabWad(const std::vector<uint8_t>& wad, const std::string& source, const PrefabEnv& env)
+{
+	std::vector<Prefab> out;
+	for (const auto& [name, text] : UdmfMaps(ReadWad(wad))) out.push_back(MakePrefab(source, name, text, env));
+	return out;
+}
+
+InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDoc& out, const std::function<bool(const Block&)>& filter)
+{
+	InstanceInfo info;
+	info.vertex = out.vertices.size();
+	info.line = out.lines.size();
+	info.side = out.sides.size();
+	info.sector = out.sectors.size();
+	info.thing = out.things.size();
+	info.lines = p.doc.lines.size();
+	info.sectors = p.doc.sectors.size();
+	std::map<int, int> tagMap, lineMap, tidMap;
+	auto remap = [](std::map<int, int>& m, int& next, int v) {
+		if (!v) return 0;
+		auto it = m.find(v);
+		if (it != m.end()) return it->second;
+		m[v] = next;
+		return next++;
+	};
+	auto remapIds = [&](Block& b, std::map<int, int>& m, int& next) {
+		if (b.Has("id") && b.Int("id"))
+			b.SetInt("id", remap(m, next, b.Int("id")));
+		if (b.Has("moreids"))
+		{
+			std::istringstream in(b.Str("moreids"));
+			std::string outIds;
+			int v;
+			while (in >> v) outIds += (outIds.empty() ? "" : " ") + std::to_string(remap(m, next, v));
+			b.SetStr("moreids", outIds);
+		}
+	};
+	auto remapArgs = [&](Block& b) {
+		const int special = b.Int("special");
+		if (!special) return;
+		const auto& sp = FindSpecial(special);
+		for (int a = 0; a < 5; ++a)
+		{
+			const std::string key = "arg" + std::to_string(a);
+			const int v = b.Int(key);
+			if (!v) continue;
+			switch (sp.args[a])
+			{
+			case Ref::Tag: b.SetInt(key, remap(tagMap, ids.tag, v)); break;
+			case Ref::Line: b.SetInt(key, remap(lineMap, ids.line, v)); break;
+			case Ref::Tid: b.SetInt(key, remap(tidMap, ids.tid, v)); break;
+			default: break;
+			}
+		}
+		if (sp.heightArg >= 0 && xf.dz != 0)
+		{
+			const std::string hk = "arg" + std::to_string(sp.heightArg);
+			double h = b.Num(hk) * sp.heightScale;
+			if (sp.heightNeg >= 0 && b.Int("arg" + std::to_string(sp.heightNeg))) h = -h;
+			h += xf.dz;
+			const long long scaled = std::llround(std::fabs(h) / sp.heightScale);
+			if (sp.heightNeg >= 0)
+			{
+				b.SetInt(hk, scaled);
+				b.SetInt("arg" + std::to_string(sp.heightNeg), h < 0 ? 1 : 0);
+			}
+			else
+				b.SetInt(hk, std::llround(h / sp.heightScale));
+		}
+	};
+	const double theta = 90.0 * (xf.rot & 3);
+
+	for (Block v : p.doc.vertices)
+	{
+		const Vec2 q = xf.Apply({v.Num("x"), v.Num("y")});
+		v.SetNum("x", q.x);
+		v.SetNum("y", q.y);
+		if (xf.dz != 0)
+		{
+			if (v.Has("zfloor")) v.SetNum("zfloor", v.Num("zfloor") + xf.dz);
+			if (v.Has("zceiling")) v.SetNum("zceiling", v.Num("zceiling") + xf.dz);
+		}
+		out.vertices.push_back(std::move(v));
+	}
+	for (Block s : p.doc.sectors)
+	{
+		s.SetNum("heightfloor", s.Num("heightfloor") + xf.dz);
+		s.SetNum("heightceiling", s.Num("heightceiling") + xf.dz);
+		for (const char* plane : {"floor", "ceiling"})
+		{
+			const std::string P = plane;
+			// flats stay aligned with the geometry (hw_flats.cpp: the texture
+			// coordinate is R(-angle) * (x, -y) + panning)
+			const double A = s.Num("rotation" + P, 0);
+			const double A2 = std::fmod(A - theta + 720.0, 360.0);
+			const double phi = -A2 * Pi / 180.0;
+			const double fx = xf.dx, fy = -xf.dy;
+			const double ox = s.Num("xpanning" + P, 0) - (fx * std::cos(phi) - fy * std::sin(phi));
+			const double oy = s.Num("ypanning" + P, 0) - (fx * std::sin(phi) + fy * std::cos(phi));
+			if (theta != 0 || s.Has("rotation" + P)) s.SetNum("rotation" + P, A2);
+			if (xf.dx != 0 || xf.dy != 0 || s.Has("xpanning" + P)) s.SetNum("xpanning" + P, ox);
+			if (xf.dx != 0 || xf.dy != 0 || s.Has("ypanning" + P)) s.SetNum("ypanning" + P, oy);
+			if (s.Has(P + "plane_a") && s.Has(P + "plane_b") && s.Has(P + "plane_c") && s.Has(P + "plane_d"))
+			{
+				const Vec2 n = xf.Turn({s.Num(P + "plane_a"), s.Num(P + "plane_b")});
+				const double c = s.Num(P + "plane_c");
+				const double d = s.Num(P + "plane_d") - (n.x * xf.dx + n.y * xf.dy) - c * xf.dz;
+				s.SetNum(P + "plane_a", n.x);
+				s.SetNum(P + "plane_b", n.y);
+				s.SetNum(P + "plane_d", d);
+			}
+		}
+		remapIds(s, tagMap, ids.tag);
+		out.sectors.push_back(std::move(s));
+	}
+	for (Block s : p.doc.sides)
+	{
+		s.SetInt("sector", s.Int("sector") + long(info.sector));
+		out.sides.push_back(std::move(s));
+	}
+	for (Block l : p.doc.lines)
+	{
+		l.SetInt("v1", l.Int("v1") + long(info.vertex));
+		l.SetInt("v2", l.Int("v2") + long(info.vertex));
+		l.SetInt("sidefront", l.Int("sidefront") + long(info.side));
+		if (l.Has("sideback")) l.SetInt("sideback", l.Int("sideback") + long(info.side));
+		remapIds(l, lineMap, ids.line);
+		remapArgs(l);
+		l.Erase("user_conn");
+		out.lines.push_back(std::move(l));
+	}
+	for (Block t : p.doc.things)
+	{
+		if (filter && !filter(t)) continue;
+		const Vec2 q = xf.Apply({t.Num("x"), t.Num("y")});
+		t.SetNum("x", q.x);
+		t.SetNum("y", q.y);
+		if (theta != 0) t.SetInt("angle", (t.Int("angle") + int(theta)) % 360);
+		if (t.Int("id")) t.SetInt("id", remap(tidMap, ids.tid, t.Int("id")));
+		remapArgs(t);
+		out.things.push_back(std::move(t));
+	}
+	return info;
+}
+}

@@ -1,0 +1,1649 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "prefab_assembler.h"
+#include "prefab_specials.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <deque>
+#include <numeric>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+namespace BloomProc::Prefab
+{
+namespace
+{
+constexpr double Gap = 16;	   // depth of a joint
+constexpr double Clear = 8;	   // minimum distance between the lines of two pieces
+constexpr double GridCell = 128;
+
+std::string Lower(std::string s)
+{
+	for (auto& c : s)
+		if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+	return s;
+}
+std::string Upper(std::string s)
+{
+	for (auto& c : s)
+		if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+	return s;
+}
+
+struct Rng
+{
+	uint64_t s;
+	uint64_t Next()
+	{
+		uint64_t z = (s += 0x9E3779B97F4A7C15ull);
+		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+		z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+		return z ^ (z >> 31);
+	}
+	double Uniform() { return double(Next() >> 11) * (1.0 / 9007199254740992.0); }
+	int Below(int n) { return n <= 1 ? 0 : int(Next() % uint64_t(n)); }
+	bool Chance(double p) { return Uniform() < p; }
+	template <class T> void Shuffle(std::vector<T>& v)
+	{
+		for (size_t i = v.size(); i > 1; --i) std::swap(v[i - 1], v[size_t(Below(int(i)))]);
+	}
+};
+
+uint64_t Mix(uint64_t a, uint64_t b)
+{
+	Rng r{a ^ (b * 0x9E3779B97F4A7C15ull)};
+	r.Next();
+	return r.Next();
+}
+
+double Dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
+Vec2 Add(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
+Vec2 Sub(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
+Vec2 Mul(Vec2 a, double k) { return {a.x * k, a.y * k}; }
+double Dist(Vec2 a, Vec2 b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+bool InsideOutline(const std::vector<std::pair<Vec2, Vec2>>& outline, Vec2 q)
+{
+	bool inside = false;
+	for (const auto& [a, b] : outline)
+		if ((a.y > q.y) != (b.y > q.y))
+		{
+			const double xi = a.x + (q.y - a.y) * (b.x - a.x) / (b.y - a.y);
+			if (xi > q.x) inside = !inside;
+		}
+	return inside;
+}
+
+// value noise in [0,1]
+double Noise(uint64_t seed, double x, double y, double cell)
+{
+	const double fx = x / cell, fy = y / cell;
+	const long long ix = (long long)std::floor(fx), iy = (long long)std::floor(fy);
+	auto h = [&](long long a, long long b) { return double(Mix(seed, uint64_t(a) * 73856093ull ^ uint64_t(b) * 19349663ull) >> 11) * (1.0 / 9007199254740992.0); };
+	auto smooth = [](double t) { return t * t * (3 - 2 * t); };
+	const double tx = smooth(fx - double(ix)), ty = smooth(fy - double(iy));
+	const double a = h(ix, iy) + (h(ix + 1, iy) - h(ix, iy)) * tx;
+	const double b = h(ix, iy + 1) + (h(ix + 1, iy + 1) - h(ix, iy + 1)) * tx;
+	return a + (b - a) * ty;
+}
+
+struct Placed
+{
+	const Prefab* p = nullptr;
+	Xform xf;
+	std::string zone;
+	int parent = -1, depth = 0, joint = -1;
+	std::vector<Connector> conns; // world
+	std::vector<char> used;		  // 0 open, 1 joined, 2 closed
+	std::vector<std::pair<Vec2, Vec2>> segs, outline;
+	double minX = 0, minY = 0, maxX = 0, maxY = 0;
+	InstanceInfo inst;
+	bool exitRoom = false;
+};
+
+struct Joint
+{
+	int a = -1, ca = -1, b = -1, cb = -1;
+	bool door = false;
+	int lock = 0;
+	std::string track;
+};
+
+struct SegGrid
+{
+	std::map<std::pair<int, int>, std::vector<std::pair<Vec2, Vec2>>> cells;
+	void Add(Vec2 a, Vec2 b)
+	{
+		for (int x = int(std::floor((std::min(a.x, b.x) - Clear) / GridCell)); x <= int(std::floor((std::max(a.x, b.x) + Clear) / GridCell)); ++x)
+			for (int y = int(std::floor((std::min(a.y, b.y) - Clear) / GridCell)); y <= int(std::floor((std::max(a.y, b.y) + Clear) / GridCell)); ++y)
+				cells[{x, y}].push_back({a, b});
+	}
+	bool Near(Vec2 a, Vec2 b, double d) const
+	{
+		for (int x = int(std::floor(std::min(a.x, b.x) / GridCell)); x <= int(std::floor(std::max(a.x, b.x) / GridCell)); ++x)
+			for (int y = int(std::floor(std::min(a.y, b.y) / GridCell)); y <= int(std::floor(std::max(a.y, b.y) / GridCell)); ++y)
+			{
+				auto it = cells.find({x, y});
+				if (it == cells.end()) continue;
+				for (const auto& [c, e] : it->second)
+					if (SegmentDistance(a, b, c, e) < d) return true;
+			}
+		return false;
+	}
+};
+
+std::vector<int> ParseInts(const std::string& s, char sep)
+{
+	std::vector<int> out;
+	std::string cur;
+	for (char c : s + sep)
+	{
+		if (c == sep)
+		{
+			if (!cur.empty()) out.push_back(atoi(cur.c_str()));
+			cur.clear();
+		}
+		else if (c != ' ')
+			cur += c;
+	}
+	return out;
+}
+
+std::vector<std::string> SplitWords(const std::string& s, char sep = ',')
+{
+	std::vector<std::string> out;
+	std::string cur;
+	for (char c : s + sep)
+	{
+		if (c == sep)
+		{
+			while (!cur.empty() && cur.back() == ' ') cur.pop_back();
+			if (!cur.empty()) out.push_back(cur);
+			cur.clear();
+		}
+		else if (!(c == ' ' && cur.empty()))
+			cur += c;
+	}
+	return out;
+}
+
+double Number(const std::string& key, const std::string& v)
+{
+	char* end = nullptr;
+	const double d = strtod(v.c_str(), &end);
+	if (v.empty() || !end || *end) throw std::runtime_error("generator option '" + key + "' needs a number, not \"" + v + "\"");
+	return d;
+}
+
+double Unit(const std::string& key, const std::string& v)
+{
+	const double d = Number(key, v);
+	if (d < 0 || d > 1) throw std::runtime_error("generator option '" + key + "' must be between 0 and 1");
+	return d;
+}
+
+std::vector<WeightedType> Pool(const std::string& key, const std::string& v)
+{
+	std::vector<WeightedType> out;
+	for (const auto& item : SplitWords(v))
+	{
+		const auto parts = SplitWords(item, ':');
+		if (parts.empty() || parts.size() > 3) throw std::runtime_error("generator option '" + key + "': \"" + item + "\" (type:weight[:minlevel])");
+		WeightedType w;
+		w.type = int(Number(key, parts[0]));
+		if (parts.size() > 1) w.weight = Number(key, parts[1]);
+		if (parts.size() > 2) w.minLevel = int(Number(key, parts[2]));
+		if (w.type <= 0 || w.weight <= 0) throw std::runtime_error("generator option '" + key + "': \"" + item + "\"");
+		out.push_back(w);
+	}
+	return out;
+}
+
+class Builder
+{
+public:
+	Builder(const Catalog& c, const AssembleOptions& o, int attempt, bool last)
+		: cat(c), opt(o), rng{Mix(Mix(o.seed, uint64_t(o.level) * 1000003ull + AssemblerRecipe), uint64_t(attempt))}, lastAttempt(last)
+	{
+		noiseSeed = rng.Next();
+		for (const auto& k : opt.keys) keyLocks.push_back({k.type, {k.lock}});
+	}
+
+	bool Run(std::string& failure);
+	UdmfDoc out;
+	AssembleStats stats;
+	std::string details;
+
+private:
+	const Catalog& cat;
+	const AssembleOptions& opt;
+	Rng rng;
+	uint64_t noiseSeed = 0;
+	bool lastAttempt = false;
+	std::vector<KeyLocks> keyLocks;
+	std::vector<Placed> rooms;
+	std::vector<Joint> joints;
+	SegGrid grid;
+	std::deque<Prefab> closets; // exit closets made for connectors (stable addresses)
+	std::vector<int> lineRoom; // owner room of each output line, -1 for joints and decor
+	std::vector<std::string> zoneOf;
+	std::vector<char> frontier;
+	Vec2 start;
+	int startAngle = 90;
+	IdAllocator ids;
+
+	bool LevelOk(const Prefab& p) const { return opt.level >= p.minLevel && opt.level <= p.maxLevel; }
+	const Prefab* Pick(const std::vector<const Prefab*>& list)
+	{
+		double total = 0;
+		for (auto* p : list) total += p->weight;
+		double r = rng.Uniform() * total;
+		for (auto* p : list)
+			if ((r -= p->weight) <= 0) return p;
+		return list.empty() ? nullptr : list.back();
+	}
+	std::string PickZone()
+	{
+		if (opt.zones.empty()) return {};
+		double total = 0;
+		for (const auto& z : opt.zones) total += z.second;
+		double r = rng.Uniform() * total;
+		for (const auto& z : opt.zones)
+			if ((r -= z.second) <= 0) return z.first;
+		return opt.zones.back().first;
+	}
+	double Intensity(Vec2 q, int room) const
+	{
+		const double base = Noise(noiseSeed, q.x, q.y, opt.invasionCell) * 0.7 + Noise(noiseSeed ^ 0x5bd1e995, q.x, q.y, opt.invasionCell / 2) * 0.3;
+		double i = base + (opt.invasion - 0.5);
+		if (room >= 0 && frontier[size_t(room)]) i += 0.2;
+		return std::clamp(i, 0.0, 1.0);
+	}
+
+	bool TryCloset(int room, int conn, const std::string& zone);
+	bool TryCorridor(int room, int conn, const std::string& zone);
+	bool Collides(const Prefab& p, const Xform& xf) const;
+	int Place(const Prefab* p, const Xform& xf, const std::string& zone, int parent, int connA, int connB);
+	void Unplace(); // removes the last room (always a leaf) and its joint
+	void AddJointToGrid(int parent, int connA, const Connector& cb);
+	bool TryAttach(int room, int conn, const std::vector<const Prefab*>& candidates, const std::string& zone, int tries);
+	void BuildGeometry();
+	int SplitLine(int line, Vec2 p1, Vec2 p2, int& v1, int& v2);
+	void BuildJoint(const Joint& j);
+	int NewVertex(Vec2 p);
+	int NewSide(int sector, const std::string& mid, const std::string& top = "-", const std::string& bottom = "-");
+	void PlaceThings(const MapGeom& g, ProgressResult open);
+	void PlaceDecor(const MapGeom& g, const ProgressResult& open);
+	void PlaceOverlays(const MapGeom& g, const ProgressResult& open);
+	Block Thing(int type, Vec2 p, int angle, bool allSkills = true);
+	bool Verify(std::string& failure);
+	std::vector<Vec2> taken; // things placed, to keep them apart
+	std::vector<std::pair<Vec2, double>> decorTaken;
+	std::vector<std::vector<int>> roomSectors;
+	std::vector<int> keyRooms, lockJoints;
+	long why[5] = {0, 0, 0, 0, 0}; // attachment refusals: direction, length, headroom, overlap, joint gap
+	std::vector<std::array<int, 2>> jointLines; // the two door lines of each joint
+};
+
+// A hallway built for one free connector when no prefab fits there: straight,
+// in the exact direction of the connector, with the materials of the room it
+// leaves, a connector at its far end and, when it is long, one on each side.
+bool Builder::TryCorridor(int room, int conn, const std::string& zone)
+{
+	const Connector ca = rooms[size_t(room)].conns[size_t(conn)];
+	const double w = std::min(ca.len, 192.0);
+	if (w < 64 || ca.ceil - ca.floor < 72) return false;
+	const Block& src = rooms[size_t(room)].p->doc.sectors[size_t(ca.sector)];
+	const Vec2 dir = Mul(Sub(ca.b, ca.a), 1.0 / ca.len), mid = Mul(Add(ca.a, ca.b), 0.5);
+	const double lengths[] = {128, 192, 256, 320, 384};
+	std::vector<int> order = {0, 1, 2, 3, 4};
+	rng.Shuffle(order);
+	for (int li : order)
+	{
+		const double L = lengths[li];
+		const bool sides = L >= 192;
+		const double s = std::min(128.0, L - 32);
+		auto P = [&](double x, double y) { return Add(Add(mid, Mul(dir, x)), Mul(ca.n, y)); };
+		std::vector<Vec2> v = {P(-w / 2, Gap), P(-w / 2, Gap + L - s), P(-w / 2, Gap + L), P(w / 2, Gap + L), P(w / 2, Gap + L - s), P(w / 2, Gap)};
+		std::ostringstream t;
+		t.precision(12);
+		const Vec2 c = P(0, Gap + L / 2);
+		t << "namespace = \"zdoom\";\nthing { x = " << c.x << "; y = " << c.y << "; type = " << InfoThing << "; user_kind = \"hallway\"; }\n";
+		for (const auto& x : v) t << "vertex { x = " << x.x << "; y = " << x.y << "; }\n";
+		const char* conn1 = sides ? " user_conn = \"open\";" : "";
+		t << "linedef { v1 = 0; v2 = 1; sidefront = 0; blocking = true; }\n"
+		  << "linedef { v1 = 1; v2 = 2; sidefront = 1; blocking = true;" << conn1 << " }\n"
+		  << "linedef { v1 = 2; v2 = 3; sidefront = 2; blocking = true; user_conn = \"open\"; }\n"
+		  << "linedef { v1 = 3; v2 = 4; sidefront = 3; blocking = true;" << conn1 << " }\n"
+		  << "linedef { v1 = 4; v2 = 5; sidefront = 4; blocking = true; }\n"
+		  << "linedef { v1 = 5; v2 = 0; sidefront = 5; blocking = true; user_conn = \"open\"; }\n";
+		for (int i = 0; i < 6; ++i) t << "sidedef { sector = 0; texturemiddle = \"" << (ca.wall.empty() ? "-" : ca.wall) << "\"; }\n";
+		t << "sector { heightfloor = 0; heightceiling = " << std::min(ca.ceil - ca.floor, 160.0) << "; texturefloor = \"" << src.Str("texturefloor", "-")
+		  << "\"; textureceiling = \"" << src.Str("textureceiling", "-") << "\"; lightlevel = " << src.Int("lightlevel", 160) << "; }\n";
+		closets.push_back(MakePrefab("uzbloom", "HALLWAY", t.str(), PrefabEnv{opt.classify}));
+		const Prefab& H = closets.back();
+		int back = -1;
+		for (size_t k = 0; k < H.conns.size(); ++k)
+			if (H.conns[k].line == 5) back = int(k);
+		if (!H.usable || back < 0) continue;
+		Xform xf;
+		xf.dz = ca.floor;
+		if (Collides(H, xf)) continue;
+		const Vec2 c0 = Add(Sub(mid, Mul(dir, w / 2)), Mul(ca.n, Gap / 2)), c1 = Add(Add(mid, Mul(dir, w / 2)), Mul(ca.n, Gap / 2));
+		if (grid.Near(c0, c1, Gap / 2 - 0.5)) continue;
+		Place(&H, xf, zone, room, conn, back);
+		++stats.corridors;
+		return true;
+	}
+	return false;
+}
+
+// The exit closet, built for one free connector: a small room facing it
+// exactly, at any angle, with the exit switch on its far wall.
+bool Builder::TryCloset(int room, int conn, const std::string& zone)
+{
+	if (opt.exitWall.empty() || opt.exitSwitch.empty()) return false;
+	const Connector ca = rooms[size_t(room)].conns[size_t(conn)];
+	const double w = std::min(ca.len, 128.0), depth = 160;
+	if (w < 64) return false;
+	const Vec2 dir = Mul(Sub(ca.b, ca.a), 1.0 / ca.len), mid = Mul(Add(ca.a, ca.b), 0.5);
+	const Vec2 base = Add(mid, Mul(ca.n, Gap));
+	const Vec2 q = Sub(base, Mul(dir, w / 2)), p = Add(base, Mul(dir, w / 2));
+	const Vec2 v[4] = {q, Add(q, Mul(ca.n, depth)), Add(p, Mul(ca.n, depth)), p};
+	std::ostringstream t;
+	t.precision(12);
+	const Vec2 c = Add(base, Mul(ca.n, depth / 2));
+	t << "namespace = \"zdoom\";\nthing { x = " << c.x << "; y = " << c.y << "; type = " << InfoThing << "; user_kind = \"room\"; user_role = \"exit\"; }\n";
+	for (const auto& x : v) t << "vertex { x = " << x.x << "; y = " << x.y << "; }\n";
+	t << "linedef { v1 = 0; v2 = 1; sidefront = 0; blocking = true; }\n"
+	  << "linedef { v1 = 1; v2 = 2; sidefront = 1; blocking = true; special = 243; playeruse = true; }\n"
+	  << "linedef { v1 = 2; v2 = 3; sidefront = 2; blocking = true; }\n"
+	  << "linedef { v1 = 3; v2 = 0; sidefront = 3; blocking = true; user_conn = \"open\"; }\n";
+	for (int i = 0; i < 4; ++i) t << "sidedef { sector = 0; texturemiddle = \"" << (i == 1 ? opt.exitSwitch : opt.exitWall) << "\"; }\n";
+	t << "sector { heightfloor = 0; heightceiling = 128; texturefloor = \"" << (opt.exitFloor.empty() ? "-" : opt.exitFloor)
+	  << "\"; textureceiling = \"" << (opt.exitCeiling.empty() ? "-" : opt.exitCeiling) << "\"; lightlevel = 192; }\n";
+	closets.push_back(MakePrefab("uzbloom", "EXITROOM", t.str(), PrefabEnv{opt.classify}));
+	const Prefab& P = closets.back();
+	if (!P.usable || P.conns.size() != 1) return false;
+	Xform xf;
+	xf.dz = ca.floor;
+	if (std::min(ca.ceil, 128 + xf.dz) - ca.floor < 72 || Collides(P, xf)) return false;
+	const Vec2 c0 = Add(Sub(mid, Mul(dir, w / 2)), Mul(ca.n, Gap / 2)), c1 = Add(Add(mid, Mul(dir, w / 2)), Mul(ca.n, Gap / 2));
+	if (grid.Near(c0, c1, Gap / 2 - 0.5)) return false;
+	Place(&P, xf, zone, room, conn, 0);
+	return true;
+}
+
+bool Builder::Collides(const Prefab& p, const Xform& xf) const
+{
+	double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+	for (const auto& [a0, b0] : p.segments)
+	{
+		const Vec2 a = xf.Apply(a0), b = xf.Apply(b0);
+		if (grid.Near(a, b, Clear)) return true;
+		minX = std::min({minX, a.x, b.x});
+		maxX = std::max({maxX, a.x, b.x});
+		minY = std::min({minY, a.y, b.y});
+		maxY = std::max({maxY, a.y, b.y});
+	}
+	if (p.outline.empty()) return false;
+	const Vec2 q = xf.Apply(p.outline.front().first);
+	std::vector<std::pair<Vec2, Vec2>> mine;
+	for (const auto& r : rooms)
+	{
+		if (q.x >= r.minX && q.x <= r.maxX && q.y >= r.minY && q.y <= r.maxY && InsideOutline(r.outline, q)) return true;
+		if (r.maxX < minX || r.minX > maxX || r.maxY < minY || r.minY > maxY || r.outline.empty()) continue;
+		if (mine.empty())
+			for (const auto& [a, b] : p.outline) mine.push_back({xf.Apply(a), xf.Apply(b)});
+		if (InsideOutline(mine, r.outline.front().first)) return true;
+	}
+	return false;
+}
+
+int Builder::Place(const Prefab* p, const Xform& xf, const std::string& zone, int parent, int connA, int connB)
+{
+	Placed r;
+	r.p = p;
+	r.xf = xf;
+	r.zone = p->zone != "neutral" || zone.empty() ? p->zone : zone;
+	if (r.zone == "neutral" && !zone.empty()) r.zone = zone;
+	r.parent = parent;
+	r.depth = parent >= 0 ? rooms[size_t(parent)].depth + 1 : 0;
+	r.minX = r.minY = 1e18;
+	r.maxX = r.maxY = -1e18;
+	for (const auto& [a, b] : p->segments)
+	{
+		r.segs.push_back({xf.Apply(a), xf.Apply(b)});
+		grid.Add(r.segs.back().first, r.segs.back().second);
+		for (Vec2 q : {r.segs.back().first, r.segs.back().second})
+		{
+			r.minX = std::min(r.minX, q.x);
+			r.maxX = std::max(r.maxX, q.x);
+			r.minY = std::min(r.minY, q.y);
+			r.maxY = std::max(r.maxY, q.y);
+		}
+	}
+	for (const auto& [a, b] : p->outline) r.outline.push_back({xf.Apply(a), xf.Apply(b)});
+	for (Connector k : p->conns)
+	{
+		k.a = xf.Apply(k.a);
+		k.b = xf.Apply(k.b);
+		k.n = xf.Turn(k.n);
+		k.floor += xf.dz;
+		k.ceil += xf.dz;
+		r.conns.push_back(k);
+	}
+	r.used.assign(r.conns.size(), 0);
+	const int index = int(rooms.size());
+	if (parent >= 0)
+	{
+		AddJointToGrid(parent, connA, r.conns[size_t(connB)]);
+		rooms[size_t(parent)].used[size_t(connA)] = 1;
+		r.used[size_t(connB)] = 1;
+		Joint j;
+		j.a = parent;
+		j.ca = connA;
+		j.b = index;
+		j.cb = connB;
+		r.joint = int(joints.size());
+		joints.push_back(j);
+	}
+	rooms.push_back(std::move(r));
+	return index;
+}
+
+// the joint is taken too
+void Builder::AddJointToGrid(int parent, int connA, const Connector& cb)
+{
+	const Connector& ca = rooms[size_t(parent)].conns[size_t(connA)];
+	const double w = std::min(ca.len, cb.len);
+	const Vec2 dir = Mul(Sub(ca.b, ca.a), 1.0 / ca.len), mid = Mul(Add(ca.a, ca.b), 0.5);
+	const Vec2 a1 = Sub(mid, Mul(dir, w / 2)), a2 = Add(mid, Mul(dir, w / 2));
+	const Vec2 b1 = Add(a2, Mul(ca.n, Gap)), b2 = Add(a1, Mul(ca.n, Gap));
+	grid.Add(a2, b1);
+	grid.Add(a1, b2);
+	grid.Add(Mul(Add(a1, b2), 0.5), Mul(Add(a2, b1), 0.5));
+}
+
+void Builder::Unplace()
+{
+	const Placed& last = rooms.back();
+	if (last.parent >= 0)
+	{
+		const Joint& j = joints[size_t(last.joint)];
+		rooms[size_t(j.a)].used[size_t(j.ca)] = 0;
+		joints.pop_back();
+	}
+	rooms.pop_back();
+	grid.cells.clear();
+	for (const auto& r : rooms)
+		for (const auto& [a, b] : r.segs) grid.Add(a, b);
+	for (const auto& j : joints) AddJointToGrid(j.a, j.ca, rooms[size_t(j.b)].conns[size_t(j.cb)]);
+}
+
+bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& candidates, const std::string& zone, int tries)
+{
+	if (candidates.empty()) return false;
+	const Connector ca = rooms[size_t(room)].conns[size_t(conn)];
+	const Vec2 midA = Mul(Add(ca.a, ca.b), 0.5);
+	const Vec2 target = Add(midA, Mul(ca.n, Gap));
+	for (int t = 0; t < tries; ++t)
+	{
+		const Prefab* p = Pick(candidates);
+		std::vector<int> rots = {0, 1, 2, 3};
+		if (p->noRotate) rots = {0};
+		rng.Shuffle(rots);
+		std::vector<int> order(p->conns.size());
+		std::iota(order.begin(), order.end(), 0);
+		rng.Shuffle(order);
+		for (int r : rots)
+			for (int ci : order)
+			{
+				const Connector& cb = p->conns[size_t(ci)];
+				Xform xf;
+				xf.rot = r;
+				const Vec2 nb = xf.Turn(cb.n);
+				if (Dot(nb, ca.n) > -0.999999) { ++why[0]; continue; } // exactly opposite
+				if (std::min(ca.len, cb.len) < 64) { ++why[1]; continue; }
+				const Vec2 midB = xf.Turn(Mul(Add(cb.a, cb.b), 0.5));
+				xf.dx = target.x - midB.x;
+				xf.dy = target.y - midB.y;
+				xf.dz = ca.floor - cb.floor;
+				if (std::min(ca.ceil, cb.ceil + xf.dz) - ca.floor < 72) { ++why[2]; continue; }
+				if (Collides(*p, xf)) { ++why[3]; continue; }
+				{
+					// nothing else in the gap of the joint
+					const double w = std::min(ca.len, cb.len);
+					const Vec2 dir = Mul(Sub(ca.b, ca.a), 1.0 / ca.len);
+					const Vec2 c0 = Add(Sub(midA, Mul(dir, w / 2)), Mul(ca.n, Gap / 2)), c1 = Add(Add(midA, Mul(dir, w / 2)), Mul(ca.n, Gap / 2));
+					if (grid.Near(c0, c1, Gap / 2 - 0.5)) { ++why[4]; continue; }
+				}
+				Place(p, xf, zone, room, conn, ci);
+				return true;
+			}
+	}
+	return false;
+}
+
+int Builder::NewVertex(Vec2 p)
+{
+	Block v;
+	v.SetNum("x", p.x);
+	v.SetNum("y", p.y);
+	out.vertices.push_back(std::move(v));
+	return int(out.vertices.size() - 1);
+}
+
+int Builder::NewSide(int sector, const std::string& mid, const std::string& top, const std::string& bottom)
+{
+	Block s;
+	s.SetInt("sector", sector);
+	s.SetStr("texturetop", top);
+	s.SetStr("texturebottom", bottom);
+	s.SetStr("texturemiddle", mid);
+	out.sides.push_back(std::move(s));
+	return int(out.sides.size() - 1);
+}
+
+// Splits a line so that p1-p2 (in its direction) is a line of its own; the
+// line keeps that middle part and the rest become copies.
+int Builder::SplitLine(int line, Vec2 p1, Vec2 p2, int& v1, int& v2)
+{
+	Block& L = out.lines[size_t(line)];
+	const int a = L.Int("v1"), b = L.Int("v2");
+	const Vec2 A{out.vertices[size_t(a)].Num("x"), out.vertices[size_t(a)].Num("y")};
+	const Vec2 B{out.vertices[size_t(b)].Num("x"), out.vertices[size_t(b)].Num("y")};
+	v1 = Dist(A, p1) < 0.01 ? a : NewVertex(p1);
+	v2 = Dist(B, p2) < 0.01 ? b : NewVertex(p2);
+	auto copy = [&](int from, int to, double along) {
+		Block c = out.lines[size_t(line)];
+		c.SetInt("v1", from);
+		c.SetInt("v2", to);
+		Block s = out.sides[size_t(c.Int("sidefront"))];
+		// sidedef offsetx is an integer in UDMF
+		const double ox = s.Num("offsetx", 0) + along;
+		s.SetInt("offsetx", std::llround(std::fmod(ox, 4096.0)));
+		out.sides.push_back(std::move(s));
+		c.SetInt("sidefront", long(out.sides.size() - 1));
+		c.Erase("id");
+		c.Erase("moreids");
+		out.lines.push_back(std::move(c));
+		lineRoom.push_back(lineRoom[size_t(line)]);
+	};
+	if (v1 != a) copy(a, v1, 0);
+	if (v2 != b) copy(v2, b, Dist(A, p2));
+	Block& M = out.lines[size_t(line)];
+	M.SetInt("v1", v1);
+	M.SetInt("v2", v2);
+	if (v1 != a)
+	{
+		Block& s = out.sides[size_t(M.Int("sidefront"))];
+		s.SetInt("offsetx", std::llround(std::fmod(s.Num("offsetx", 0) + Dist(A, p1), 4096.0)));
+	}
+	return line;
+}
+
+void Builder::BuildJoint(const Joint& j)
+{
+	const Placed& A = rooms[size_t(j.a)];
+	const Placed& B = rooms[size_t(j.b)];
+	const Connector& ca = A.conns[size_t(j.ca)];
+	const Connector& cb = B.conns[size_t(j.cb)];
+	const double w = std::min(ca.len, cb.len);
+	const Vec2 dir = Mul(Sub(ca.b, ca.a), 1.0 / ca.len);
+	const Vec2 mid = Mul(Add(ca.a, ca.b), 0.5);
+	const Vec2 a1 = Sub(mid, Mul(dir, w / 2)), a2 = Add(mid, Mul(dir, w / 2));
+	const Vec2 b1 = Add(a2, Mul(ca.n, Gap)), b2 = Add(a1, Mul(ca.n, Gap));
+	const int la = int(A.inst.line) + ca.line, lb = int(B.inst.line) + cb.line;
+	int va1, va2, vb1, vb2;
+	SplitLine(la, a1, a2, va1, va2);
+	SplitLine(lb, b1, b2, vb1, vb2);
+
+	// the joint sector
+	const Block& SA = out.sectors[size_t(A.inst.sector) + size_t(ca.sector)];
+	const Block& SB = out.sectors[size_t(B.inst.sector) + size_t(cb.sector)];
+	const double floor = ca.floor;
+	const double ceil = std::min({ca.ceil, cb.ceil, floor + 128});
+	Block J;
+	J.SetNum("heightfloor", floor);
+	J.SetNum("heightceiling", j.door ? floor : ceil);
+	J.SetStr("texturefloor", SA.Str("texturefloor", "-"));
+	J.SetStr("textureceiling", SA.Str("textureceiling", "-"));
+	J.SetInt("lightlevel", (SA.Int("lightlevel", 160) + SB.Int("lightlevel", 160)) / 2);
+	out.sectors.push_back(std::move(J));
+	const int js = int(out.sectors.size() - 1);
+
+	const std::string wall = ca.wall != "-" ? ca.wall : cb.wall;
+	auto open = [&](int line, const std::string& roomWall) {
+		Block& L = out.lines[size_t(line)];
+		Block& F = out.sides[size_t(L.Int("sidefront"))];
+		const std::string face = j.door && !opt.door.empty() ? opt.door : roomWall;
+		F.SetStr("texturemiddle", "-");
+		F.SetStr("texturetop", face);
+		F.SetStr("texturebottom", roomWall);
+		if (j.door)
+		{
+			F.SetNum("offsetx", 0);
+			F.SetNum("offsety", 0);
+		}
+		L.SetInt("sideback", NewSide(js, "-", roomWall, roomWall));
+		Block& L2 = out.lines[size_t(line)];
+		L2.SetFlag("twosided", true);
+		L2.Erase("blocking");
+		L2.Erase("blockeverything");
+		L2.Erase("blockplayers");
+		if (j.door)
+		{
+			L2.SetInt("special", j.lock ? 13 : 12);
+			L2.SetInt("arg0", 0);
+			L2.SetInt("arg1", 16);
+			L2.SetInt("arg2", 150);
+			L2.SetInt("arg3", j.lock);
+			L2.SetFlag("playeruse", true);
+			L2.SetFlag("repeatspecial", true);
+			if (!j.lock) L2.SetFlag("monsteruse", true);
+		}
+		lineRoom[size_t(line)] = -1;
+	};
+	open(la, ca.wall != "-" ? ca.wall : wall);
+	open(lb, cb.wall != "-" ? cb.wall : wall);
+	jointLines.push_back({la, lb});
+	const std::string side = j.door ? (!j.track.empty() ? j.track : !opt.doorTrack.empty() ? opt.doorTrack : wall) : wall;
+	for (auto [from, to] : {std::pair{vb1, va2}, std::pair{va1, vb2}})
+	{
+		Block L;
+		L.SetInt("v1", from);
+		L.SetInt("v2", to);
+		L.SetInt("sidefront", NewSide(js, side));
+		L.SetFlag("blocking", true);
+		if (j.door) L.SetFlag("dontpegbottom", true);
+		out.lines.push_back(std::move(L));
+		lineRoom.push_back(-1);
+	}
+	++stats.joints;
+	if (j.door) ++stats.doors;
+	if (j.lock) ++stats.locks;
+}
+
+void Builder::BuildGeometry()
+{
+	// control sectors go in a row below the map, where they meet nothing
+	double minX = 1e18, minY = 1e18;
+	for (const auto& r : rooms)
+	{
+		minX = std::min(minX, r.minX);
+		minY = std::min(minY, r.minY);
+	}
+	double cursor = minX;
+	for (size_t r = 0; r < rooms.size(); ++r)
+	{
+		auto& R = rooms[r];
+		const bool keep = R.p->keepThings;
+		const auto& cls = opt.classify;
+		R.inst = Instance(*R.p, R.xf, ids, out, [&](const Block& t) {
+			const int c = cls ? cls(t.Int("type")) : Decoration;
+			if (c & (PlayerStart | Key)) return false;
+			if (c & (Monster | Pickup)) return keep;
+			return true;
+		});
+		lineRoom.resize(out.lines.size(), int(r));
+		if (!R.p->controlVertices.empty())
+		{
+			double bx0 = 1e18, by0 = 1e18, bx1 = -1e18, by1 = -1e18;
+			for (int v : R.p->controlVertices)
+			{
+				const Block& V = out.vertices[R.inst.vertex + size_t(v)];
+				bx0 = std::min(bx0, V.Num("x"));
+				bx1 = std::max(bx1, V.Num("x"));
+				by0 = std::min(by0, V.Num("y"));
+				by1 = std::max(by1, V.Num("y"));
+			}
+			// the whole block below the map: its top 1024 units under the lowest line
+			const double dx = cursor - bx0, dy = (minY - 1024) - by1;
+			for (int v : R.p->controlVertices)
+			{
+				Block& V = out.vertices[R.inst.vertex + size_t(v)];
+				V.SetNum("x", V.Num("x") + dx);
+				V.SetNum("y", V.Num("y") + dy);
+			}
+			cursor += (bx1 - bx0) + 128;
+			++stats.controlBlocks;
+			if (getenv("UZB_PREFAB_DEBUG"))
+				fprintf(stderr, "room %zu: %zu control vertices moved by %.1f %.1f (map min %.1f %.1f, block %.1f %.1f)\n", r,
+					R.p->controlVertices.size(), dx, dy, minX, minY, bx0, by0);
+		}
+		roomSectors.emplace_back();
+		for (size_t s = 0; s < R.inst.sectors; ++s) roomSectors.back().push_back(int(R.inst.sector + s));
+	}
+	if (getenv("UZB_PREFAB_DEBUG"))
+	{
+		for (size_t r = 0; r < rooms.size(); ++r)
+			fprintf(stderr, "room %zu %s rot %d at %.2f %.2f %.2f: lines %zu-%zu sectors %zu-%zu\n", r, rooms[r].p->id.c_str(), rooms[r].xf.rot,
+				rooms[r].xf.dx, rooms[r].xf.dy, rooms[r].xf.dz, rooms[r].inst.line, rooms[r].inst.line + rooms[r].inst.lines - 1, rooms[r].inst.sector,
+				rooms[r].inst.sector + rooms[r].inst.sectors - 1);
+		for (size_t k = 0; k < joints.size(); ++k)
+		{
+			const auto& j = joints[k];
+			const auto& a = rooms[size_t(j.a)].conns[size_t(j.ca)];
+			const auto& b = rooms[size_t(j.b)].conns[size_t(j.cb)];
+			fprintf(stderr, "joint %zu: room %d line %d (%.2f,%.2f)-(%.2f,%.2f) len %.2f -> room %d line %d (%.2f,%.2f)-(%.2f,%.2f) len %.2f\n", k, j.a,
+				a.line, a.a.x, a.a.y, a.b.x, a.b.y, a.len, j.b, b.line, b.a.x, b.a.y, b.b.x, b.b.y, b.len);
+		}
+	}
+	for (const auto& j : joints) BuildJoint(j);
+}
+
+Block Builder::Thing(int type, Vec2 p, int angle, bool allSkills)
+{
+	Block t;
+	t.SetNum("x", p.x);
+	t.SetNum("y", p.y);
+	t.SetInt("angle", ((angle % 360) + 360) % 360);
+	t.SetInt("type", type);
+	for (int s = 1; s <= 5; ++s) t.SetFlag("skill" + std::to_string(s), allSkills || s >= 3);
+	t.SetFlag("single", true);
+	t.SetFlag("coop", true);
+	taken.push_back(p);
+	return t;
+}
+
+void Builder::PlaceThings(const MapGeom& g, ProgressResult open)
+{
+	auto usable = [&](int s) {
+		if (s < 0 || !open.reached[size_t(s)]) return false;
+		if (g.sectors[size_t(s)].hazard) return false;
+		return g.sectors[size_t(s)].ceil - g.sectors[size_t(s)].floor >= 64;
+	};
+	auto free = [&](Vec2 q, double d) {
+		for (Vec2 t : taken)
+			if (Dist(t, q) < d) return false;
+		return true;
+	};
+	auto randomPoint = [&](int room, double clear, Vec2& outP, double spacing = 48) {
+		std::vector<int> list;
+		double total = 0;
+		for (int s : roomSectors[size_t(room)])
+			if (usable(s))
+			{
+				list.push_back(s);
+				total += g.sectors[size_t(s)].area;
+			}
+		if (list.empty() || total <= 0) return false;
+		for (int tries = 0; tries < 48; ++tries)
+		{
+			double r = rng.Uniform() * total;
+			int s = list.back();
+			for (int c : list)
+				if ((r -= g.sectors[size_t(c)].area) <= 0)
+				{
+					s = c;
+					break;
+				}
+			const auto& S = g.sectors[size_t(s)];
+			const Vec2 q{S.minX + rng.Uniform() * (S.maxX - S.minX), S.minY + rng.Uniform() * (S.maxY - S.minY)};
+			if (g.SectorAt(q.x, q.y) != s || g.Clearance(q.x, q.y) < clear || !free(q, spacing)) continue;
+			outP = q;
+			return true;
+		}
+		return false;
+	};
+	auto spots = [&](int room, const char* kind) {
+		std::vector<std::pair<Vec2, Spot>> v;
+		for (const auto& s : rooms[size_t(room)].p->spots)
+			if (s.kind == kind) v.push_back({rooms[size_t(room)].xf.Apply(s.p), s});
+		return v;
+	};
+	auto pickType = [&](const std::vector<WeightedType>& pool) {
+		double total = 0;
+		for (const auto& w : pool)
+			if (w.minLevel <= opt.level) total += w.weight;
+		double r = rng.Uniform() * total;
+		for (const auto& w : pool)
+			if (w.minLevel <= opt.level && (r -= w.weight) <= 0) return w.type;
+		return 0;
+	};
+
+	// keys: each one where the player gets with the keys before it
+	const auto openReached = open.reached;
+	for (size_t k = 0; k < keyRooms.size(); ++k)
+	{
+		std::set<int> held;
+		for (size_t m = 0; m < k; ++m) held.insert(opt.keys[m].type);
+		open.reached = Explore(g, start, keyLocks, false, held).reached;
+		const int room = keyRooms[k];
+		Vec2 q;
+		auto list = spots(room, "key");
+		bool ok = false;
+		for (const auto& [p, s] : list)
+			if (usable(g.SectorAt(p.x, p.y)) && free(p, 32) && g.Clearance(p.x, p.y) >= 16)
+			{
+				q = p;
+				ok = true;
+				break;
+			}
+		if (!ok) ok = randomPoint(room, 20, q);
+		if (!ok)
+		{
+			// any reachable sector of the region before the lock, with less room
+			for (int r2 = room; r2 >= 0 && !ok; r2 = rooms[size_t(r2)].parent) ok = randomPoint(r2, 20, q) || randomPoint(r2, 16, q, 20);
+		}
+		if (ok)
+		{
+			out.things.push_back(Thing(opt.keys[k].type, q, 0));
+			++stats.keys;
+		}
+		else
+		{
+			// no place for the key: the door is not locked, the map stays completable
+			for (int line : jointLines[size_t(lockJoints[k])])
+			{
+				Block& L = out.lines[size_t(line)];
+				L.SetInt("special", 12);
+				L.SetInt("arg3", 0);
+				L.SetFlag("monsteruse", true);
+			}
+			--stats.locks;
+			++stats.unlocked;
+		}
+	}
+	open.reached = openReached;
+	// monsters and items
+	const double levelFactor = 0.7 + 0.1 * opt.level;
+	for (size_t r = 1; r < rooms.size(); ++r)
+	{
+		if (rooms[r].p->keepThings) continue;
+		double area = 0;
+		for (int s : roomSectors[r])
+			if (usable(s)) area += g.sectors[size_t(s)].area;
+		const double big = area / 65536.0;
+		int monsters = opt.monsters.empty() ? 0 : std::clamp(int(std::lround(big * 1.2 * opt.monsterDensity * levelFactor)), 0, 14);
+		int items = opt.items.empty() ? 0 : std::clamp(int(std::lround(big * 0.6 * opt.itemDensity + 0.4)), 0, 8);
+		for (const auto& [p, s] : spots(int(r), "monster"))
+			for (int c = 0; c < s.count && monsters > 0; ++c)
+			{
+				const Vec2 q{p.x + (c % 3) * 40.0 - 40 * (c > 0), p.y + (c / 3) * 40.0};
+				if (!usable(g.SectorAt(q.x, q.y)) || !free(q, 32) || g.Clearance(q.x, q.y) < 16) continue;
+				const int type = pickType(opt.monsters);
+				if (!type) break;
+				out.things.push_back(Thing(type, q, s.angle, !rng.Chance(0.35)));
+				--monsters;
+				++stats.monsters;
+			}
+		for (; monsters > 0; --monsters)
+		{
+			Vec2 q;
+			if (!randomPoint(int(r), 24, q) || Dist(q, start) < 256) continue;
+			const int type = pickType(opt.monsters);
+			if (!type) break;
+			out.things.push_back(Thing(type, q, rng.Below(8) * 45, !rng.Chance(0.35)));
+			++stats.monsters;
+		}
+		for (const auto& [p, s] : spots(int(r), "item"))
+			if (items > 0 && usable(g.SectorAt(p.x, p.y)) && free(p, 24) && g.Clearance(p.x, p.y) >= 16)
+			{
+				if (const int type = pickType(opt.items))
+				{
+					out.things.push_back(Thing(type, p, s.angle));
+					--items;
+					++stats.items;
+				}
+			}
+		for (; items > 0; --items)
+		{
+			Vec2 q;
+			if (!randomPoint(int(r), 16, q)) continue;
+			if (const int type = pickType(opt.items))
+			{
+				out.things.push_back(Thing(type, q, 0));
+				++stats.items;
+			}
+		}
+	}
+}
+
+void Builder::PlaceDecor(const MapGeom& g, const ProgressResult& open)
+{
+	std::vector<const Prefab*> decor;
+	for (const auto& p : cat.prefabs)
+		if (p.usable && p.IsDecor() && LevelOk(p)) decor.push_back(&p);
+	if (decor.empty() || opt.decorDensity <= 0) return;
+	auto clearOfDecor = [&](Vec2 q, double r) {
+		for (const auto& [c, cr] : decorTaken)
+			if (Dist(c, q) < r + cr + 8) return false;
+		for (Vec2 t : taken)
+			if (Dist(t, q) < r + 24) return false;
+		return Dist(q, start) > r + 64;
+	};
+	std::vector<Vec2> openings;
+	for (const auto& j : joints)
+	{
+		const auto& k = rooms[size_t(j.a)].conns[size_t(j.ca)];
+		openings.push_back(Mul(Add(k.a, k.b), 0.5));
+	}
+	for (size_t r = 0; r < rooms.size(); ++r)
+	{
+		const Placed& R = rooms[r];
+		struct WSlot
+		{
+			Vec2 p;
+			int angle;
+			std::string place;
+			double size;
+		};
+		std::vector<WSlot> slots;
+		for (const auto& s : R.p->slots)
+			slots.push_back({R.xf.Apply(s.p), s.angle + 90 * R.xf.rot, s.place, s.size});
+		if (slots.empty() && opt.autoSlots && !R.exitRoom)
+		{
+			double area = 0;
+			std::vector<int> list;
+			for (int s : roomSectors[r])
+				if (open.reached[size_t(s)] && !g.sectors[size_t(s)].hazard && g.sectors[size_t(s)].ceil - g.sectors[size_t(s)].floor >= 96)
+				{
+					area += g.sectors[size_t(s)].area;
+					list.push_back(s);
+				}
+			const int want = list.empty() ? 0 : std::min(4, int(area / 131072));
+			for (int n = 0, tries = 0; n < want && tries < 40; ++tries)
+			{
+				const int s = list[size_t(rng.Below(int(list.size())))];
+				const auto& S = g.sectors[size_t(s)];
+				const Vec2 q{S.minX + rng.Uniform() * (S.maxX - S.minX), S.minY + rng.Uniform() * (S.maxY - S.minY)};
+				if (g.SectorAt(q.x, q.y) != s) continue;
+				const double c = g.Clearance(q.x, q.y);
+				if (c < 72) continue;
+				bool nearOpening = false;
+				for (Vec2 o : openings) nearOpening = nearOpening || Dist(o, q) < 160;
+				if (nearOpening) continue;
+				slots.push_back({q, rng.Below(4) * 90, "floor", c - 24});
+				++n;
+			}
+		}
+		for (const auto& s : slots)
+		{
+			if (!rng.Chance(opt.decorDensity)) continue;
+			const double I = Intensity(s.p, int(r));
+			std::vector<const Prefab*> list;
+			std::vector<double> weights;
+			for (auto* d : decor)
+			{
+				const bool targets = std::find(d->targets.begin(), d->targets.end(), "any") != d->targets.end() ||
+					std::find(d->targets.begin(), d->targets.end(), R.zone) != d->targets.end();
+				if (!targets || d->size > s.size) continue;
+				if (s.place != "floor" && d->geometry) continue;
+				const bool invading = d->zone != "neutral" && d->zone != R.zone;
+				list.push_back(d);
+				weights.push_back(d->weight * (invading ? 0.25 + 1.5 * I : 1.25 - I));
+			}
+			if (list.empty()) continue;
+			double total = std::accumulate(weights.begin(), weights.end(), 0.0), pick = rng.Uniform() * total;
+			size_t i = 0;
+			while (i + 1 < list.size() && (pick -= weights[i]) > 0) ++i;
+			const Prefab* d = list[i];
+			if (!clearOfDecor(s.p, d->size)) continue;
+			Xform xf;
+			xf.rot = d->noRotate ? 0 : s.place == "floor" ? rng.Below(4) : ((s.angle % 360 + 360) % 360 + 45) / 90 % 4;
+			const Vec2 a = xf.Turn(d->anchor);
+			xf.dx = s.p.x - a.x;
+			xf.dy = s.p.y - a.y;
+			const int host = g.SectorAt(s.p.x, s.p.y);
+			if (host < 0) continue;
+			if (d->geometry)
+			{
+				// an island inside the host sector, clear of every line
+				xf.dz = g.sectors[size_t(host)].floor;
+				bool ok = true;
+				std::vector<int> near;
+				for (const auto& [a0, b0] : d->segments)
+				{
+					const Vec2 p0 = xf.Apply(a0), p1 = xf.Apply(b0);
+					if (g.SectorAt(p0.x, p0.y) != host) ok = false;
+					g.LinesNear(std::min(p0.x, p1.x) - 16, std::min(p0.y, p1.y) - 16, std::max(p0.x, p1.x) + 16, std::max(p0.y, p1.y) + 16, near);
+					for (int li : near)
+					{
+						const auto& L = g.lines[size_t(li)];
+						if (SegmentDistance(p0, p1, g.verts[size_t(L.v1)], g.verts[size_t(L.v2)]) < 16) ok = false;
+					}
+					if (!ok) break;
+				}
+				if (!ok) continue;
+				const InstanceInfo inst = Instance(*d, xf, ids, out);
+				lineRoom.resize(out.lines.size(), -1);
+				const Block& H = out.sectors[size_t(host)];
+				for (size_t s2 = inst.sector; s2 < inst.sector + inst.sectors; ++s2)
+				{
+					out.sectors[s2].SetNum("heightceiling", H.Num("heightceiling"));
+					out.sectors[s2].SetStr("textureceiling", H.Str("textureceiling", "-"));
+				}
+				for (size_t l = inst.line; l < inst.line + inst.lines; ++l)
+				{
+					if (out.lines[l].Has("sideback")) continue;
+					Block& F = out.sides[size_t(out.lines[l].Int("sidefront"))];
+					const std::string tex = F.Str("texturemiddle", "-");
+					F.SetStr("texturemiddle", "-");
+					const int back = NewSide(host, "-", tex, tex);
+					out.lines[l].SetInt("sideback", back);
+					out.lines[l].SetFlag("twosided", true);
+					out.lines[l].Erase("blocking");
+				}
+				++stats.decorIslands;
+			}
+			else
+			{
+				Instance(*d, xf, ids, out);
+				lineRoom.resize(out.lines.size(), -1);
+				++stats.decorActors;
+			}
+			decorTaken.push_back({s.p, d->size});
+		}
+	}
+}
+
+void Builder::PlaceOverlays(const MapGeom& g, const ProgressResult& open)
+{
+	if (opt.overlays.empty() || opt.overlayDensity <= 0) return;
+	SegGrid made;
+	const size_t lineCount = out.lines.size();
+	std::vector<int> near;
+	for (size_t li = 0; li < lineCount && stats.overlays < opt.overlayMax; ++li)
+	{
+		const int room = li < lineRoom.size() ? lineRoom[li] : -1;
+		if (room < 0) continue;
+		const Block& L = out.lines[li];
+		if (L.Has("sideback") || L.Int("special")) continue;
+		auto it = opt.overlays.find(rooms[size_t(room)].zone);
+		if (it == opt.overlays.end() || it->second.empty()) continue;
+		const Block& F = out.sides[size_t(L.Int("sidefront"))];
+		const int sector = F.Int("sector");
+		if (sector < 0 || size_t(sector) >= g.sectors.size() || !open.reached[size_t(sector)]) continue;
+		if (g.sectors[size_t(sector)].ceil - g.sectors[size_t(sector)].floor < 64 || F.Str("texturemiddle", "-") == "-") continue;
+		const Vec2 a = g.verts[size_t(L.Int("v1"))], b = g.verts[size_t(L.Int("v2"))];
+		const double len = Dist(a, b);
+		if (len < 48) continue;
+		const Vec2 mid = Mul(Add(a, b), 0.5);
+		if (!rng.Chance(std::clamp(opt.overlayDensity * (0.3 + 1.4 * Intensity(mid, room)), 0.0, 1.0))) continue;
+		const Vec2 d = Mul(Sub(b, a), 1.0 / len), inward{d.y, -d.x};
+		const Vec2 p1 = Add(Add(a, Mul(d, 2)), inward), p2 = Add(Sub(b, Mul(d, 2)), inward);
+		bool ok = !made.Near(p1, p2, 0.5);
+		g.LinesNear(std::min(p1.x, p2.x) - 4, std::min(p1.y, p2.y) - 4, std::max(p1.x, p2.x) + 4, std::max(p1.y, p2.y) + 4, near);
+		for (int k : near)
+		{
+			if (!ok) break;
+			const auto& K = g.lines[size_t(k)];
+			if (size_t(k) == li) continue;
+			if (SegmentDistance(p1, p2, g.verts[size_t(K.v1)], g.verts[size_t(K.v2)]) < 0.5) ok = false;
+		}
+		if (!ok) continue;
+		const std::string& tex = it->second[size_t(rng.Below(int(it->second.size())))];
+		Block O;
+		O.SetInt("v1", NewVertex(p1));
+		O.SetInt("v2", NewVertex(p2));
+		const int front = NewSide(sector, tex);
+		out.sides[size_t(front)].SetNum("offsetx", 16.0 * rng.Below(16));
+		O.SetInt("sidefront", front);
+		O.SetInt("sideback", NewSide(sector, "-"));
+		O.SetFlag("twosided", true);
+		out.lines.push_back(std::move(O));
+		made.Add(p1, p2);
+		++stats.overlays;
+	}
+}
+
+bool Builder::Verify(std::string& failure)
+{
+	for (const auto& l : out.lines)
+	{
+		const auto bad = [&](const char* key, size_t limit) { return l.Has(key) && (l.Int(key) < 0 || size_t(l.Int(key)) >= limit); };
+		if (bad("v1", out.vertices.size()) || bad("v2", out.vertices.size()) || bad("sidefront", out.sides.size()) || bad("sideback", out.sides.size()))
+		{
+			failure = "geometry: a line refers to a missing vertex or side";
+			return false;
+		}
+	}
+	for (const auto& s : out.sides)
+		if (s.Int("sector") < 0 || size_t(s.Int("sector")) >= out.sectors.size())
+		{
+			failure = "geometry: a side refers to a missing sector";
+			return false;
+		}
+	const MapGeom g(out);
+	const auto crossings = g.Crossings(4);
+	if (!crossings.empty())
+	{
+		failure = "geometry: lines " + std::to_string(crossings[0].first) + " and " + std::to_string(crossings[0].second) + " cross";
+		return false;
+	}
+	const auto r = Explore(g, start, keyLocks);
+	if (r.startSector < 0)
+	{
+		failure = "progression: the player start is outside the map";
+		return false;
+	}
+	if (getenv("UZB_PREFAB_DEBUG"))
+	{
+		fprintf(stderr, "verify: start (%.1f %.1f) in sector %d; reached:", start.x, start.y, r.startSector);
+		for (size_t s = 0; s < r.reached.size(); ++s)
+			if (r.reached[s]) fprintf(stderr, " %zu", s);
+		fprintf(stderr, "\n");
+		for (size_t i = 0; i < roomSectors.size(); ++i)
+		{
+			int n = 0;
+			for (int s : roomSectors[i]) n += r.reached[size_t(s)];
+			fprintf(stderr, "verify: room %zu reached %d of %zu sectors\n", i, n, roomSectors[i].size());
+		}
+		for (size_t k = 0; k < jointLines.size(); ++k)
+		{
+			const auto& A = out.lines[size_t(jointLines[k][0])];
+			const int js = out.sides[size_t(A.Int("sideback"))].Int("sector");
+			fprintf(stderr, "verify: joint %zu sector %d reached %d special %d lock %d\n", k, js, r.reached[size_t(js)], A.Int("special"), A.Int("arg3"));
+		}
+	}
+	if (!r.exit)
+	{
+		failure = "progression: the exit is not reachable (keys " + std::to_string(r.keys.size()) + "/" + std::to_string(stats.keys) + ")";
+		return false;
+	}
+	if (int(r.keys.size()) < stats.keys)
+	{
+		failure = "progression: a key is not reachable";
+		return false;
+	}
+	int reached = 0;
+	for (size_t i = 0; i < roomSectors.size(); ++i)
+		for (int s : roomSectors[i])
+			if (r.reached[size_t(s)])
+			{
+				++reached;
+				break;
+			}
+	std::ostringstream d;
+	d << "verified: geometry valid (no crossing lines); progression proven (start to exit with " << r.keys.size() << " keys, " << reached << "/"
+	  << rooms.size() << " rooms reached, " << r.steps << " steps)";
+	details = d.str();
+	return true;
+}
+
+bool Builder::Run(std::string& failure)
+{
+	std::vector<const Prefab*> roomsList, links, exits, starts;
+	for (const auto& p : cat.prefabs)
+	{
+		if (!p.usable || !LevelOk(p)) continue;
+		if (p.IsRoom())
+		{
+			if (p.hasExit) exits.push_back(&p);
+			else
+			{
+				if (p.role != "exit") roomsList.push_back(&p);
+				if (p.role == "start" && p.startable) starts.push_back(&p);
+			}
+		}
+		else if (p.IsLink() && !p.hasExit)
+			links.push_back(&p);
+	}
+	if (roomsList.empty())
+	{
+		failure = "the catalog has no usable room";
+		return false;
+	}
+	// the start room
+	std::string zone = PickZone();
+	{
+		std::vector<const Prefab*> list = starts;
+		if (list.empty())
+			for (auto* p : roomsList)
+				if (p->role != "exit" && p->startable && (zone.empty() || p->zone == zone || p->zone == "neutral")) list.push_back(p);
+		if (list.empty())
+			for (auto* p : roomsList)
+				if (p->startable) list.push_back(p);
+		if (list.empty())
+		{
+			failure = "no room of the catalog has a place for the player start";
+			return false;
+		}
+		// a start with room to grow: two connectors on the axes when there are such rooms
+		std::vector<const Prefab*> open2;
+		for (auto* p : list)
+			if (p->AxisConnectors() >= 2) open2.push_back(p);
+		const Prefab* p = Pick(open2.empty() ? list : open2);
+		Xform xf;
+		xf.rot = p->noRotate ? 0 : rng.Below(4);
+		Place(p, xf, zone.empty() ? p->zone : zone, -1, -1, -1);
+	}
+	int target = opt.roomsMin > 0 ? opt.roomsMin + rng.Below(std::max(1, opt.roomsMax - opt.roomsMin + 1)) : 4 + opt.level + rng.Below(4);
+	int roomCount = 1, stall = 0;
+	while (roomCount < target && stall < 60)
+	{
+		std::vector<std::pair<int, int>> open;
+		for (size_t r = 0; r < rooms.size(); ++r)
+			for (size_t c = 0; c < rooms[r].conns.size(); ++c)
+				if (!rooms[r].used[c]) open.push_back({int(r), int(c)});
+		if (open.empty()) break;
+		std::pair<int, int> pick = open[size_t(rng.Below(int(open.size())))];
+		if (rng.Chance(0.6))
+		{
+			// grow from the newest rooms: a main path with branches
+			std::vector<std::pair<int, int>> recent;
+			for (const auto& o : open)
+				if (o.first >= int(rooms.size()) - 3) recent.push_back(o);
+			if (!recent.empty()) pick = recent[size_t(rng.Below(int(recent.size())))];
+		}
+		const Placed& A = rooms[size_t(pick.first)];
+		std::string z = A.zone;
+		if (!opt.zones.empty() && A.p->IsRoom() && !rng.Chance(opt.zoneCluster)) z = PickZone();
+		const bool wantLink = A.p->IsRoom() && !links.empty() && rng.Chance(opt.hallways);
+		// with few free connectors left, a dead end would stop the level: only
+		// pieces that open the way further
+		const bool needBranch = open.size() <= 2;
+		auto filter = [&](const std::vector<const Prefab*>& src, bool anyZone) {
+			std::vector<const Prefab*> v, branching;
+			for (auto* p : src)
+				if (anyZone || z.empty() || p->zone == z || p->zone == "neutral")
+				{
+					v.push_back(p);
+					if (p->AxisConnectors() >= 2) branching.push_back(p);
+				}
+			return needBranch && !branching.empty() ? branching : v;
+		};
+		bool ok = false;
+		for (int pass = 0; pass < 4 && !ok; ++pass)
+		{
+			const bool links_ = (pass % 2 == 0) == wantLink;
+			const auto& src = links_ ? links : roomsList;
+			ok = TryAttach(pick.first, pick.second, filter(src, pass >= 2), z, 8);
+		}
+		// no prefab fits: a hallway made for this connector (at most two in a row)
+		if (!ok && opt.corridors)
+		{
+			int chain = 0; // generated hallways in a row up to here
+			for (int x = pick.first; x >= 0 && rooms[size_t(x)].p->source == "uzbloom"; x = rooms[size_t(x)].parent) ++chain;
+			if (chain < 2) ok = TryCorridor(pick.first, pick.second, z);
+		}
+		if (ok)
+		{
+			if (rooms.back().p->IsRoom()) ++roomCount;
+			stall = 0;
+		}
+		else
+		{
+			rooms[size_t(pick.first)].used[size_t(pick.second)] = 2;
+			++stall;
+		}
+	}
+	if (getenv("UZB_PREFAB_DEBUG"))
+		fprintf(stderr, "growth: %d rooms of %d; refusals direction %ld length %ld headroom %ld overlap %ld gap %ld\n", roomCount, target, why[0], why[1], why[2],
+			why[3], why[4]);
+	// the exit, as far as possible from the start; when every free connector
+	// is blocked, the last rooms are taken away until the exit fits
+	{
+		bool placed = false;
+		for (int backtrack = 0; !placed; ++backtrack)
+		{
+			std::vector<std::pair<int, int>> open;
+			for (size_t r = 0; r < rooms.size(); ++r)
+				for (size_t c = 0; c < rooms[r].conns.size(); ++c)
+					if (rooms[r].used[c] != 1) open.push_back({int(r), int(c)});
+			std::stable_sort(open.begin(), open.end(), [&](const auto& a, const auto& b) { return rooms[size_t(a.first)].depth > rooms[size_t(b.first)].depth; });
+			for (size_t i = 0; i < open.size() && !placed; ++i)
+			{
+				const std::string& z = rooms[size_t(open[i].first)].zone;
+				if (!exits.empty()) placed = TryAttach(open[i].first, open[i].second, exits, z, 6);
+				if (!placed)
+				{
+					placed = TryCloset(open[i].first, open[i].second, z);
+					if (placed) stats.exitCloset = true;
+				}
+			}
+			if (placed) break;
+			if (rooms.size() <= 1 || backtrack >= 8)
+			{
+				failure = "no room for the exit";
+				return false;
+			}
+			Unplace();
+			++stats.backtracks;
+		}
+		rooms.back().exitRoom = true;
+	}
+
+	// a map with too few rooms is a poor map: another attempt
+	{
+		int count = 0;
+		for (const auto& r : rooms) count += r.p->IsRoom();
+		const int least = std::max(3, target / 2);
+		if (count < least && !lastAttempt) // the last attempt takes a small map rather than none
+		{
+			failure = "too few rooms (" + std::to_string(count) + " of " + std::to_string(target) + ")";
+			return false;
+		}
+	}
+
+	// zones and their frontiers
+	frontier.assign(rooms.size(), 0);
+	for (const auto& j : joints)
+		if (rooms[size_t(j.a)].zone != rooms[size_t(j.b)].zone) frontier[size_t(j.a)] = frontier[size_t(j.b)] = 1;
+	for (const auto& r : rooms)
+	{
+		if (r.p->IsRoom()) ++stats.rooms;
+		else ++stats.links;
+		++stats.zones[r.zone];
+	}
+
+	// doors, locks and keys
+	for (auto& j : joints)
+		j.door = (rooms[size_t(j.a)].conns[size_t(j.ca)].door || rooms[size_t(j.b)].conns[size_t(j.cb)].door || rng.Chance(opt.doors)) &&
+			(!opt.door.empty() || rooms[size_t(j.a)].conns[size_t(j.ca)].door || rooms[size_t(j.b)].conns[size_t(j.cb)].door);
+	std::vector<int> path; // joints from the start to the exit
+	for (int r = int(rooms.size()) - 1; rooms[size_t(r)].parent >= 0; r = rooms[size_t(r)].parent) path.push_back(rooms[size_t(r)].joint);
+	std::reverse(path.begin(), path.end());
+	const int nKeys = std::min({opt.maxKeys, int(opt.keys.size()), int(path.size()) - 1, 1 + (opt.level - 1) / 2});
+	std::vector<int> lockAt;
+	for (int k = 0; k < nKeys; ++k)
+	{
+		int at = std::max(1, int(path.size()) * (k + 1) / (nKeys + 1));
+		if (!lockAt.empty() && at <= lockAt.back()) at = lockAt.back() + 1;
+		if (at >= int(path.size())) break;
+		lockAt.push_back(at);
+	}
+	for (size_t k = 0; k < lockAt.size(); ++k)
+	{
+		Joint& j = joints[size_t(path[size_t(lockAt[k])])];
+		lockJoints.push_back(path[size_t(lockAt[k])]);
+		j.door = true;
+		j.lock = opt.keys[k].lock;
+		j.track = opt.keys[k].track;
+		// the key: in the region reached with the keys before it
+		std::set<int> blocked;
+		for (size_t m = k; m < lockAt.size(); ++m) blocked.insert(path[size_t(lockAt[m])]);
+		std::vector<int> region, previous;
+		for (size_t r = 0; r < rooms.size(); ++r)
+		{
+			bool ok = true, before = true;
+			for (int x = int(r); rooms[size_t(x)].parent >= 0; x = rooms[size_t(x)].parent)
+			{
+				if (blocked.count(rooms[size_t(x)].joint)) ok = false;
+				if (k > 0 && rooms[size_t(x)].joint == path[size_t(lockAt[k - 1])]) before = false;
+			}
+			if (!ok) continue;
+			region.push_back(int(r));
+			if (k > 0 && before) previous.push_back(int(r));
+		}
+		std::vector<int> fresh;
+		for (int r : region)
+			if (std::find(previous.begin(), previous.end(), r) == previous.end() && rooms[size_t(r)].p->IsRoom()) fresh.push_back(r);
+		if (fresh.empty()) fresh = region;
+		std::stable_sort(fresh.begin(), fresh.end(), [&](int a, int b) { return rooms[size_t(a)].depth > rooms[size_t(b)].depth; });
+		const int choice = fresh[size_t(rng.Below(std::min(3, int(fresh.size()))))];
+		keyRooms.push_back(choice);
+	}
+
+	// geometry
+	BuildGeometry();
+	stats.lines = int(out.lines.size());
+	stats.sectors = int(out.sectors.size());
+
+	// the player start
+	{
+		const Placed& S = rooms[0];
+		bool found = false;
+		for (const auto& s : S.p->spots)
+			if (s.kind == "start")
+			{
+				start = S.xf.Apply(s.p);
+				startAngle = s.angle + 90 * S.xf.rot;
+				found = true;
+				break;
+			}
+		const MapGeom g0(out);
+		if (!found)
+		{
+			// in the sector in front of a used connector of the start room
+			size_t ci = 0;
+			for (size_t c = 0; c < S.used.size(); ++c)
+				if (S.used[c] == 1)
+				{
+					ci = c;
+					break;
+				}
+			const Connector& k = S.conns[ci];
+			const int s = int(S.inst.sector) + k.sector;
+			// the biggest sector of the room that leads to it and back, without
+			// keys, with room for the player
+			const auto from = ExploreFrom(g0, s, {});
+			std::vector<int> list;
+			for (int x : roomSectors[0])
+				if (from.reached[size_t(x)]) list.push_back(x);
+			std::stable_sort(list.begin(), list.end(), [&](int a, int b) { return g0.sectors[size_t(a)].area > g0.sectors[size_t(b)].area; });
+			Vec2 q;
+			bool placed = false;
+			int tried = 0;
+			for (int x : list)
+			{
+				if (g0.sectors[size_t(x)].ceil - g0.sectors[size_t(x)].floor < 56 || g0.sectors[size_t(x)].hazard) continue;
+				if (!(g0.InteriorPoint(x, 24, q) || g0.InteriorPoint(x, 17, q))) continue;
+				if (x != s && (++tried > 8 || !ExploreFrom(g0, x, {}).reached[size_t(s)])) continue;
+				start = q;
+				placed = true;
+				break;
+			}
+			if (!placed) start = S.xf.Apply(S.p->startPoint);
+			// away from the things the room brings (bushes, furniture...): the
+			// nearest free point of the same sector
+			auto crowded = [&](Vec2 p) {
+				for (const auto& t : out.things)
+					if (Dist({t.Num("x"), t.Num("y")}, p) < 48) return true;
+				return false;
+			};
+			if (crowded(start))
+			{
+				const int ss = g0.SectorAt(start.x, start.y);
+				Vec2 best = start;
+				double bestD = 1e18;
+				if (ss >= 0)
+				{
+					const auto& SS = g0.sectors[size_t(ss)];
+					for (double y = SS.minY + 8; y < SS.maxY; y += 16)
+						for (double x = SS.minX + 8; x < SS.maxX; x += 16)
+						{
+							const double d = Dist({x, y}, start);
+							if (d >= bestD || g0.SectorAt(x, y) != ss || g0.Clearance(x, y) < 20 || crowded({x, y})) continue;
+							best = {x, y};
+							bestD = d;
+						}
+				}
+				start = best;
+			}
+			// facing the most open direction (ties toward the way out), not a
+			// wall a step away
+			{
+				const Vec2 out = Sub(Mul(Add(k.a, k.b), 0.5), start);
+				const double toExit = std::atan2(out.y, out.x);
+				double bestScore = -1;
+				for (int a = 0; a < 16; ++a)
+				{
+					const double ang = a * 3.14159265358979 / 8;
+					const Vec2 d{std::cos(ang), std::sin(ang)};
+					double free = 0;
+					const int from = g0.SectorAt(start.x, start.y);
+					for (double t = 16; t <= 1024; t += 16)
+					{
+						const Vec2 p = Add(start, Mul(d, t));
+						if (g0.SectorAt(p.x, p.y) < 0 || g0.Clearance(p.x, p.y) < 4) break;
+						free = t;
+						(void)from;
+					}
+					const double score = free + 64 * std::cos(ang - toExit);
+					if (score > bestScore)
+					{
+						bestScore = score;
+						startAngle = a * 360 / 16;
+					}
+				}
+			}
+			if (getenv("UZB_PREFAB_DEBUG"))
+				fprintf(stderr, "start: connector sector %d, %zu candidates, placed %d at (%.1f %.1f) in sector %d\n", s, list.size(), int(placed), start.x,
+					start.y, g0.SectorAt(start.x, start.y));
+		}
+		taken.push_back(start);
+		const auto open = Explore(g0, start, keyLocks, true);
+		PlaceThings(g0, open);
+		PlaceDecor(g0, open);
+		PlaceOverlays(g0, open);
+	}
+	Block p1 = Thing(1, start, startAngle);
+	out.things.insert(out.things.begin(), std::move(p1));
+	stats.lines = int(out.lines.size());
+	stats.sectors = int(out.sectors.size());
+	stats.things = int(out.things.size());
+	return Verify(failure);
+}
+}
+
+std::vector<Diagnostic> Catalog::Errors() const
+{
+	std::vector<Diagnostic> out;
+	for (const auto& p : prefabs)
+		for (const auto& d : p.diags)
+			if (d.error) out.push_back(d);
+	return out;
+}
+
+Catalog MakeCatalog(std::vector<Prefab> prefabs)
+{
+	Catalog c;
+	c.prefabs = std::move(prefabs);
+	uint64_t h = 0xcbf29ce484222325ull;
+	for (const auto& p : c.prefabs)
+	{
+		h = Fnv1a(p.id.data(), p.id.size(), h);
+		h = Fnv1a(&p.hash, sizeof(p.hash), h);
+		if (p.usable) ++c.usable;
+	}
+	c.digest = h;
+	return c;
+}
+
+AssembleOptions ParseAssembleOptions(const std::vector<std::pair<std::string, std::string>>& config, std::vector<std::string>* unknown)
+{
+	AssembleOptions o;
+	for (const auto& [key0, v] : config)
+	{
+		const std::string key = Lower(key0);
+		if (key == "rooms")
+		{
+			const auto parts = ParseInts(v, '-');
+			if (parts.empty() || parts.size() > 2 || parts[0] < 1 || (parts.size() == 2 && parts[1] < parts[0]))
+				throw std::runtime_error("generator option 'rooms' needs \"min-max\" or a number");
+			o.roomsMin = parts[0];
+			o.roomsMax = parts.size() == 2 ? parts[1] : parts[0];
+		}
+		else if (key == "zones")
+		{
+			o.zones.clear();
+			for (const auto& item : SplitWords(v))
+			{
+				const auto parts = SplitWords(item, ':');
+				if (parts.empty() || parts.size() > 2) throw std::runtime_error("generator option 'zones': \"" + item + "\" (zone[:weight])");
+				o.zones.push_back({Lower(parts[0]), parts.size() > 1 ? Number(key, parts[1]) : 1.0});
+			}
+		}
+		else if (key == "zonecluster") o.zoneCluster = Unit(key, v);
+		else if (key == "hallways") o.hallways = Unit(key, v);
+		else if (key == "doors") o.doors = Unit(key, v);
+		else if (key == "corridors") o.corridors = Number(key, v) != 0;
+		else if (key == "maxkeys") o.maxKeys = int(Number(key, v));
+		else if (key == "keys")
+		{
+			o.keys.clear();
+			for (const auto& item : SplitWords(v))
+			{
+				const auto parts = SplitWords(item, ':');
+				if (parts.size() < 2 || parts.size() > 3) throw std::runtime_error("generator option 'keys': \"" + item + "\" (type:lock[:texture])");
+				o.keys.push_back({int(Number(key, parts[0])), int(Number(key, parts[1])), parts.size() > 2 ? Upper(parts[2]) : std::string()});
+			}
+		}
+		else if (key == "door") o.door = Upper(v);
+		else if (key == "doortrack") o.doorTrack = Upper(v);
+		else if (key == "monsters") o.monsters = Pool(key, v);
+		else if (key == "items") o.items = Pool(key, v);
+		else if (key == "monsterdensity") o.monsterDensity = Number(key, v);
+		else if (key == "itemdensity") o.itemDensity = Number(key, v);
+		else if (key.rfind("overlay.", 0) == 0)
+		{
+			auto& list = o.overlays[Lower(key.substr(8))];
+			list.clear();
+			for (const auto& t : SplitWords(v)) list.push_back(Upper(t));
+		}
+		else if (key == "overlaydensity") o.overlayDensity = Unit(key, v);
+		else if (key == "overlaymax") o.overlayMax = int(Number(key, v));
+		else if (key == "decordensity") o.decorDensity = Unit(key, v);
+		else if (key == "autoslots") o.autoSlots = Number(key, v) != 0;
+		else if (key == "invasion") o.invasion = Unit(key, v);
+		else if (key == "invasioncell")
+		{
+			o.invasionCell = Number(key, v);
+			if (o.invasionCell < 64) throw std::runtime_error("generator option 'invasioncell' must be 64 or more");
+		}
+		else if (key == "exitwall") o.exitWall = Upper(v);
+		else if (key == "exitswitch") o.exitSwitch = Upper(v);
+		else if (key == "exitfloor") o.exitFloor = Upper(v);
+		else if (key == "exitceiling") o.exitCeiling = Upper(v);
+		else if (unknown) unknown->push_back(key);
+		else throw std::runtime_error("unknown generator option '" + key + "'");
+	}
+	return o;
+}
+
+AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
+{
+	const auto t0 = std::chrono::steady_clock::now();
+	AssembleResult result;
+	for (int attempt = 0; attempt < std::max(1, options.attempts); ++attempt)
+	{
+		Builder b(catalog, options, attempt, attempt + 1 == std::max(1, options.attempts));
+		std::string failure;
+		const bool ok = b.Run(failure);
+		if (ok || attempt + 1 == std::max(1, options.attempts))
+		{
+			result.doc = std::move(b.out);
+			result.stats = b.stats;
+			result.ok = ok;
+			result.attempt = attempt;
+			if (!ok) result.failures.push_back("attempt " + std::to_string(attempt) + ": " + failure);
+			std::ostringstream r;
+			const auto& s = result.stats;
+			r << "UZBloom prefabs: " << s.rooms << " rooms, " << s.links << " hallways/junctions, " << s.joints << " joints (" << s.doors << " doors, "
+			  << s.locks << " locked), " << s.keys << " keys, " << s.monsters << " monsters, " << s.items << " items, decor " << s.decorActors << " groups + "
+			  << s.decorIslands << " islands, " << s.overlays << " overlays; " << s.lines << " lines, " << s.sectors << " sectors";
+			if (s.exitCloset) r << "; exit closet";
+			if (s.backtracks) r << "; " << s.backtracks << " rooms taken away for the exit";
+			if (s.corridors) r << "; " << s.corridors << " generated hallways";
+			if (s.unlocked) r << "; " << s.unlocked << " locks dropped (no place for the key)";
+			r << "; zones";
+			for (const auto& [z, n] : s.zones) r << ' ' << (z.empty() ? "-" : z) << ' ' << n;
+			r << "; attempt " << attempt;
+			r << (ok ? "\n  " + b.details : "\n  NOT VERIFIED: " + failure);
+			for (const auto& f : result.failures) r << "\n  rejected " << f;
+			result.report = r.str();
+			break;
+		}
+		result.failures.push_back("attempt " + std::to_string(attempt) + ": " + failure);
+	}
+	result.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	return result;
+}
+
+std::vector<uint8_t> AssembledWad(const UdmfDoc& doc, const std::string& mapName)
+{
+	const std::string text = WriteUdmf(doc);
+	std::vector<WadLump> lumps;
+	lumps.push_back({mapName, {}});
+	lumps.push_back({"TEXTMAP", std::vector<uint8_t>(text.begin(), text.end())});
+	lumps.push_back({"ENDMAP", {}});
+	return WriteWad(lumps);
+}
+}

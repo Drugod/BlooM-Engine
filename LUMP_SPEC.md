@@ -24,7 +24,7 @@ Texto con comentarios `//` y `/* */`. Valores entre comillas o palabras sueltas.
 procedural
 {
 	enabled = true                 // muestra la elección Procedural / Clásico en New Game
-	generator = "obsidian-v20"     // único generador por ahora
+	generator = "obsidian-v20"     // o "prefabs" (FASE 1.5)
 	seed = random                  // random (también 0 o -1) o un número
 	menu = "Procedural"            // texto de la opción procedural ($ para LANGUAGE)
 	normalmenu = "Classic Doom II" // texto de la opción clásica
@@ -84,6 +84,33 @@ Valores por defecto de un episodio: nombre «Episode N», 7 mapas, prefijo `PEnM
   Además, `pattern` y `pattern2` fijan el patrón principal y el secundario (`main_loop`, `hub`, `hub_web`, `figure_eight`, `nested`, `spiral`, `parallel`, `vertical_return`, `visible_goal`, `shortcut_route`, `perspectives` o `arena`); sin ellos se eligen por mapa a partir de la semilla. Un nombre desconocido o un valor no numérico produce un error de generación. Un mod existente no necesita ninguna de estas opciones.
 - `-procprofile classic|advanced` sustituye el perfil de todos los episodios del `PROCINFO` cargado, para pruebas.
 
+### Generador `prefabs` (FASE 1.5)
+
+**Existente y verificado (2026-12-02).** `generator = "prefabs"` usa el ensamblador de prefabs con los WAD de `prefabs/` de los PK3 cargados (contrato en [PREFAB_SPEC.md](PREFAB_SPEC.md)). Funciona con cualquier IWAD; si no hay ningún WAD de prefabs, la partida procedural se desactiva con un mensaje. El catálogo se lee una vez, al empezar la partida, y sus errores van a la consola.
+
+Las opciones del ensamblador son las `config` de `defaults` o del episodio. Ninguna trae contenido por defecto: el mod declara materiales, llaves y poblaciones.
+
+| Opción | Valor | Por defecto |
+|---|---|---|
+| `rooms` | `"min-max"` o un número de salas | 4 + mapa + 0–3 |
+| `zones` | `"zona:peso,..."`, grupos de material que se reparten | los de los prefabs |
+| `zonecluster` | 0–1, probabilidad de que una sala conserve la zona de la anterior | 0,75 |
+| `hallways`, `doors` | 0–1, probabilidad de pasillo tras una sala y de puerta en una junta | 0,3 y 0,3 |
+| `corridors` | 0/1, pasillos generados donde no cabe ninguna pieza | 1 |
+| `keys` | `"tipo:cerradura[:textura],..."`, llaves y su número de cerradura (`LOCKDEFS`) | ninguna |
+| `maxkeys` | máximo de llaves por mapa (además, 1 + (mapa − 1) / 2) | 3 |
+| `door`, `doortrack` | texturas de las puertas y de sus guías | sin puertas |
+| `monsters`, `items` | `"tipo:peso[:mapa mínimo],..."` | ninguno |
+| `monsterdensity`, `itemdensity` | multiplicadores | 1 |
+| `overlay.<zona>` | texturas transparentes que invaden las paredes de esa zona | ninguna |
+| `overlaydensity`, `overlaymax` | 0–1 y máximo por mapa | 0,35 y 600 |
+| `decordensity`, `autoslots` | 0–1; 0/1 crea huecos en zonas amplias si la sala no tiene | 0,6 y 1 |
+| `invasion`, `invasioncell` | intensidad base 0–1 y tamaño de celda del campo de invasión | 0,5 y 768 |
+| `exitwall`, `exitswitch`, `exitfloor`, `exitceiling` | materiales del cuarto de salida cuando no cabe ninguna sala de salida | sin cuarto |
+| `sky`, `title` | cielo del mapa y prefijo del título | los de MAPINFO |
+
+Ejemplo con Doom II: `src/procedural/tests/make_prefab_sample.py`. En BlooM las llaves sustituyen a las tarjetas con otras cerraduras (`LOCKDEFS` de BlooM: azul 1, amarilla 2, roja 3), así que su `PROCINFO` declararía `config "keys" = "5:1,6:2,13:3"`. Un mapa queda determinado por la semilla, el `PROCINFO`, la receta del ensamblador (`AssemblerRecipe`, hoy 1) y el catálogo de prefabs cargado; los tres últimos entran en el digest de las partidas guardadas.
+
 ### Mapas y MAPINFO
 
 Al cargar los recursos, el motor convierte `PROCINFO` en entradas ZMAPINFO (`levelnum`, `next`, `music`) y las procesa con el parser de MAPINFO del motor después de todos los MAPINFO cargados, de modo que heredan los valores por defecto del juego (intermisión, cielo y demás). Si un mapa de `PROCINFO` ya está definido en el contenido cargado, la partida procedural se desactiva con un mensaje.
@@ -126,7 +153,7 @@ Las partidas procedurales se pueden guardar. La partida guardada incluye la semi
 | `PROCINFO` | Existente | Activación, generador, semilla, textos del menú, hub, episodios, opciones del generador, jefe por episodio | Identificación/carga de IWAD, GAMEINFO, MAPINFO (los mapas procedurales son entradas MAPINFO normales) |
 | `PROCCAMP` | Propuesto | Grafos de campaña más ricos que episodios lineales con hub: ramas, condiciones y campañas infinitas | MAPINFO para mapas, episodios, clusters, intermisiones y destinos concretos |
 | `PROCTHEME` | Propuesto | Paletas de materiales, estilo, pesos y restricciones arquitectónicas | TEXTURES y resolución de `TexMan` |
-| `PROCPREF` | Propuesto | Mapas UDMF de prefab, conectores, origen, transformaciones, dependencias y remapeo | Parser UDMF y especiales existentes |
+| `PROCPREF` | Sustituido por la carpeta `prefabs/` (FASE 1.5) | Mapas UDMF de prefab con sus marcas `user_*` ([PREFAB_SPEC.md](PREFAB_SPEC.md)); las opciones van en `PROCINFO` | Parser UDMF y especiales existentes |
 | `PROCACTOR` | Propuesto | Roles, grupos, disponibilidad, costes y pesos de población | ZScript/DECORATE para clases; DoomEdNums/SpawnNums y reemplazos |
 | `PROCBOSS` | Propuesto | Selección ponderada de jefes y arenas; `PROCINFO` ya fija un jefe por episodio | Estados y comportamiento de actores existentes |
 | `PROCRULE` | Propuesto | Restricciones de topología, distribución, conectividad y presupuestos | Especiales, ACS y eventos |

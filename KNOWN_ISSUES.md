@@ -25,6 +25,14 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
 - FASE 1.4, evaluación del responsable (2026-12-02): la circularidad del perfil avanzado **no se percibe jugando** (1–3 cierres por mapa, casi siempre pequeños, porque las salas de v20 rara vez se tocan). Con reintentos, la carga era inadmisible (hasta un minuto). En el juego se genera un solo intento y alrededor de la mitad de los mapas avanzados no cumple alguna comprobación obligatoria del evaluador (sobre todo el patrón); se entregan igualmente con el informe. Mejorar la percepción de la circularidad exigiría intervenir antes, en el Grower de v20 (decisión pendiente para fases futuras).
 - El jugador automático (`proc_autoplay.cpp`) juega con los controles reales, pero no terminó ningún mapa en las pruebas: se atasca en tramos concretos. No sirve como prueba de que un mapa sea completable.
 - Los landmarks del perfil avanzado no superaron, en la prueba masiva, la visibilidad de la habitación mayor del clásico; el cambio posterior (el landmark principal es la habitación mayor, con grandes ventanas) no se ha medido a escala.
+- FASE 1.5, ensamblador de prefabs:
+  - **Modelo de progresión:** no representa los escalones finos de menos de 32 unidades (el motor deja al jugador sobre el suelo más alto), los suelos falsos de `Transfer_Heights`, los 3D floors que se mueven ni los actores sólidos que estorban el paso (decoración de un mod). Trata un sector movido por un especial como transitable a cualquier altura, igual que el verificador de 1.4.
+  - **Transformaciones:** sin espejo. La alineación de los flats al girar y trasladar se dedujo de `hw_flats.cpp` (renderizador por hardware) y se comprobó numéricamente; con el renderizador por software no está comprobada.
+  - **Decoración:** las islas de geometría solo van en huecos de suelo, con el techo del sector anfitrión; en huecos de pared y techo solo grupos de actores.
+  - **Prefabs por referencia** (geometría extraída en tiempo de ejecución del IWAD cargado): pendientes.
+  - **Material de prueba de BlooM:** las salas recortadas automáticamente con `cut_prefabs.py` no representan la calidad de los prefabs de Prefab Forge (conectores diagonales, salas grandes, fosos). Sirven para probar el ensamblador con UDMF real y no se distribuyen.
+  - **Validaciones humanas:** pendientes la revisión en Ultimate Doom Builder y las partidas del responsable.
+  - `bloom_proc_tests` (objetivo antiguo de `src/procedural/tests`) no enlaza: incluye `proc_provider.cpp`, que depende de v20 desde la fase 1.2.9. El ejecutable más reciente es del 2026-11-30. No afecta a esta fase.
 - Las métricas de calidad son indicadores automáticos con su evidencia; no sustituyen la evaluación visual y jugable del responsable. No se han hecho partidas completas sin trucos por un jugador humano en esta fase: la herramienta comprueba la progresión con el modelo y la carga en el motor, y las partidas completas quedan para la evaluación del responsable.
 - Los bucles con escalones usan el `edge_steps` de `render.lua`, que v20 nunca ejecuta; su aspecto (peldaños estrechos de hasta 64 unidades de fondo, sin marco) está pendiente de evaluación visual.
 - `-procprofile` cambia el digest: una partida guardada con un perfil no se carga con el otro.
@@ -72,7 +80,7 @@ La exportación requiere enlaces duros dentro del directorio de salida. En caso 
 | R02 | Geometría activa alterada con punteros/BSP/blockmap obsoletos | Alta: modelo intermedio por índices y cargador original |
 | R03 | Añadir recursos a mitad de partida no recompila ni revalida todos los registros | Alta: fijar contenido de la sesión; no confundir `AddFromBuffer` con hot reload completo |
 | R04 | Actores del catálogo no aptos para aparecer o sin DoomEdNum | Alta: perfiles explícitos, filtros originales y futura resolución acotada |
-| R05 | Prefabs con tags, TIDs, argumentos o ACS que no se pueden remapear genéricamente | Alta: subconjunto admitido y contratos por característica; rechazar lo no soportado |
+| R05 | Prefabs con tags, TIDs, argumentos o ACS que no se pueden remapear genéricamente | Alta: subconjunto admitido y contratos por característica; rechazar lo no soportado. FASE 1.5: tabla de especiales con el significado de cada argumento; el validador rechaza polyobjects, ACS, portales y especiales desconocidos |
 | R06 | Semilla igual produce otro mapa tras cambiar contenido, orden o algoritmo | Alta: receta versionada, orden canónico y artefacto persistente |
 | R07 | Guardados/hubs referencian geometría distinta o descartada | Alta: conservar mapa exacto antes de restaurar; no omitir checksum original |
 | R08 | Clientes generan mapas/actores distintos; RNG procedural altera simulación | Alta: RNG separado, hash explícito y barrera de carga; pruebas de varios procesos |
@@ -94,7 +102,7 @@ No se ha encontrado una API de proveedor procedural terminada: `AddAdditionalFil
 | D05 | Actores sin número de editor | Limitar POC a números existentes; diseñar resolución por clase sin colisiones globales después | Antes del catálogo público |
 | D06 | Persistencia y campañas infinitas | Conservar receta y artefacto exacto; definir retención, compatibilidad y migraciones | Antes de campañas persistentes |
 | D07 | Cooperativo procedural | Anfitrión determina receta/artefacto; decidir generación verificada, transferencia o ambas; negociar capacidades | Antes de habilitar red procedural |
-| D08 | Subconjunto inicial de prefabs | Estáticos, conectores explícitos, rotaciones limitadas y especiales enumerados; excluir inicialmente ACS opaco y portales complejos | Antes de prefabs |
+| D08 | Subconjunto inicial de prefabs | Estáticos, conectores explícitos, rotaciones limitadas y especiales enumerados; excluir inicialmente ACS opaco y portales complejos | Resuelta en FASE 1.5 ([PREFAB_SPEC.md](PREFAB_SPEC.md)); el responsable decidió además salas sin ACS propio |
 | D09 | Ubicación del jefe de cada episodio de Eternal | Sin decisión: séptimo mapa o mapa adicional | Diseño de contenido; no bloquea habitación |
 | D10 | Distribución de contenido de Eternal | PK3 dependiente de IWAD; decidir cómo reutiliza los recursos de BlooM original sin convertirlos en dependencia del motor | Antes de distribuir contenido |
 

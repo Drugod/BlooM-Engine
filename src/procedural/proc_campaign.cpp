@@ -23,6 +23,7 @@
 #include "v_font.h"
 #include "v_video.h"
 #include "obsidian/v20_generate.h"
+#include "prefab/prefab_assembler.h"
 #include "v_text.h"
 #include "version.h"
 #include "widgets/themedata.h"
@@ -83,6 +84,11 @@ struct Campaign
 	bool logos = false;		// the logos of this game are applied
 	bool restoring = false; // the next map is rebuilt for a savegame
 	std::map<std::string, GeneratedMap> maps;
+	// generator "prefabs" (FASE 1.5): the catalog of the prefabs of the loaded
+	// resources (read once, when first needed) and what each thing type is
+	bool prefabs = false;
+	std::shared_ptr<const Prefab::Catalog> catalog;
+	std::map<int, int> thingClasses;
 } C;
 
 std::string Upper(std::string s)
@@ -206,7 +212,7 @@ void StartSession(uint64_t seed, uint32_t completed)
 	C.active = true;
 	C.seed = seed;
 	C.completed = completed;
-	ApplyObsidianDataTextures(C.resourceDir);
+	if (!C.prefabs) ApplyObsidianDataTextures(C.resourceDir);
 	Printf("UZBloom: procedural game, seed %" PRIu64 " (PROCINFO of %s).\n", seed, C.source.c_str());
 }
 
@@ -366,8 +372,219 @@ double StageFraction(int stage, double seconds)
 	return from + (to - from) * (1.0 - std::exp(-seconds / 2.0));
 }
 
+//==========================================================================
+//
+// Generator "prefabs" (FASE 1.5, PREFAB_SPEC.md)
+//
+//==========================================================================
+
+// The WADs under prefabs/ in the loaded PK3s, the last loaded one for each
+// path, in load order.
+std::vector<int> PrefabLumps()
+{
+	std::map<std::string, int> byName;
+	for (int i = 0; i < fileSystem.GetNumEntries(); ++i)
+	{
+		const char* full = fileSystem.GetFileFullName(i, false);
+		if (!full) continue;
+		std::string name = full;
+		for (auto& ch : name) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+		if (name.rfind("prefabs/", 0) != 0 || name.size() < 12 || name.compare(name.size() - 4, 4, ".wad") != 0) continue;
+		byName[name] = i;
+	}
+	std::vector<int> lumps;
+	for (const auto& [name, lump] : byName) lumps.push_back(lump);
+	std::sort(lumps.begin(), lumps.end());
+	return lumps;
+}
+
+// What a thing type is, from the actor definitions of the loaded game:
+// random spawners are what their first drop is.
+int ThingClassOf(int type, int depth = 0)
+{
+	auto* entry = DoomEdMap.CheckKey(type);
+	if (!entry) return Prefab::Decoration;
+	if (entry->Special >= SMT_Player1Start && entry->Special <= SMT_DeathmatchStart) return Prefab::PlayerStart;
+	PClassActor* cls = entry->Type;
+	if (!cls) return Prefab::Decoration;
+	for (int n = 0; n < 8 && cls->ActorInfo()->Replacement; ++n) cls = cls->ActorInfo()->Replacement;
+	std::function<int(PClassActor*, int)> classify = [&](PClassActor* c, int d) -> int {
+		if (!c || d > 4) return Prefab::Decoration;
+		if (c->IsDescendantOf(NAME_Key)) return Prefab::Key | Prefab::Pickup;
+		if (c->IsDescendantOf(NAME_Inventory)) return Prefab::Pickup;
+		auto* def = GetDefaultByType(c);
+		if (def && (def->flags3 & MF3_ISMONSTER)) return Prefab::Monster;
+		if (c->IsDescendantOf(FName("RandomSpawner")) && def)
+			for (FDropItem* di = def->GetDropItems(); di; di = di->Next)
+				if (di->Name != NAME_None)
+					if (auto* drop = PClass::FindActor(di->Name)) return classify(drop, d + 1);
+		return Prefab::Decoration;
+	};
+	return classify(cls, depth);
+}
+
+// The catalog, read and checked once; its errors go to the console.
+void EnsureCatalog()
+{
+	if (C.catalog) return;
+	const uint64_t t0 = I_msTime();
+	std::vector<Prefab::Prefab> all;
+	Prefab::PrefabEnv env;
+	// the classes of the things, from the main thread's actor definitions
+	auto classOf = [](int type) {
+		auto it = C.thingClasses.find(type);
+		if (it != C.thingClasses.end()) return it->second;
+		const int c = ThingClassOf(type);
+		C.thingClasses[type] = c;
+		return c;
+	};
+	env.classify = classOf;
+	for (int lump : PrefabLumps())
+	{
+		const auto data = fileSystem.ReadFile(lump);
+		const std::vector<uint8_t> bytes(data.bytes(), data.bytes() + data.size());
+		const char* full = fileSystem.GetFileFullName(lump, false);
+		try
+		{
+			for (auto& p : Prefab::LoadPrefabWad(bytes, full ? full : "?", env)) all.push_back(std::move(p));
+		}
+		catch (const std::exception& error)
+		{
+			Printf(TEXTCOLOR_RED "UZBloom: %s: %s\n", full ? full : "?", error.what());
+		}
+	}
+	int errors = 0;
+	for (const auto& p : all)
+		for (const auto& d : p.diags)
+		{
+			if (!d.error) continue;
+			if (++errors <= 8) Printf(TEXTCOLOR_ORANGE "UZBloom: prefab %s [%s] %s\n", d.prefab.c_str(), d.code.c_str(), d.message.c_str());
+			else DPrintf(DMSG_NOTIFY, "UZBloom: prefab %s [%s] %s\n", d.prefab.c_str(), d.code.c_str(), d.message.c_str());
+		}
+	for (const auto& p : all)
+		for (const auto& t : p.doc.things) classOf(t.Int("type"));
+	auto catalog = std::make_shared<Prefab::Catalog>(Prefab::MakeCatalog(std::move(all)));
+	Printf("UZBloom: %zu prefabs, %d usable (%d errors), read in %u ms.\n", catalog->prefabs.size(), catalog->usable, errors, unsigned(I_msTime() - t0));
+	C.catalog = catalog;
+}
+
+Prefab::AssembleOptions PrefabOptions(int e, std::string* sky = nullptr, std::string* title = nullptr)
+{
+	std::vector<std::string> unknown;
+	auto options = Prefab::ParseAssembleOptions(C.info.Config(e), &unknown);
+	for (const auto& [k, v] : C.info.Config(e))
+	{
+		if (k == "sky" && sky) *sky = v;
+		if (k == "title" && title) *title = v;
+	}
+	for (const auto& k : unknown)
+		if (k != "sky" && k != "title") throw std::runtime_error("unknown generator option '" + k + "'");
+	// the types the populations use are classified on this thread too
+	for (const auto& w : options.monsters) C.thingClasses.emplace(w.type, ThingClassOf(w.type));
+	for (const auto& w : options.items) C.thingClasses.emplace(w.type, ThingClassOf(w.type));
+	const auto classes = C.thingClasses;
+	options.classify = [classes](int type) {
+		auto it = classes.find(type);
+		return it == classes.end() ? int(Prefab::Decoration) : it->second;
+	};
+	return options;
+}
+
+// The boss of an episode replaces the toughest monster farthest from the
+// start, as in the v20 maps.
+void PlacePrefabBoss(Prefab::UdmfDoc& doc, int bossNumber, const std::string& boss)
+{
+	std::vector<V20Thing> things;
+	for (const auto& t : doc.things) things.push_back({t.Int("x"), t.Int("y"), t.Int("angle"), t.Int("type"), 0});
+	std::vector<int> before;
+	for (const auto& t : things) before.push_back(t.type);
+	PlaceBoss(things, bossNumber, boss);
+	for (size_t i = 0; i < things.size(); ++i)
+		if (things[i].type != before[i])
+		{
+			auto& t = doc.things[i];
+			t.SetInt("type", things[i].type);
+			for (int s = 1; s <= 5; ++s) t.SetFlag("skill" + std::to_string(s), true);
+			t.SetFlag("single", true);
+		}
+}
+
+// -procexport: the folder is created here because a fresh runtime does not have it.
+void ExportCampaignMap(const std::string& name, const WadBytes& bytes)
+{
+	const std::filesystem::path folder = "build-procedural-generated";
+	std::filesystem::create_directories(folder);
+	const auto path = folder / (name + "-" + std::to_string(C.seed) + ".wad");
+	ExportArtifact(path, bytes);
+	Printf("UZBloom: exported %s\n", path.generic_string().c_str());
+}
+
+void GeneratePrefabs(int e, int m)
+{
+	const auto& ep = Episode(e);
+	const std::string name = ep.MapName(m);
+	level_info_t* info = FindLevelInfo(name.c_str(), false);
+	if (!info) throw std::runtime_error("no MAPINFO entry for " + name);
+	const bool restoring = C.restoring;
+	C.restoring = false;
+	char what[96];
+	snprintf(what, sizeof(what), restoring ? "Loading saved game: rebuilding map %d of %d" : "Generating procedural map %d of %d", m, ep.maps);
+	Loading.Open();
+	Loading.Show(std::string(what) + " - reading the prefabs", 0.1);
+	EnsureCatalog();
+	if (!C.catalog || C.catalog->usable == 0) throw std::runtime_error("no usable prefab in the loaded resources (prefabs/*.wad)");
+	std::string sky, title;
+	auto options = PrefabOptions(e, &sky, &title);
+	options.seed = EpisodeSeed(C.seed, e);
+	options.level = m;
+	const auto before = SimulationRngState();
+	const auto start = std::chrono::steady_clock::now();
+	Printf("UZBloom: generating %s...\n", name.c_str());
+	Loading.Show(std::string(what) + " - assembling the rooms", 0.5);
+	auto result = Prefab::Assemble(*C.catalog, options);
+	if (result.doc.lines.empty()) throw std::runtime_error("the prefab assembler failed: " + (result.failures.empty() ? std::string("?") : result.failures.back()));
+	if (m == ep.maps && !ep.boss.empty())
+	{
+		const int number = BossEditorNumber(ep.boss);
+		if (number >= 0) PlacePrefabBoss(result.doc, number, ep.boss);
+	}
+	MapDescriptor descriptor{name, info->NextMap.GetChars(), ""};
+	if (!sky.empty())
+	{
+		if (TexMan.CheckForTexture(sky.c_str(), ETextureType::Any).isValid()) descriptor.sky = sky;
+		else Printf(TEXTCOLOR_RED "UZBloom: the sky texture %s does not exist; using the MAPINFO sky.\n", sky.c_str());
+	}
+	descriptor.seed = options.seed;
+	descriptor.profileId = "uzbloom-prefabs-" + std::to_string(Prefab::AssemblerRecipe);
+	descriptor.title = title.empty() ? "UZBloom - " + ep.name + " " + std::to_string(m) : title + " " + std::to_string(m);
+	descriptor.title.erase(std::remove_if(descriptor.title.begin(), descriptor.title.end(), [](char ch) { return ch == '"' || ch == '\\' || ch == '\r' || ch == '\n'; }),
+		descriptor.title.end());
+	if (descriptor.title.size() > 80) descriptor.title.resize(80);
+	descriptor.noIntermission = !ep.intermission;
+	auto bytes = std::make_shared<const WadBytes>(Prefab::AssembledWad(result.doc, name));
+	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	Loading.Show("Loading procedural map: " + descriptor.title, 1.0);
+	Loading.Close();
+	if (before != SimulationRngState()) throw std::logic_error("Generation changed the simulation RNG state.");
+	const size_t eol = result.report.find('\n');
+	Printf("%s\n", result.report.substr(0, eol).c_str());
+	if (eol != std::string::npos) DPrintf(DMSG_NOTIFY, "%s\n", result.report.c_str() + eol + 1);
+	if (!result.ok) Printf(TEXTCOLOR_RED "UZBloom: %s could not be verified after %d attempts; see the report above.\n", name.c_str(), result.attempt + 1);
+	info->LevelName = descriptor.title.c_str();
+	info->flags &= ~LEVEL_LOOKUPLEVELNAME;
+	if (Args->CheckParm(FArg_procexport)) ExportCampaignMap(name, *bytes);
+	Printf("UZBloom: %s \"%s\" (episode %d, map %d of %d): %zu sectors, %zu linedefs, %.0f ms.\n", name.c_str(), descriptor.title.c_str(), e, m, ep.maps,
+		result.doc.sectors.size(), result.doc.lines.size(), ms);
+	C.maps[Upper(name)] = {bytes, std::move(descriptor)};
+}
+
 void Generate(int e, int m)
 {
+	if (C.prefabs)
+	{
+		GeneratePrefabs(e, m);
+		return;
+	}
 	const auto& ep = Episode(e);
 	const std::string name = ep.MapName(m);
 	V20LevelRequest request;
@@ -472,12 +689,7 @@ void Generate(int e, int m)
 	result.descriptor.noIntermission = !ep.intermission;
 	info->LevelName = result.descriptor.title.c_str();
 	info->flags &= ~LEVEL_LOOKUPLEVELNAME;
-	if (Args->CheckParm(FArg_procexport))
-	{
-		const auto path = std::filesystem::path("build-procedural-generated") / (name + "-" + std::to_string(C.seed) + ".wad");
-		ExportArtifact(path, *result.bytes);
-		Printf("UZBloom: exported %s\n", path.generic_string().c_str());
-	}
+	if (Args->CheckParm(FArg_procexport)) ExportCampaignMap(name, *result.bytes);
 	Printf("UZBloom: %s \"%s\" (episode %d, map %d of %d): %d sectors, %d linedefs, %.0f ms.\n", name.c_str(),
 		result.descriptor.title.c_str(), e, m, ep.maps, result.sectors, result.lines, ms);
 	C.maps[Upper(name)] = {result.bytes, std::move(result.descriptor)};
@@ -516,6 +728,36 @@ void LoadProcInfo(const char* iwadAutoname)
 		else Printf(TEXTCOLOR_RED "UZBloom: unknown -procprofile '%s' (classic or advanced).\n", profile);
 	}
 	if (!C.info.enabled) return;
+	if (C.info.generator == "prefabs")
+	{
+		// the prefab assembler (FASE 1.5): any IWAD, prefabs from the loaded PK3s
+		C.prefabs = true;
+		try
+		{
+			for (int e = 1; e <= int(C.info.episodes.size()); ++e)
+			{
+				std::vector<std::string> unknown;
+				Prefab::ParseAssembleOptions(C.info.Config(e), &unknown);
+				for (const auto& k : unknown)
+					if (k != "sky" && k != "title") throw std::runtime_error("unknown generator option '" + k + "' in episode " + std::to_string(e));
+			}
+		}
+		catch (const std::exception& error)
+		{
+			Printf(TEXTCOLOR_RED "UZBloom: %s: %s; the procedural game is disabled.\n", C.source.c_str(), error.what());
+			return;
+		}
+		const auto lumps = PrefabLumps();
+		if (lumps.empty())
+		{
+			Printf(TEXTCOLOR_RED "UZBloom: the prefabs generator needs prefabs/*.wad in the loaded resources; the procedural game is disabled.\n");
+			return;
+		}
+		C.supported = true;
+		Printf("UZBloom: PROCINFO of %s: %zu procedural episodes, prefab assembler with %zu prefab WADs%s.\n", C.source.c_str(), C.info.episodes.size(),
+			lumps.size(), C.info.hub.empty() ? "" : (", hub " + C.info.hub).c_str());
+		return;
+	}
 	if (C.info.generator != "obsidian-v20")
 	{
 		Printf(TEXTCOLOR_RED "UZBloom: unknown procedural generator '%s' in %s.\n", C.info.generator.c_str(), C.source.c_str());
@@ -690,6 +932,14 @@ const MapDescriptor* CampaignDescriptor(const char* name)
 uint64_t CampaignDigest()
 {
 	uint64_t h = C.info.Digest();
+	if (C.prefabs)
+	{
+		// another set of prefabs or another assembler builds other maps
+		EnsureCatalog();
+		h = (h ^ (0x9F2B0000ull + uint64_t(Prefab::AssemblerRecipe))) * 0x100000001b3ull;
+		h = (h ^ (C.catalog ? C.catalog->digest : 0)) * 0x100000001b3ull;
+		return h;
+	}
 	bool advanced = false;
 	for (int e = 1; e <= int(C.info.episodes.size()); ++e) advanced |= C.info.Profile(e) == "advanced";
 	if (advanced) h = (h ^ (0x5A17B100ull + uint64_t(Obsidian::V20::DirectorRecipe))) * 0x100000001b3ull;

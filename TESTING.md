@@ -1156,5 +1156,119 @@ Jugó PE1M1 y PE1M2 del perfil avanzado sin trucos. Opinión:
 - **Carga en el motor** (semilla 4242, máquina sin carga): clásico 5,0 / 7,1 / 6,5 s; avanzado 5,3 / 6,4 / 8,5 s en PE1M1–PE1M3.
 - **Clásico:** md5 `feee8cdd…` (semilla 123456, mapa 4).
 - **Determinismo del avanzado:** dos generaciones con md5 `1330c60f…` (semilla 4242, mapa 4, urban).
-- **Paridad:** `build-phase129-reference/validate-phase14e.txt`.
+- **Paridad:** `validate_obsidian_v20.sh` con el código final, 47/47 PASS (`build-phase129-reference/validate-phase14e.txt`).
 - Con un solo intento, en torno a la mitad de los mapas avanzados no cumple alguna comprobación obligatoria del evaluador (casi siempre el patrón; a veces la progresión no demostrada por el modelo). Se entregan igualmente y el informe lo indica.
+
+## FASE 1.5 — Ensamblador de prefabs (2026-12-02)
+
+Compilaciones: pruebas en `build-phase15-tests` (Visual Studio 18 2026, Release: `prefab_tests`, `uzb_prefab`, `obsidian_v20_tests`); motor en `build-bloom-phase124a` (RelWithDebInfo, objetivo `zdoom`, `uzbloom.exe`); runtime de la fase en `build-runtime-phase1.5` (el runtime 1.3, donde juega el responsable, no se tocó). Material local en `build-phase15/` (ignorado por Git).
+
+### Pruebas de contrato
+
+`prefab_tests` (CTest `prefab_assembler`) y `obsidian_v20_primitives`: 2/2 PASS.
+- **UDMF:** lectura y escritura sin perder campos.
+- **Validador:** cada código de error.
+- **Ascensor:** hace alcanzable una cornisa.
+- **Transformaciones:** flats y planos de pendiente alineados en los 4 giros.
+- **Ensamblador:** 450 mapas sintéticos verificados y deterministas.
+
+### Material de prueba
+
+- **Ejemplo genérico** (`make_prefab_sample.py build-phase15 --iwad wads/Doom2.wad`, versionado):
+  - 24 prefabs originales con texturas de Doom II, todos válidos;
+  - salas con ascensor, escaleras, rampa `Plane_Align`, 3D floor con sector de control y patio con cielo;
+  - pasillos, cruces y salidas;
+  - 6 grupos de actores y 2 islas de decoración;
+  - zonas «tech» y «stone».
+- **BlooM recortado** (`cut_prefabs.py wads/bloom.pk3 ...` seguido de `uzb_prefab fix`; local, no distribuible):
+  - 270 prefabs de BLM01–09 y 171 utilizables;
+  - `PROCINFO` con zonas doom/blood, llaves de BlooM (5→1, 6→2, 13→3), hiedra y raíces (`XTEX018W`, `MTEXT2`, `MTEXT1`, `XTEX0699`) en zonas Doom, y circuitos (`MIXD4`, `MIXX4`, `MIXX1`, `MIXY2`) en zonas Blood.
+
+### Prueba masiva (1.024 semillas × 7 mapas = 7.168 mapas por conjunto; cada mapa generado dos veces)
+
+`uzb_prefab mass --procinfo <procinfo> --seeds 1024 --maps 7 [--attempts 1] <prefabs>`; informes en `build-phase15/mass-*.md`.
+
+| Conjunto | Intentos máx. | Verificados | Al primer intento | Intentos medios | Rechazos y causas | Tiempo medio (máx.) | Determinismo |
+|---|---|---|---|---|---|---|---|
+| Ejemplo genérico | 16 | 7.168 (100 %) | 99,94 % | 1,0006 | 4 de 7.172: pocas salas | 1,92 ms (8,8) | 7.168 iguales |
+| Ejemplo genérico | 1 | 7.168 (100 %) | 100 % | 1 | 0 | 1,91 ms (7,1) | 7.168 iguales |
+| BlooM recortado | 16 | 7.168 (100 %) | 89,3 % | 1,12 | 878 de 8.046 (10,9 %): pocas salas | 9,8 ms (31) | 7.168 iguales |
+| BlooM recortado | 1 | 7.168 (100 %) | 100 % | 1 | 0 | 8,9 ms (31) | 7.168 iguales |
+
+- **Qué significa «verificado»:**
+  - índices válidos;
+  - ninguna línea cruzada;
+  - inicio dentro del mapa;
+  - todas las llaves alcanzables;
+  - salida alcanzable desde el inicio con las llaves, con el modelo de movimiento de Doom (que no cruza fosos mortales).
+- **Con un solo intento** se acepta un mapa más pequeño de lo previsto (BlooM: 8,9 salas de media, frente a 9,7 con reintentos). Ningún mapa falla por geometría ni por progresión.
+- **Medias por mapa (ejemplo):**
+  - 10,5 salas, 4,3 pasillos o cruces, 13,8 juntas, 5,7 puertas, 2,1 llaves;
+  - 44 monstruos, 26 objetos, 48 overlays;
+  - 3,1 grupos y 1,0 islas de decoración;
+  - en el 87 % de los mapas hay frontera entre zonas.
+- **Medias por mapa (BlooM):**
+  - 9,7 salas, 1,9 pasillos generados, 1,9 llaves;
+  - 32 monstruos, 36 overlays;
+  - 1.063 líneas y 176 sectores.
+- **Lectura del catálogo:** 1,8 ms (ejemplo) y 264 ms (BlooM, 270 prefabs).
+
+### Causas investigadas y corregidas (no ocultadas con reintentos)
+
+Durante el desarrollo, cada causa de rechazo se reprodujo con `--attempts 1`, `uzb_prefab explain` y la traza `UZB_PREFAB_DEBUG=1`.
+- **Validador:**
+  - aceptaba salas que solo se recorren en un sentido; ahora exige que los conectores se alcancen entre sí;
+  - muestreaba un punto delante del conector que caía en otro sector; ahora usa el sector del propio conector;
+  - añadía conectores rechazados;
+  - no detectaba líneas que salen de los extremos de un conector (huecos de puerta).
+- **Modelo de navegación:**
+  - pendientes y alturas de vértice;
+  - 3D floors sólidos (espacios por sector);
+  - agua nadable (salir por la superficie o por el fondo);
+  - **fosos de muerte instantánea** (`Damage_InstantDeath`, 594 sectores con suelo `F_SKY1` en tres mapas de BlooM), que antes contaba como transitables. **Los resultados de BlooM anteriores a esta corrección sobrestimaban la progresión demostrada; los de la tabla son posteriores.**
+- **Ensamblador:**
+  - conectores casi paralelos aceptados con 2,5° de tolerancia (juntas torcidas);
+  - sectores de control que quedaban dentro del mapa;
+  - salas de un solo sector tomadas por sectores de control;
+  - llaves en zonas que solo se alcanzan tras su puerta, o pegadas a una pared;
+  - inicio en zonas sin retorno;
+  - altura de las juntas sobre 3D floors;
+  - crecimiento bloqueado por callejones y por conectores diagonales;
+  - cuarto de salida solo en los ejes.
+
+### Motor (`smoke_prefab_assembler.ps1`, semilla 4242)
+
+`powershell -File src/procedural/tests/smoke_prefab_assembler.ps1`; registros y capturas en `build-runtime-phase1.5/smoke-prefabs/`.
+
+| Escenario | Resultado |
+|---|---|
+| `sample` (Doom II + ejemplo) | OK: catálogo de 24 en 1 ms; PE1M1 en 44 ms (231 líneas, BSP 0,001 s); PE1M2 en 3 ms; guardado |
+| `load` (otro proceso) | OK: regenera el mismo mapa (mismo informe de ensamblado) |
+| `bloom` (BlooM + salas recortadas) | OK: catálogo en 294 ms; PE1M1 en 48 ms; PE1M2 en 9 ms; sin errores de script; el jugador empieza con salud 100 |
+| `vanilla` (sin PK3 de prefabs) | OK: el `PROCINFO` del motor sigue usando v20 (PE1M1 en 4.057 ms) |
+| `classic` | OK: MAP01 sin partida procedural |
+
+Las capturas muestran la mezcla buscada: arquitectura Blood con hiedra de BlooM superpuesta, junto a una puerta y una pared técnica de Doom.
+
+La prueba en el motor detectó dos fallos más, ya corregidos:
+- `offsetx` con decimales al partir líneas (el cargador exige un entero);
+- un inicio junto a un foso mortal, que hacía morir al jugador nada más empezar.
+
+Fallo detectado por el responsable con `Jugar-Prefabs-BlooM.bat` (2026-12-02), ya corregido:
+- **Síntoma:** error fatal `create_directory ... PE1M1-<semilla>.wad.lock` con `-procexport` en un runtime nuevo.
+- **Causa:** la exportación de la campaña (v20 y prefabs, desde la fase 1.3) no creaba `build-procedural-generated/`; el runtime 1.3 ya tenía esa carpeta.
+- **Corrección:** `ExportCampaignMap` en `proc_campaign.cpp` crea la carpeta.
+- **Cobertura:** el smoke borra la carpeta y usa `-procexport` en `sample` y `bloom`.
+- **Reproducción y verificación:** con el ejecutable anterior el smoke se detiene tras el ensamblado de PE1M1. Con el corregido, los 5 escenarios dan OK, y la semilla 1723627105 del responsable exporta PE1M1 (34 sectores, 401 líneas) y empieza la partida.
+
+Además, el jugador empezaba mirando una pared a pocos pasos. Ahora se aparta de la decoración de la sala y mira hacia la dirección más abierta, desempatando hacia la salida. Las cifras de la tabla son posteriores a estos ajustes.
+
+### Paridad v20
+
+`validate_obsidian_v20.sh build-phase15-tests/Release/obsidian_v20_tests.exe`: **47/47 PASS** (`build-phase129-reference/validate-phase15.txt`). El código de v20 no se modificó en esta fase.
+
+### Pendiente del responsable
+
+Guía: `build-phase15/human-eval/GUIA-EVALUACION-1.5.md`. Lanzadores en `build-runtime-phase1.5/`: `Jugar-Prefabs-Ejemplo.bat` y `Jugar-Prefabs-BlooM.bat`.
+- Revisión en Ultimate Doom Builder: mapas en `build-phase15/dump-sample` y `dump-bloom`.
+- Partidas completas.

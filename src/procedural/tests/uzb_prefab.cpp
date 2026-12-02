@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// uzb_prefab: the prefab tools of UZBloom (FASE 1.5) outside the engine.
+//
+//   uzb_prefab check <wad|dir>...
+//       validates every prefab (PREFAB_SPEC.md) and lists errors and warnings
+//   uzb_prefab assemble --procinfo <file> [--episode E] [--map M] --seed S --out <wad> <wad|dir>...
+//       builds one map with the generator options of a PROCINFO episode
+//   uzb_prefab mass --procinfo <file> [--episode E] --seeds N [--maps M] [--first F] [--report <md>] <wad|dir>...
+//       builds N seeds x M maps twice and reports verification, causes of
+//       rejected attempts, times and determinism
+#include "../proc_info.h"
+#include "../prefab/prefab_assembler.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <set>
+#include <sstream>
+
+using BloomProc::ProcInfo;
+using BloomProc::ParseProcInfo;
+using namespace BloomProc::Prefab;
+namespace fs = std::filesystem;
+
+namespace
+{
+std::vector<uint8_t> ReadFile(const fs::path& p)
+{
+	std::ifstream in(p, std::ios::binary);
+	return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+std::vector<fs::path> Inputs(const std::vector<std::string>& args)
+{
+	std::vector<fs::path> out;
+	for (const auto& a : args)
+	{
+		if (fs::is_directory(a))
+		{
+			std::vector<fs::path> found;
+			for (const auto& e : fs::recursive_directory_iterator(a))
+			{
+				std::string ext = e.path().extension().string();
+				for (auto& c : ext) c = char(tolower(c));
+				if (e.is_regular_file() && ext == ".wad") found.push_back(e.path());
+			}
+			std::sort(found.begin(), found.end());
+			out.insert(out.end(), found.begin(), found.end());
+		}
+		else
+			out.push_back(a);
+	}
+	return out;
+}
+
+Catalog Load(const std::vector<fs::path>& files, bool print)
+{
+	std::vector<BloomProc::Prefab::Prefab> all;
+	for (const auto& f : files)
+	{
+		try
+		{
+			for (auto& p : LoadPrefabWad(ReadFile(f), f.filename().string(), {}))
+			{
+				if (print)
+				{
+					for (const auto& d : p.diags)
+						std::printf("%s %s [%s] %s\n", d.error ? "ERROR" : "warning", d.prefab.c_str(), d.code.c_str(), d.message.c_str());
+				}
+				all.push_back(std::move(p));
+			}
+		}
+		catch (const std::exception& e)
+		{
+			std::printf("ERROR %s: %s\n", f.string().c_str(), e.what());
+		}
+	}
+	return MakeCatalog(std::move(all));
+}
+
+std::string Option(std::vector<std::string>& args, const char* name, const char* fallback)
+{
+	for (size_t i = 0; i + 1 < args.size(); ++i)
+		if (args[i] == name)
+		{
+			std::string v = args[i + 1];
+			args.erase(args.begin() + long(i), args.begin() + long(i) + 2);
+			return v;
+		}
+	return fallback ? fallback : "";
+}
+
+AssembleOptions EpisodeOptions(const std::string& procinfo, int episode)
+{
+	std::ifstream in(procinfo, std::ios::binary);
+	std::stringstream text;
+	text << in.rdbuf();
+	const ProcInfo info = ParseProcInfo(text.str(), procinfo);
+	if (episode < 1 || episode > int(info.episodes.size())) throw std::runtime_error("no episode " + std::to_string(episode) + " in " + procinfo);
+	std::vector<std::string> unknown;
+	return ParseAssembleOptions(info.Config(episode), &unknown);
+}
+
+std::string Hex(uint64_t v)
+{
+	char b[20];
+	std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(v));
+	return b;
+}
+
+int Check(std::vector<std::string> args)
+{
+	const Catalog c = Load(Inputs(args), true);
+	int errors = 0, valid = 0;
+	std::map<std::string, int> kinds;
+	for (const auto& p : c.prefabs)
+	{
+		if (p.valid) ++valid;
+		else ++errors;
+		++kinds[(p.kind.empty() ? "?" : p.kind) + (p.zone.empty() ? "" : "/" + p.zone)];
+	}
+	std::printf("%zu prefabs: %d valid, %d with errors, %d usable by the assembler; digest %s\n", c.prefabs.size(), valid, errors, c.usable,
+		Hex(c.digest).c_str());
+	for (const auto& [k, n] : kinds) std::printf("  %s: %d\n", k.c_str(), n);
+	return errors ? 1 : 0;
+}
+
+int AssembleOne(std::vector<std::string> args)
+{
+	const std::string procinfo = Option(args, "--procinfo", nullptr);
+	const int episode = std::stoi(Option(args, "--episode", "1"));
+	const int map = std::stoi(Option(args, "--map", "1"));
+	const uint64_t seed = std::stoull(Option(args, "--seed", "1"));
+	const std::string outPath = Option(args, "--out", "assembled.wad");
+	const std::string mapName = Option(args, "--name", "MAP01");
+	const int attempts = std::stoi(Option(args, "--attempts", "16"));
+	AssembleOptions o = EpisodeOptions(procinfo, episode);
+	o.seed = seed;
+	o.level = map;
+	o.attempts = attempts;
+	const auto t0 = std::chrono::steady_clock::now();
+	const Catalog c = Load(Inputs(args), false);
+	const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+	const auto r = Assemble(c, o);
+	const auto wad = AssembledWad(r.doc, mapName);
+	std::ofstream(outPath, std::ios::binary).write(reinterpret_cast<const char*>(wad.data()), std::streamsize(wad.size()));
+	std::printf("%s\ncatalog %zu prefabs (%d usable) loaded in %.1f ms; assembled in %.1f ms; %zu bytes -> %s\n", r.report.c_str(), c.prefabs.size(),
+		c.usable, loadMs, r.ms, wad.size(), outPath.c_str());
+	return r.ok ? 0 : 1;
+}
+
+// Repairs the marks of a prefab for tests: drops the connectors the validator
+// refuses, keeps the largest group of connectors reachable from each other,
+// and drops the spots outside that group. The geometry is not touched.
+std::string FixPrefab(const std::string& map, std::string text, std::string& note)
+{
+	for (int round = 0; round < 6; ++round)
+	{
+		const auto p = MakePrefab("fix", map, text, {});
+		if (p.valid || p.doc.ns.empty()) break;
+		UdmfDoc doc = ParseUdmf(text);
+		std::set<int> drop;
+		for (const auto& d : p.diags)
+			if (d.code == "BadConnector")
+			{
+				const auto at = d.message.find("connector line ");
+				if (at != std::string::npos) drop.insert(std::atoi(d.message.c_str() + at + 15));
+			}
+		// mutual reachability between the remaining connectors
+		const MapGeom g(p.doc);
+		std::vector<std::vector<char>> reach;
+		for (const auto& c : p.conns) reach.push_back(ExploreFrom(g, c.sector, {}).reached);
+		size_t best = 0, bestCount = 0;
+		for (size_t i = 0; i < p.conns.size(); ++i)
+		{
+			size_t n = 0;
+			for (size_t j = 0; j < p.conns.size(); ++j) n += reach[i][size_t(p.conns[j].sector)] && reach[j][size_t(p.conns[i].sector)];
+			if (n > bestCount) best = i, bestCount = n;
+		}
+		for (size_t j = 0; j < p.conns.size(); ++j)
+			if (!(reach[best][size_t(p.conns[j].sector)] && reach[j][size_t(p.conns[best].sector)])) drop.insert(p.conns[j].line);
+		for (int l : drop)
+			if (l >= 0 && size_t(l) < doc.lines.size()) doc.lines[size_t(l)].Erase("user_conn");
+		// spots outside the group
+		std::vector<Block> things;
+		for (auto& t : doc.things)
+		{
+			if (t.Int("type") == SpotThing && !p.conns.empty())
+			{
+				const int s = g.SectorAt(t.Num("x"), t.Num("y"));
+				if (s < 0 || !reach[best][size_t(s)]) continue;
+			}
+			things.push_back(t);
+		}
+		doc.things = std::move(things);
+		const std::string next = WriteUdmf(doc);
+		if (next == text) break;
+		text = next;
+		note += " round " + std::to_string(round) + ": " + std::to_string(drop.size()) + " connectors dropped;";
+	}
+	return text;
+}
+
+int Fix(std::vector<std::string> args)
+{
+	if (args.size() < 2) throw std::runtime_error("fix <in.wad> <out.wad>");
+	auto lumps = ReadWad(ReadFile(args[0]));
+	int fixed = 0, valid = 0, total = 0;
+	for (size_t i = 0; i + 1 < lumps.size(); ++i)
+		if (lumps[i + 1].name == "TEXTMAP")
+		{
+			std::string note;
+			const std::string text(lumps[i + 1].data.begin(), lumps[i + 1].data.end());
+			const std::string out = FixPrefab(lumps[i].name, text, note);
+			++total;
+			if (out != text) ++fixed;
+			if (MakePrefab("fix", lumps[i].name, out, {}).valid) ++valid;
+			lumps[i + 1].data.assign(out.begin(), out.end());
+		}
+	const auto bytes = WriteWad(lumps);
+	std::ofstream(args[1], std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+	std::printf("%s: %d prefabs, %d repaired, %d valid\n", args[0].c_str(), total, fixed, valid);
+	return 0;
+}
+
+// why a prefab is not valid: for each connector the boundary between the
+// sectors it reaches and the rest, with the heights at each blocking line
+int Explain(std::vector<std::string> args)
+{
+	if (args.size() < 2) throw std::runtime_error("explain <wad> <map>");
+	for (auto& p : LoadPrefabWad(ReadFile(args[0]), fs::path(args[0]).filename().string(), {}))
+	{
+		if (p.map != args[1]) continue;
+		for (const auto& d : p.diags) std::printf("%s [%s] %s\n", d.error ? "ERROR" : "warning", d.code.c_str(), d.message.c_str());
+		const MapGeom g(p.doc);
+		std::printf("control sectors:");
+		for (int cs : p.controlSectors) std::printf(" %d", cs);
+		std::printf(" (%zu vertices); segments %zu of %zu lines\n", p.controlVertices.size(), p.segments.size(), p.doc.lines.size());
+		for (size_t k = 0; k < p.conns.size(); ++k)
+		{
+			const auto& c = p.conns[k];
+			const Vec2 in{(c.a.x + c.b.x) / 2 - c.n.x * 16, (c.a.y + c.b.y) / 2 - c.n.y * 16};
+			(void)in;
+			const auto r = ExploreFrom(g, c.sector, {});
+			int reached = 0;
+			for (char x : r.reached) reached += x;
+			std::string missing;
+			for (const auto& o : p.conns)
+				if (!r.reached[size_t(o.sector)]) missing += " " + std::to_string(o.line);
+			std::printf("connector line %d (sector %d): reaches %d of %zu sectors; misses connectors%s\n", c.line, r.startSector, reached, g.sectors.size(),
+				missing.empty() ? " none" : missing.c_str());
+			static bool shownOnce = false;
+			if (missing.empty() || shownOnce) continue;
+			shownOnce = true;
+			int shown = 0;
+			for (size_t i = 0; i < g.lines.size() && shown < 40; ++i)
+			{
+				const auto& l = g.lines[i];
+				if (l.front < 0 || l.back < 0) continue;
+				if (r.reached[size_t(l.front)] == r.reached[size_t(l.back)]) continue;
+				++shown;
+				std::printf("  line %zu: sectors %d%s/%d%s floor %.0f/%.0f ceil %.0f/%.0f sector floors %.0f/%.0f%s special %d\n", i, l.front,
+					r.reached[size_t(l.front)] ? "*" : "", l.back, r.reached[size_t(l.back)] ? "*" : "", l.floorF, l.floorB, l.ceilF, l.ceilB,
+					g.sectors[size_t(l.front)].floor, g.sectors[size_t(l.back)].floor, l.blocking ? " blocking" : "", l.special);
+			}
+		}
+	}
+	return 0;
+}
+
+int Mass(std::vector<std::string> args)
+{
+	const std::string procinfo = Option(args, "--procinfo", nullptr);
+	const int episode = std::stoi(Option(args, "--episode", "1"));
+	const int seeds = std::stoi(Option(args, "--seeds", "1024"));
+	const int maps = std::stoi(Option(args, "--maps", "7"));
+	const uint64_t first = std::stoull(Option(args, "--first", "1"));
+	const std::string reportPath = Option(args, "--report", "");
+	const std::string dump = Option(args, "--dump", "");
+	const std::string show = Option(args, "--show", "");
+	AssembleOptions base = EpisodeOptions(procinfo, episode);
+	base.attempts = std::stoi(Option(args, "--attempts", "16"));
+	const auto t0 = std::chrono::steady_clock::now();
+	const Catalog c = Load(Inputs(args), false);
+	const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+	int total = 0, ok = 0, firstTry = 0, same = 0, differ = 0, attempts = 0, maxAttempt = 0;
+	double msSum = 0, msMax = 0;
+	std::map<std::string, int> causes;
+	std::map<std::string, double> sums;
+	std::vector<std::string> failed;
+	for (int s = 0; s < seeds; ++s)
+		for (int m = 1; m <= maps; ++m)
+		{
+			AssembleOptions o = base;
+			o.seed = first + uint64_t(s);
+			o.level = m;
+			const auto r = Assemble(c, o);
+			++total;
+			ok += r.ok;
+			firstTry += r.ok && r.attempt == 0;
+			attempts += r.attempt + 1;
+			maxAttempt = std::max(maxAttempt, r.attempt + 1);
+			msSum += r.ms;
+			msMax = std::max(msMax, r.ms);
+			for (const auto& f : r.failures)
+			{
+				std::string cause = f.substr(f.find(": ") + 2);
+				cause = cause.substr(0, cause.find_first_of("0123456789(") == std::string::npos ? cause.size() : cause.find_first_of("0123456789("));
+				++causes[cause];
+			}
+			if (!r.ok) failed.push_back("seed " + std::to_string(o.seed) + " map " + std::to_string(m) + ": " + (r.failures.empty() ? "?" : r.failures.back()));
+			const auto& st = r.stats;
+			sums["rooms"] += st.rooms;
+			sums["links"] += st.links;
+			sums["joints"] += st.joints;
+			sums["doors"] += st.doors;
+			sums["locks"] += st.locks;
+			sums["keys"] += st.keys;
+			sums["monsters"] += st.monsters;
+			sums["items"] += st.items;
+			sums["decor groups"] += st.decorActors;
+			sums["decor islands"] += st.decorIslands;
+			sums["overlays"] += st.overlays;
+			sums["lines"] += st.lines;
+			sums["sectors"] += st.sectors;
+			sums["exit closets"] += st.exitCloset;
+			sums["exit backtracks"] += st.backtracks;
+			sums["locks dropped"] += st.unlocked;
+			sums["generated hallways"] += st.corridors;
+			sums["zone frontiers"] += st.zones.size() > 1;
+			// determinism: the same map again
+			const auto again = Assemble(c, o);
+			const std::string a = WriteUdmf(r.doc), b = WriteUdmf(again.doc);
+			if (a == b) ++same;
+			else ++differ;
+			if (!dump.empty() && s < 4)
+			{
+				const auto wad = AssembledWad(r.doc, "MAP01");
+				const auto path = fs::path(dump) / ("seed" + std::to_string(o.seed) + "-map" + std::to_string(m) + ".wad");
+				fs::create_directories(dump);
+				std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(wad.data()), std::streamsize(wad.size()));
+			}
+		}
+	std::ostringstream md;
+	md << "# Prueba masiva del ensamblador de prefabs\n\n";
+	md << "- PROCINFO: `" << procinfo << "`, episodio " << episode << "; catálogo de " << c.prefabs.size() << " prefabs (" << c.usable
+	   << " utilizables), digest `" << Hex(c.digest) << "`, cargado en " << loadMs << " ms\n";
+	md << "- Mapas: " << total << " (" << seeds << " semillas desde " << first << " x " << maps << " mapas)\n";
+	md << "- Verificados (geometría y progresión demostrada sobre el mapa final): " << ok << " (" << 100.0 * ok / std::max(1, total) << " %)\n";
+	md << "- Al primer intento: " << firstTry << " (" << 100.0 * firstTry / std::max(1, total) << " %); intentos medios " << double(attempts) / std::max(1, total)
+	   << ", máximo " << maxAttempt << "\n";
+	md << "- Intentos rechazados: " << attempts - total << " de " << attempts << " (" << 100.0 * (attempts - total) / std::max(1, attempts) << " %)\n";
+	md << "- Causas de rechazo:\n";
+	for (const auto& [k, n] : causes) md << "  - " << k << ": " << n << "\n";
+	md << "- Tiempo de ensamblado: media " << msSum / std::max(1, total) << " ms, máximo " << msMax << " ms (incluye reintentos y verificación)\n";
+	md << "- Determinismo: " << same << " iguales, " << differ << " distintos (cada mapa generado dos veces)\n";
+	md << "- Medias por mapa:";
+	for (const auto& [k, v] : sums) md << " " << k << " " << v / std::max(1, total) << ";";
+	md << "\n";
+	if (!failed.empty())
+	{
+		md << "- Mapas no verificados (primeros 20):\n";
+		for (size_t i = 0; i < failed.size() && i < 20; ++i) md << "  - " << failed[i] << "\n";
+	}
+	std::cout << md.str();
+	if (!show.empty())
+		for (const auto& f : failed)
+			if (f.find(show) != std::string::npos) std::cout << "show: " << f << "\n";
+	if (!reportPath.empty()) std::ofstream(reportPath, std::ios::binary) << md.str();
+	return ok == total && differ == 0 ? 0 : 1;
+}
+}
+
+int main(int argc, char** argv)
+{
+	if (argc < 2)
+	{
+		std::puts("uzb_prefab check|assemble|mass ... (see the source header)");
+		return 2;
+	}
+	std::vector<std::string> args(argv + 2, argv + argc);
+	try
+	{
+		if (!std::strcmp(argv[1], "check")) return Check(args);
+		if (!std::strcmp(argv[1], "assemble")) return AssembleOne(args);
+		if (!std::strcmp(argv[1], "mass")) return Mass(args);
+		if (!std::strcmp(argv[1], "explain")) return Explain(args);
+		if (!std::strcmp(argv[1], "fix")) return Fix(args);
+	}
+	catch (const std::exception& e)
+	{
+		std::printf("error: %s\n", e.what());
+		return 2;
+	}
+	std::puts("unknown command");
+	return 2;
+}

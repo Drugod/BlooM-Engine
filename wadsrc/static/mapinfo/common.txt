@@ -289,6 +289,9 @@ DoomEdNums
  14164 = MusicChanger, 64
  14165 = MusicChanger
  32000 = DoomBuilderCamera
+ 32740 = UZBPrefabInfo
+ 32741 = UZBPrefabSlot
+ 32742 = UZBPrefabSpot
 }
 
 SpawnNums

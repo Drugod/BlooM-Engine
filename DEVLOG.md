@@ -142,3 +142,34 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
   - el jugador automático no terminó ningún mapa.
 - **Evaluación del responsable:** con dos mapas jugados sin trucos, son jugables y terminables, pero no percibió la circularidad ni diferencias con el sistema anterior, y la carga de hasta un minuto es inadmisible.
 - **Decisión (2026-12-02):** sin reintentos en el juego; el perfil avanzado queda opcional, solo por `PROCINFO` o `-procprofile`, y el clásico sigue por defecto. Con un intento, la carga es igual que la del clásico (5–8 s). No se realizaron commits.
+
+## 2026-12-02 — FASE 1.5: ensamblador de prefabs para BlooM Eternal
+
+- **Investigación (1.5.0):**
+  - Overlays de BlooM: midtexture PNG transparente, sin translucidez, en una línea de dos caras delante del muro, casi siempre sin flags de bloqueo. La hiedra y las raíces van sobre Doom; los circuitos `MIX*` de Doom van sobre Blood.
+  - 3D floors sobre todo estructurales.
+  - Invasión del suelo con actores y alturas de vértice.
+  - El ACS de BlooM son bibliotecas globales.
+  - Las llaves de BlooM usan otras cerraduras.
+- **Decisiones del responsable:**
+  - ensamblador nuevo y v20 intacto para vanilla;
+  - prefabs UDMF de tres escalas;
+  - catálogos Doom, Blood, «Doom Decoration», «Blood Decoration» y neutro;
+  - salas sin ACS propio;
+  - Prefab Forge (herramienta externa) generará los prefabs.
+  - Autorizó la fase.
+- **Implementado:**
+  - `PREFAB_SPEC.md`;
+  - módulo `src/procedural/prefab/` (UDMF, especiales, modelo de navegación, validador, transformaciones, ensamblador con zonas, decoración, overlays y pasillos y salidas generados);
+  - integración en `PROCINFO` y en los guardados;
+  - marcas 32740–32742 en `uzbloom.pk3`;
+  - herramientas y pruebas.
+- **Verificación:**
+  - 7.168 mapas por conjunto, 100 % verificados y deterministas;
+  - ensamblado de 1,9 a 9,8 ms de media;
+  - en el motor: ejemplo genérico, BlooM, carga de partida, vanilla y clásico OK;
+  - paridad v20 47/47.
+- **Corrección importante:** el modelo contaba como transitables los fosos de muerte instantánea de BlooM; se corrigió y se repitieron todas las pruebas de BlooM.
+- **Corrección tras la primera partida del responsable:** `-procexport` fallaba en un runtime sin `build-procedural-generated/`, porque la exportación de la campaña no creaba la carpeta. Corregido en `ExportCampaignMap`; el smoke lo cubre ahora.
+- **Pendiente:** Ultimate Doom Builder y partidas del responsable; prefabs por referencia al IWAD.
+- No se realizaron commits.
