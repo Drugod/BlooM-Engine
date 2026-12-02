@@ -39,8 +39,11 @@ add_test(NAME obsidian_v20_primitives COMMAND obsidian_v20_tests)
 
 # FASE 1.5: prefab assembler, validator and tools
 set(PREFAB_SOURCES ../prefab/prefab_udmf.cpp ../prefab/prefab_specials.cpp ../prefab/prefab_geom.cpp
-    ../prefab/prefab.cpp ../prefab/prefab_assembler.cpp)
+    ../prefab/prefab.cpp ../prefab/prefab_assembler.cpp ../prefab/prefab_check.cpp)
 add_executable(uzb_prefab uzb_prefab.cpp ../proc_info.cpp ${PREFAB_SOURCES})
+if(WIN32)
+    target_link_libraries(uzb_prefab PRIVATE ws2_32) # serve: the validator of Prefab Forge
+endif()
 add_executable(prefab_tests prefab_tests.cpp ../proc_info.cpp ${PREFAB_SOURCES})
 add_test(NAME prefab_assembler COMMAND prefab_tests)
 

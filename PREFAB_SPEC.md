@@ -51,9 +51,10 @@ Un conector es una **línea de una sola cara** (pared) del borde de la sala marc
 Reglas:
 
 - La sala queda al **lado frontal** de la línea (a la derecha de `v1 → v2`, como en cualquier mapa de Doom). El ensamblador abre la conexión hacia el otro lado.
-- Longitud **de 64 a 512 unidades**; recomendado un múltiplo de 64. Dos conectores se unen por el ancho del menor, centrado.
-- Altura libre de al menos **72 unidades** donde se pisa delante del conector. Si un 3D floor sólido cubre el suelo de ese sector, cuenta su cara superior: el ensamblador une los conectores a esa altura.
-- El sector de delante no puede ser mortal (`Damage_InstantDeath`, especial de sector 115).
+- **Los conectores que marca el autor se respetan.** Solo son error una línea interior (de dos caras), una línea sin sector delante o un valor de `user_conn` distinto de `open`/`door`. Lo demás son avisos: `NarrowConnector` (menos de 64; por debajo de 32 el jugador no cabe y el conector no se usa), `WideConnector` (más de 512), `ConnectorSpecial` (el especial se quita en el trozo que se abre), `CrowdedConnector` (una línea a menos de 32 unidades por fuera: si la unión choca, el ensamblador prueba otra combinación), `LowConnector` y `DeadlyConnector`.
+- Longitud recomendada **de 64 a 512 unidades**, mejor múltiplo de 64. Dos conectores se unen por el ancho del menor, centrado; el ensamblador acepta uniones desde 32 unidades (el ancho del jugador).
+- Altura libre donde se pisa delante del conector: **72 unidades o más** sin aviso; entre la altura de paso y 72, aviso `LowConnector` (por debajo de 56 el jugador se agacha); por debajo de la altura de paso, error. La altura de paso es 28 si el jugador puede agacharse (lo normal en el motor) y 56 con `crouch = 0` en `PROCINFO`. Si un 3D floor sólido (también uno de tipo Vavoom) cubre el suelo de ese sector, cuenta su cara superior: el ensamblador une los conectores a esa altura.
+- Si el sector de delante es mortal (`Damage_InstantDeath`, especial de sector 115) y tiene un 3D floor sólido encima, el conector se apoya en esa pasarela; sin pasarela es un aviso `DeadlyConnector` (la junta quedaría en el fondo) y decide el autor.
 - Recomendado: alineados con los ejes y con los extremos en una rejilla de 16. Un conector diagonal solo se une con otro de la dirección opuesta exacta.
 - Si el ensamblador no usa un conector, queda como la pared que es. Por eso su textura central debe ser una pared normal.
 - Ningún otro elemento del prefab puede quedar a menos de 32 unidades **por fuera** de un conector (ahí va la junta).
@@ -86,7 +87,8 @@ El ángulo de la cosa se respeta. Las cosas 32740–32742 nunca llegan al mapa f
 ## 6. Contenido admitido
 
 - **Geometría:** cualquier campo UDMF de vértices, líneas, caras y sectores se copia tal cual (escalas, offsets, luz, color, brillo, alturas de vértice `zfloor`/`zceiling`, planos `floorplane_*`/`ceilingplane_*`, flags…). Los campos desconocidos también se copian.
-- **3D floors, `Transfer_Heights`, `Plane_Copy` y similares:** admitidos. Sus sectores de control van **dentro del mismo prefab**, en cualquier posición. Si no comparten vértices con la sala y el jugador no puede pisarlos, el ensamblador los traslada a una fila por debajo del mapa, donde no estorban.
+- **3D floors, `Transfer_Heights`, `Plane_Copy` y similares:** admitidos. Sus sectores de control van **dentro del mismo prefab**, en cualquier posición. Si no comparten vértices con la sala y el jugador no puede pisarlos, el ensamblador los traslada a una fila por debajo del mapa, donde no estorban. Una herramienta que recorta salas debe llevarse los sectores de control cuyo especial apunta a la etiqueta de un sector recortado; por ejemplo, la hiedra o la hierba sobre un suelo Doom hecha con un 3D floor fino. Prefab Forge lo hace y los aparta 256 unidades por debajo de la pieza.
+- **Líneas de una cara:** `sideback = -1` equivale a no tener cara trasera (corregido el 2026-12-02; antes el validador lo tomaba como línea de dos caras).
 - **Pendientes:** `Plane_Align` (181) es válido si la línea y sus dos sectores están en el prefab. Prefab Forge debería convertir las pendientes cuyo sector vecino quede fuera en planos explícitos.
 - **Tags, IDs de línea y TID:** coherentes dentro del prefab. El ensamblador los renumera al unir piezas. Toda referencia debe apuntar a algo del mismo prefab.
 - **Especiales:** solo los de la tabla de referencias del motor (`src/procedural/prefab/prefab_specials.cpp`): puertas, suelos, techos, ascensores, escaleras, luces, scroll, 3D floors, transferencias, teletransportes, cosas, salidas, etc. Un especial desconocido con argumentos no nulos es un error.
@@ -98,7 +100,7 @@ El ángulo de la cosa se respeta. Las cosas 32740–32742 nunca llegan al mapa f
   - interpolación de cámara (9070–9075).
 - **Alturas:** libres. El ensamblador sube o baja la pieza entera para igualar los suelos de los conectores que une.
 - **Decoración con geometría** (`decor` con sectores): el suelo de alrededor se toma como altura 0 y el techo es el del sector anfitrión. Su contorno exterior son líneas de una cara que el ensamblador convierte en dos caras sobre el sector anfitrión. Se coloca entera dentro de un solo sector, a 16 unidades o más de cualquier línea.
-- **Sectores peligrosos:** el modelo de progresión nunca pasa por un sector mortal (`Damage_InstantDeath` o `damageamount` de 1000 o más). Los sectores dañinos (nukage, lava…) sí son camino, pero en ellos no se colocan el inicio, las llaves, los objetos, los monstruos ni la decoración.
+- **Sectores peligrosos:** el modelo de progresión nunca pasa por el suelo de un sector mortal (`Damage_InstantDeath` o `damageamount` de 1000 o más). Como en el motor (`P_ActorInSpecialSector` solo daña sobre `LowestFloorAt`), un 3D floor sólido sobre ese sector es camino seguro: las pasarelas de BlooM sobre sus abismos. Un conector delante de un sector así se apoya en la pasarela. Los sectores dañinos (nukage, lava…) sí son camino, pero en ellos no se colocan el inicio, las llaves, los objetos, los monstruos ni la decoración.
 
 ## 7. Transformaciones
 
@@ -126,6 +128,7 @@ No se distribuye geometría extraída de mapas comerciales que el autor no pueda
 
 `uzb_prefab check <archivo.wad> [...]` revisa cada prefab y lista sus errores y avisos con un código estable:
 
+- `ParseError`, `BadNamespace`: el `TEXTMAP` no es UDMF válido o su namespace no es `zdoom`;
 - `NoInfo`: falta la ficha o hay más de una;
 - `BadKind`, `BadZone`: valor no válido en la ficha (incluye `user_weight` ≤ 0 y una sala `exit` sin especial de salida 74, 75, 243 o 244);
 - `BadSlot`, `BadSpot`: `user_place` o `user_spot` no válidos;
@@ -137,9 +140,13 @@ No se distribuye geometría extraída de mapas comerciales que el autor no pueda
 - `NoConnector`: sala sin conectores, o pasillo o cruce con menos de dos.
 
 Avisos (no excluyen el prefab):
+- `LowConnector`: conector con techo bajo (menos de 72; menos de 56, agachado);
+- `DeadlyConnector`: conector ante un sector mortal sin pasarela;
 - `OpenSector`: sector sin contorno cerrado;
 - `UnreachableArea`: menos de la mitad del suelo es alcanzable desde los conectores (sala pobre);
 - `RemovedThing`: inicios de jugador o llaves que el ensamblador quitará;
 - `LaterKind`: categoría que la versión 1 aún no usa.
+
+`uzb_prefab json <wad>` da el veredicto de cada prefab en JSON. Es la misma respuesta que la de `uzb_prefab serve` y la del validador WebAssembly integrado en Prefab Forge (`CheckJson`, en `src/procedural/prefab/prefab_check.cpp`).
 
 Un prefab con errores no entra en el catálogo. El motor informa del motivo en la consola. Otras órdenes de la herramienta: `uzb_prefab explain <wad> <mapa>` muestra por qué un prefab no es válido (alcance de cada conector y líneas que bloquean) y `uzb_prefab fix <entrada.wad> <salida.wad>` quita las marcas de conector que el validador rechaza (pensado para material de prueba).

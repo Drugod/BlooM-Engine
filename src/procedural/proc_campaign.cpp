@@ -29,6 +29,7 @@
 #include "widgets/themedata.h"
 #include "vm.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -439,6 +440,10 @@ void EnsureCatalog()
 		return c;
 	};
 	env.classify = classOf;
+	// crouching (PROCINFO crouch, default 1): the catalog is shared, so one episode that forbids it forbids it for all
+	for (int e = 1; e <= int(C.info.episodes.size()); ++e)
+		for (const auto& [k, v] : C.info.Config(e))
+			if (k == "crouch" && std::atof(v.c_str()) == 0) env.crouch = false;
 	for (int lump : PrefabLumps())
 	{
 		const auto data = fileSystem.ReadFile(lump);
@@ -488,6 +493,20 @@ Prefab::AssembleOptions PrefabOptions(int e, std::string* sky = nullptr, std::st
 		return it == classes.end() ? int(Prefab::Decoration) : it->second;
 	};
 	return options;
+}
+
+// The title of a prefab map: the "title" option of the episode (or the
+// episode name) and the map number. It does not need the map, so the
+// intermission can show it before the map is assembled.
+std::string PrefabTitle(int e, int m)
+{
+	std::string title;
+	for (const auto& [k, v] : C.info.Config(e))
+		if (k == "title") title = v;
+	std::string out = title.empty() ? "UZBloom - " + Episode(e).name + " " + std::to_string(m) : title + " " + std::to_string(m);
+	out.erase(std::remove_if(out.begin(), out.end(), [](char ch) { return ch == '"' || ch == '\\' || ch == '\r' || ch == '\n'; }), out.end());
+	if (out.size() > 80) out.resize(80);
+	return out;
 }
 
 // The boss of an episode replaces the toughest monster farthest from the
@@ -556,10 +575,7 @@ void GeneratePrefabs(int e, int m)
 	}
 	descriptor.seed = options.seed;
 	descriptor.profileId = "uzbloom-prefabs-" + std::to_string(Prefab::AssemblerRecipe);
-	descriptor.title = title.empty() ? "UZBloom - " + ep.name + " " + std::to_string(m) : title + " " + std::to_string(m);
-	descriptor.title.erase(std::remove_if(descriptor.title.begin(), descriptor.title.end(), [](char ch) { return ch == '"' || ch == '\\' || ch == '\r' || ch == '\n'; }),
-		descriptor.title.end());
-	if (descriptor.title.size() > 80) descriptor.title.resize(80);
+	descriptor.title = PrefabTitle(e, m);
 	descriptor.noIntermission = !ep.intermission;
 	auto bytes = std::make_shared<const WadBytes>(Prefab::AssembledWad(result.doc, name));
 	const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -867,7 +883,13 @@ void EnsureCampaignMap(const char* mapname)
 {
 	if (!C.active) return;
 	int e, m;
-	if (!C.info.Locate(mapname, e, m) || C.maps.count(Upper(mapname))) return;
+	if (!C.info.Locate(mapname, e, m)) return;
+	if (C.maps.count(Upper(mapname)))
+	{
+		// already built in this game: the same seed builds the same map
+		C.restoring = false;
+		return;
+	}
 	try
 	{
 		Generate(e, m);
@@ -888,17 +910,19 @@ bool CampaignTransition(const char* from, const char* to)
 		// leaving the procedural game (an end sequence or a manual map)
 		return true;
 	}
+	// The next map is built when it loads (EnsureCampaignMap in
+	// G_DoLoadLevel), that is after the intermission with the statistics of
+	// this one. A prefab title does not need the map, so the intermission
+	// shows it as the next map; a v20 title is chosen by the generator, so
+	// until then the intermission shows the MAPINFO name.
 	if (!C.info.Locate(to, e, m) || C.maps.count(Upper(to))) return true;
-	try
-	{
-		Generate(e, m);
-		return true;
-	}
-	catch (const std::exception& error)
-	{
-		Printf(TEXTCOLOR_RED "UZBloom: cannot generate %s: %s\n", to, error.what());
-		return false;
-	}
+	if (C.prefabs)
+		if (auto* info = FindLevelInfo(to, false))
+		{
+			info->LevelName = PrefabTitle(e, m).c_str();
+			info->flags &= ~LEVEL_LOOKUPLEVELNAME;
+		}
+	return true;
 }
 
 bool CampaignActive() { return C.active; }
@@ -977,7 +1001,16 @@ void ReadCampaign(FSerializer& arc)
 	current.Format("%016" PRIx64, CampaignDigest());
 	if (version != CampaignVersion || current.CompareNoCase(digest) != 0)
 		I_Error("UZBloom: this savegame was made with another procedural configuration or UZBloom version.");
-	StartSession(strtoull(seed.GetChars(), nullptr, 10), uint32_t(completed));
+	const uint64_t saved = strtoull(seed.GetChars(), nullptr, 10);
+	if (C.active && C.seed == saved)
+	{
+		// the same game (same seed, configuration and version): the maps it
+		// already built are the same maps, so they are kept (the autosave
+		// loaded after a death no longer rebuilds the map)
+		C.completed = uint32_t(completed);
+	}
+	else
+		StartSession(saved, uint32_t(completed));
 	C.restoring = true;
 }
 

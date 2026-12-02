@@ -73,6 +73,13 @@ void TestValidator()
 {
 	const Prefab ok = MakePrefab("t", "OK", Room("room", "doom", 256, 256, "NS"), {});
 	Expect(ok.valid && ok.usable && ok.conns.size() == 2, "validator: a plain room is valid with two connectors");
+	{
+		// "sideback = -1" written out (as Prefab Forge 0.6 did) is a one-sided line, not a second side
+		std::string text = Room("room", "doom", 256, 256, "NS");
+		for (size_t at = 0; (at = text.find("blocking = true;", at)) != std::string::npos; at += 32) text.replace(at, 16, "sideback = -1; blocking = true;");
+		const Prefab minus = MakePrefab("t", "OKM", text, {});
+		Expect(minus.valid && minus.conns.size() == 2 && !minus.doc.lines[0].Has("sideback"), "validator: sideback = -1 is a one-sided line");
+	}
 	if (ok.conns.size() == 2)
 	{
 		// the south connector (3 -> 0) faces down
@@ -83,8 +90,26 @@ void TestValidator()
 	noInfo.replace(noInfo.find("type = 32740"), 12, "type = 1");
 	Expect(HasCode(MakePrefab("t", "A", noInfo, {}), "NoInfo"), "validator: missing info thing");
 	Expect(HasCode(MakePrefab("t", "B", Room("room", "doom", 256, 256, ""), {}), "NoConnector"), "validator: room without connectors");
-	Expect(HasCode(MakePrefab("t", "C", Room("room", "doom", 256, 32, "E"), {}), "BadConnector"), "validator: connector too short");
-	Expect(HasCode(MakePrefab("t", "D", Room("room", "doom", 256, 256, "N", 0, 64), {}), "BadConnector"), "validator: connector without headroom");
+	// the connectors the author marks are respected: problems are warnings; the player needs 32 units to pass
+	const Prefab narrow = MakePrefab("t", "C", Room("room", "doom", 256, 32, "E"), {});
+	Expect(narrow.valid && HasCode(narrow, "NarrowConnector") && narrow.conns.size() == 1, "validator: a connector of 32 is a narrow joint (warning)");
+	const Prefab tiny = MakePrefab("t", "C2", Room("room", "doom", 256, 16, "E"), {});
+	Expect(HasCode(tiny, "NarrowConnector") && HasCode(tiny, "NoConnector") && tiny.conns.empty(), "validator: a connector of 16 stays marked but is not used");
+	std::string withSpecial = Room("room", "doom", 256, 256, "N");
+	withSpecial.replace(withSpecial.find("user_conn = \"open\";"), 19, "user_conn = \"open\"; special = 243; playeruse = true;");
+	const Prefab sw = MakePrefab("t", "C3", withSpecial, {});
+	Expect(sw.valid && HasCode(sw, "ConnectorSpecial") && sw.conns.size() == 1, "validator: a connector with a special is a warning");
+	// headroom: under 72 a warning (the player crouches under 56), under the passage height an error
+	const Prefab low = MakePrefab("t", "D", Room("room", "doom", 256, 256, "N", 0, 64), {});
+	Expect(low.valid && HasCode(low, "LowConnector") && low.conns.size() == 1, "validator: a low connector (64) is a warning");
+	const Prefab crouchOnly = MakePrefab("t", "D2", Room("room", "doom", 256, 256, "N", 0, 40), {});
+	Expect(crouchOnly.valid && HasCode(crouchOnly, "LowConnector"), "validator: a connector of 40 is passable crouching");
+	PrefabEnv standing;
+	standing.crouch = false;
+	const Prefab stand40 = MakePrefab("t", "D3", Room("room", "doom", 256, 256, "N", 0, 40), standing);
+	Expect(HasCode(stand40, "LowConnector") && stand40.conns.empty() && HasCode(stand40, "NoConnector"), "validator: without crouching a connector of 40 stays marked but is not used");
+	const Prefab low20 = MakePrefab("t", "D4", Room("room", "doom", 256, 256, "N", 0, 20), {});
+	Expect(HasCode(low20, "LowConnector") && low20.conns.empty(), "validator: a connector of 20 stays marked but is not used");
 	std::string poly = Room("room", "doom", 256, 256, "N");
 	poly.replace(poly.find("blocking = true; }"), 18, "blocking = true; special = 1; arg0 = 1; }");
 	Expect(HasCode(MakePrefab("t", "E", poly, {}), "UnsupportedSpecial"), "validator: polyobject refused");
@@ -115,6 +140,47 @@ void TestValidator()
 	lift.replace(lift.find("linedef { v1 = 3; v2 = 0; sidefront = 4; }"), 42, "linedef { v1 = 3; v2 = 0; sidefront = 4; special = 62; arg0 = 5; playeruse = true; }");
 	const Prefab withLift = MakePrefab("t", "J", lift, {});
 	Expect(withLift.valid, "validator: a lift (Plat_DownWaitUpStay) makes the ledge reachable");
+
+	// a chasm (Damage_InstantDeath, floor -216) between two floors: it kills on its own floor only, so a solid 3D
+	// floor over it is a walkway (the bridges of BlooM)
+	const std::string bridge = "vertex { x = 1000.0; y = 0.0; }\nvertex { x = 1000.0; y = 64.0; }\nvertex { x = 1064.0; y = 64.0; }\nvertex { x = 1064.0; y = 0.0; }\n"
+							   "linedef { v1 = 8; v2 = 9; sidefront = 11; special = 160; arg0 = 9; arg1 = 1; }\nlinedef { v1 = 9; v2 = 10; sidefront = 12; }\n"
+							   "linedef { v1 = 10; v2 = 11; sidefront = 13; }\nlinedef { v1 = 11; v2 = 8; sidefront = 14; }\n"
+							   "sidedef { sector = 3; texturemiddle = \"W\"; }\nsidedef { sector = 3; }\nsidedef { sector = 3; }\nsidedef { sector = 3; }\n"
+							   "sector { heightfloor = -8; heightceiling = 0; texturefloor = \"F\"; textureceiling = \"F\"; }\n";
+	const std::string chasm = "namespace = \"zdoom\";\nthing { x = 64; y = 64; type = 32740; user_kind = \"room\"; }\n"
+							  "vertex { x = 0.0; y = 0.0; }\nvertex { x = 0.0; y = 128.0; }\nvertex { x = 128.0; y = 128.0; }\nvertex { x = 128.0; y = 0.0; }\n"
+							  "vertex { x = 256.0; y = 128.0; }\nvertex { x = 256.0; y = 0.0; }\nvertex { x = 384.0; y = 128.0; }\nvertex { x = 384.0; y = 0.0; }\n"
+							  "linedef { v1 = 0; v2 = 1; sidefront = 0; user_conn = \"open\"; }\nlinedef { v1 = 1; v2 = 2; sidefront = 1; }\n"
+							  "linedef { v1 = 2; v2 = 3; sidefront = 2; sideback = 3; twosided = true; }\nlinedef { v1 = 3; v2 = 0; sidefront = 4; }\n"
+							  "linedef { v1 = 2; v2 = 4; sidefront = 5; }\nlinedef { v1 = 4; v2 = 5; sidefront = 6; sideback = 7; twosided = true; }\n"
+							  "linedef { v1 = 5; v2 = 3; sidefront = 8; }\nlinedef { v1 = 4; v2 = 6; sidefront = 9; }\n"
+							  "linedef { v1 = 6; v2 = 7; sidefront = 10; user_conn = \"open\"; }\nlinedef { v1 = 7; v2 = 5; sidefront = 11; }\n"
+							  "sidedef { sector = 0; texturemiddle = \"W\"; }\nsidedef { sector = 0; texturemiddle = \"W\"; }\nsidedef { sector = 0; }\n"
+							  "sidedef { sector = 1; }\nsidedef { sector = 0; texturemiddle = \"W\"; }\nsidedef { sector = 1; texturemiddle = \"W\"; }\n"
+							  "sidedef { sector = 1; }\nsidedef { sector = 2; }\nsidedef { sector = 1; texturemiddle = \"W\"; }\nsidedef { sector = 2; texturemiddle = \"W\"; }\n"
+							  "sidedef { sector = 2; texturemiddle = \"W\"; }\nsidedef { sector = 2; texturemiddle = \"W\"; }\n"
+							  "sector { heightfloor = 0; heightceiling = 128; }\nsector { heightfloor = -216; heightceiling = 128; special = 115; id = 9; texturefloor = \"F_SKY1\"; }\n"
+							  "sector { heightfloor = 0; heightceiling = 128; }\n";
+	Expect(HasCode(MakePrefab("t", "K", chasm, {}), "Unreachable"), "validator: a deadly chasm cuts the way");
+	std::string bridged = chasm + bridge;
+	// the control sector takes sidedefs 12-15 and vertices 8-11 (after the 12 sidedefs of the room)
+	for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{{"sidefront = 11; special", "sidefront = 12; special"}, {"sidefront = 12; }\nlinedef { v1 = 10", "sidefront = 13; }\nlinedef { v1 = 10"}, {"sidefront = 13; }\nlinedef { v1 = 11; v2 = 8", "sidefront = 14; }\nlinedef { v1 = 11; v2 = 8"}, {"v1 = 11; v2 = 8; sidefront = 14; }", "v1 = 11; v2 = 8; sidefront = 15; }"}})
+		bridged.replace(bridged.find(from), from.size(), to);
+	const Prefab overChasm = MakePrefab("t", "L", bridged, {});
+	Expect(overChasm.valid && overChasm.conns.size() == 2, "validator: a solid 3D floor over a deadly chasm is a walkway");
+	// a connector in front of the chasm: refused without the walkway, accepted on it
+	std::string pit = Room("room", "doom", 256, 256, "N", -216, 128);
+	pit.replace(pit.find("lightlevel = 160; }"), 19, "lightlevel = 160; special = 115; id = 9; }");
+	const Prefab bare = MakePrefab("t", "M", pit, {});
+	Expect(HasCode(bare, "DeadlyConnector") && !HasCode(bare, "BadConnector"), "validator: a connector in front of a deadly pit is a warning (the author decides)");
+	std::string walk = pit + "vertex { x = 1000.0; y = 0.0; }\nvertex { x = 1000.0; y = 64.0; }\nvertex { x = 1064.0; y = 64.0; }\nvertex { x = 1064.0; y = 0.0; }\n"
+							 "linedef { v1 = 4; v2 = 5; sidefront = 4; special = 160; arg0 = 9; arg1 = 1; }\nlinedef { v1 = 5; v2 = 6; sidefront = 5; }\n"
+							 "linedef { v1 = 6; v2 = 7; sidefront = 6; }\nlinedef { v1 = 7; v2 = 4; sidefront = 7; }\n"
+							 "sidedef { sector = 1; texturemiddle = \"W\"; }\nsidedef { sector = 1; }\nsidedef { sector = 1; }\nsidedef { sector = 1; }\n"
+							 "sector { heightfloor = -8; heightceiling = 0; }\n";
+	const Prefab onWalk = MakePrefab("t", "N", walk, {});
+	Expect(onWalk.valid && onWalk.conns.size() == 1 && std::fabs(onWalk.conns[0].floor) < 1e-9, "validator: a connector over a deadly pit stands on its walkway");
 }
 
 // texture coordinate of a flat at p (hw_flats.cpp): R(-angle) (x, -y) + panning

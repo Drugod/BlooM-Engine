@@ -115,6 +115,10 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		return p;
 	}
 	if (p.doc.ns != "zdoom" && p.doc.ns != "gzdoom") c.Add("BadNamespace", true, "namespace \"" + p.doc.ns + "\" (zdoom expected)");
+	// "sideback = -1" is the UDMF default written out (some tools do): a line without a back side.
+	// Everything below tells one-sided lines by the absence of the field.
+	for (auto& l : p.doc.lines)
+		if (l.Has("sideback") && l.Int("sideback", -1) < 0) l.Erase("sideback");
 
 	// markers
 	int infos = 0;
@@ -187,7 +191,7 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 	for (const auto& t : p.doc.things) grow(t.Num("x"), t.Num("y"));
 	if (p.minX > p.maxX) p.minX = p.maxX = p.minY = p.maxY = 0;
 
-	const MapGeom g(p.doc);
+	const MapGeom g(p.doc, env.crouch ? 28 : 56);
 	// references inside the prefab
 	std::set<int> tags, lineIds, tids;
 	for (const auto& s : p.doc.sectors)
@@ -253,18 +257,17 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			c.Add("BadConnector", true, where + " has no front sector");
 			continue;
 		}
-		if (gl.special) c.Add("BadConnector", true, where + " has a special");
+		if (gl.special) c.Add("ConnectorSpecial", false, where + " has a special (it is removed where the joint opens)");
 		Connector k;
 		k.line = int(i);
 		k.door = type == "door";
 		k.a = g.verts[size_t(gl.v1)];
 		k.b = g.verts[size_t(gl.v2)];
 		k.len = std::hypot(k.b.x - k.a.x, k.b.y - k.a.y);
-		if (k.len < 64 || k.len > 512)
-		{
-			c.Add("BadConnector", true, where + ": length " + FormatNumber(k.len) + " (64 to 512)");
-			continue;
-		}
+		if (k.len < 1) continue;
+		if (k.len < 32) c.Add("NarrowConnector", false, where + ": length " + FormatNumber(k.len) + " (under 32: the player does not fit, the connector is not used)");
+		else if (k.len < 64) c.Add("NarrowConnector", false, where + ": length " + FormatNumber(k.len) + " (under 64: a narrow joint)");
+		else if (k.len > 512) c.Add("WideConnector", false, where + ": length " + FormatNumber(k.len) + " (over 512: a wide connector)");
 		k.n = {-(k.b.y - k.a.y) / k.len, (k.b.x - k.a.x) / k.len};
 		k.axis = k.a.x == k.b.x || k.a.y == k.b.y;
 		k.sector = gl.front;
@@ -276,8 +279,15 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			k.floor = sp.floor;
 			k.ceil = sp.ceil;
 		}
-		if (k.ceil - k.floor < 72) c.Add("BadConnector", true, where + ": headroom " + FormatNumber(k.ceil - k.floor) + " (72 or more)");
-		if (g.sectors[size_t(k.sector)].hazard >= 2) c.Add("BadConnector", true, where + ": in front of a sector that kills (Damage_InstantDeath)");
+		// headroom: under the passage height nobody gets through; under 72 the joint is low (crouching under 56): a warning
+		if (k.ceil - k.floor < g.passHeight)
+			c.Add("LowConnector", false, where + ": headroom " + FormatNumber(k.ceil - k.floor) + " (under " + FormatNumber(g.passHeight) + ": nobody gets through, the connector is not used)");
+		else if (k.ceil - k.floor < 72)
+			c.Add("LowConnector", false, where + ": headroom " + FormatNumber(k.ceil - k.floor) + " (under 72" + (k.ceil - k.floor < 56 ? ", the player crouches)" : ")"));
+		// a deadly sector kills on its own floor only: with a solid 3D floor the connector stands on it; without one the
+		// author decides (the joint is at the floor of the sector), with a warning
+		if (g.sectors[size_t(k.sector)].hazard >= 2 && g.sectors[size_t(k.sector)].spaces[size_t(g.sectors[size_t(k.sector)].main)].onFloor)
+			c.Add("DeadlyConnector", false, where + ": in front of a sector that kills (Damage_InstantDeath) with no solid 3D floor to walk on");
 		const int side = l.Int("sidefront", -1);
 		k.wall = side >= 0 && size_t(side) < p.doc.sides.size() ? p.doc.sides[size_t(side)].Str("texturemiddle", "-") : "-";
 		// nothing within 32 units outside the connector
@@ -308,12 +318,13 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			hit = hit && t0 <= t1;
 			if (hit)
 			{
-				c.Add("BadConnector", true, where + ": line " + std::to_string(j) + " lies within 32 units outside the connector");
+				c.Add("CrowdedConnector", false, where + ": line " + std::to_string(j) + " lies within 32 units outside the connector (if the joint meets it, the assembler tries another way)");
 				clear = false;
 				break;
 			}
 		}
-		if (clear && k.ceil - k.floor >= 72 && !gl.special) p.conns.push_back(k);
+		(void)clear;
+		if (k.len >= 32 && k.ceil - k.floor >= g.passHeight) p.conns.push_back(k);
 	}
 
 	// control sectors: the front of a control special (3D floor, transfer of

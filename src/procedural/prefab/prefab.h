@@ -104,6 +104,7 @@ struct Prefab
 struct PrefabEnv
 {
 	ClassifyThing classify = DoomThingClass;
+	bool crouch = true; // the player may crouch (the default of the engine; PROCINFO crouch = 0 forbids it)
 };
 
 Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env);

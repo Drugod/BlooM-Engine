@@ -64,7 +64,10 @@ struct GThing
 class MapGeom
 {
 public:
-	explicit MapGeom(const UdmfDoc& doc);
+	// passHeight: the smallest gap the player gets through. 28 when crouching is allowed (crouchfactor 0.5 of the
+	// 56 units of the player, the default of the engine), 56 when a mod forbids it (PROCINFO crouch = 0).
+	explicit MapGeom(const UdmfDoc& doc, double passHeight = 28);
+	double passHeight = 28;
 
 	std::vector<Vec2> verts;
 	std::vector<GLine> lines;

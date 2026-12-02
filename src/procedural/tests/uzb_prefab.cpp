@@ -8,8 +8,18 @@
 //   uzb_prefab mass --procinfo <file> [--episode E] --seeds N [--maps M] [--first F] [--report <md>] <wad|dir>...
 //       builds N seeds x M maps twice and reports verification, causes of
 //       rejected attempts, times and determinism
+//   uzb_prefab json <wad>...
+//       the verdict of each prefab as JSON, one line per map (as uzb_prefab serve
+//       and the WebAssembly validator of Prefab Forge answer)
+//   uzb_prefab serve [--port 8765] [--root <dir>] [--resource <wad|pk3>]...
+//       the validator for Prefab Forge: an HTTP server on 127.0.0.1 only that
+//       serves the files of <dir> (index.html...) and answers POST /check?name=M
+//       (body: a TEXTMAP) with the verdict of the engine as JSON. The resources
+//       (IWAD, mod) are listed at GET /resources and read at GET /resource/N,
+//       with HTTP byte ranges, for the textures of the 3D view
 #include "../proc_info.h"
 #include "../prefab/prefab_assembler.h"
+#include "../prefab/prefab_check.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +31,25 @@
 #include <map>
 #include <set>
 #include <sstream>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using Socket = SOCKET;
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+using Socket = int;
+#define INVALID_SOCKET (-1)
+#define closesocket close
+#endif
 
 using BloomProc::ProcInfo;
 using BloomProc::ParseProcInfo;
@@ -273,6 +302,222 @@ int Explain(std::vector<std::string> args)
 	return 0;
 }
 
+// --- serve: the validator of Prefab Forge -----------------------------------
+
+bool SendAll(Socket s, const std::string& data)
+{
+	for (size_t at = 0; at < data.size();)
+	{
+		const int n = send(s, data.data() + at, int(std::min<size_t>(data.size() - at, 1 << 20)), 0);
+		if (n <= 0) return false;
+		at += size_t(n);
+	}
+	return true;
+}
+
+void Reply(Socket s, int status, const char* reason, const std::string& type, const std::string& body)
+{
+	std::ostringstream h;
+	h << "HTTP/1.1 " << status << " " << reason << "\r\nContent-Type: " << type << "\r\nContent-Length: " << body.size()
+	  << "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+	SendAll(s, h.str() + body);
+}
+
+// One request: GET of a file of the root folder (no subfolders), GET /ping,
+// POST /check. Requests for another host are refused (DNS rebinding).
+// A file, whole or one byte range, streamed in blocks of 1 MB (a PK3 of hundreds of MB is never held in memory).
+void SendFile(Socket s, const fs::path& file, const std::string& range)
+{
+	std::error_code error;
+	const uint64_t total = fs::file_size(file, error);
+	if (error) return Reply(s, 404, "Not Found", "text/plain", "not found");
+	uint64_t from = 0, to = total ? total - 1 : 0;
+	const bool partial = range.rfind("bytes=", 0) == 0;
+	if (partial)
+	{
+		const size_t dash = range.find('-', 6);
+		try
+		{
+			from = std::stoull(range.substr(6, dash - 6));
+			if (dash != std::string::npos && dash + 1 < range.size()) to = std::min<uint64_t>(to, std::stoull(range.substr(dash + 1)));
+		}
+		catch (const std::exception&)
+		{
+			return Reply(s, 416, "Range Not Satisfiable", "text/plain", "bad range");
+		}
+		if (from >= total || from > to) return Reply(s, 416, "Range Not Satisfiable", "text/plain", "bad range");
+	}
+	uint64_t count = total ? to - from + 1 : 0;
+	std::ostringstream h;
+	h << "HTTP/1.1 " << (partial ? "206 Partial Content" : "200 OK") << "\r\nContent-Type: application/octet-stream\r\nContent-Length: " << count
+	  << "\r\nAccept-Ranges: bytes\r\n";
+	if (partial) h << "Content-Range: bytes " << from << "-" << to << "/" << total << "\r\n";
+	h << "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+	if (!SendAll(s, h.str())) return;
+	std::ifstream in(file, std::ios::binary);
+	in.seekg(std::streamoff(from));
+	std::vector<char> block(1 << 20);
+	while (count > 0 && in)
+	{
+		in.read(block.data(), std::streamsize(std::min<uint64_t>(count, block.size())));
+		const size_t got = size_t(in.gcount());
+		if (!got || !SendAll(s, std::string(block.data(), got))) return;
+		count -= got;
+	}
+}
+
+void Handle(Socket s, const fs::path& root, const std::vector<fs::path>& resources, int port)
+{
+	std::string in;
+	char buf[65536];
+	size_t head = std::string::npos;
+	while ((head = in.find("\r\n\r\n")) == std::string::npos)
+	{
+		const int n = recv(s, buf, sizeof(buf), 0);
+		if (n <= 0 || in.size() > (1 << 16)) return;
+		in.append(buf, size_t(n));
+	}
+	std::istringstream lines(in.substr(0, head));
+	std::string method, target, line;
+	lines >> method >> target;
+	std::getline(lines, line);
+	size_t length = 0;
+	std::string host, range;
+	while (std::getline(lines, line))
+	{
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		const size_t colon = line.find(':');
+		if (colon == std::string::npos) continue;
+		std::string key = line.substr(0, colon), value = line.substr(colon + 1);
+		for (auto& c : key) c = char(tolower(c));
+		value.erase(0, value.find_first_not_of(' '));
+		if (key == "content-length") length = size_t(std::stoull(value));
+		if (key == "host") host = value;
+		if (key == "range") range = value;
+	}
+	if (host != "127.0.0.1:" + std::to_string(port) && host != "localhost:" + std::to_string(port))
+		return Reply(s, 403, "Forbidden", "text/plain", "only http://127.0.0.1:" + std::to_string(port) + "/");
+	if (length > (64u << 20)) return Reply(s, 413, "Payload Too Large", "text/plain", "too large");
+	std::string body = in.substr(head + 4);
+	while (body.size() < length)
+	{
+		const int n = recv(s, buf, sizeof(buf), 0);
+		if (n <= 0) return;
+		body.append(buf, size_t(n));
+	}
+	const size_t q = target.find('?');
+	const std::string path = target.substr(0, q), query = q == std::string::npos ? "" : target.substr(q + 1);
+	if (method == "POST" && path == "/check")
+	{
+		std::string name = "PREFAB";
+		if (query.rfind("name=", 0) == 0)
+		{
+			name.clear();
+			for (char c : query.substr(5))
+				if (isalnum(static_cast<unsigned char>(c)) || c == '_') name += char(toupper(static_cast<unsigned char>(c)));
+		}
+		return Reply(s, 200, "OK", "application/json", CheckJson(name.substr(0, 8), body));
+	}
+	if (method == "GET" && path == "/resources")
+	{
+		std::ostringstream j;
+		j << "[";
+		for (size_t i = 0; i < resources.size(); ++i)
+		{
+			std::error_code error;
+			j << (i ? "," : "") << "{\"name\":" << JsonString(resources[i].filename().string()) << ",\"size\":" << fs::file_size(resources[i], error) << "}";
+		}
+		j << "]";
+		return Reply(s, 200, "OK", "application/json", j.str());
+	}
+	if (method == "GET" && path.rfind("/resource/", 0) == 0)
+	{
+		const std::string index = path.substr(10);
+		if (!index.empty() && index.size() < 4 && std::all_of(index.begin(), index.end(), [](char c) { return c >= '0' && c <= '9'; }) &&
+			std::stoul(index) < resources.size())
+			return SendFile(s, resources[std::stoul(index)], range);
+		return Reply(s, 404, "Not Found", "text/plain", "not found");
+	}
+	if (method == "GET" && path == "/ping") return Reply(s, 200, "OK", "application/json", "{\"validator\":\"uzb_prefab\",\"recipe\":" + std::to_string(AssemblerRecipe) + "}");
+	if (method == "GET")
+	{
+		const std::string file = path == "/" ? "index.html" : path.substr(1);
+		const bool plain = !file.empty() && file.find("..") == std::string::npos &&
+						   std::all_of(file.begin(), file.end(), [](char c) { return isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-'; });
+		if (plain && fs::is_regular_file(root / file))
+		{
+			const auto bytes = ReadFile(root / file);
+			const std::string ext = fs::path(file).extension().string();
+			const std::string type = ext == ".html" ? "text/html; charset=utf-8" : ext == ".js" ? "text/javascript" : ext == ".css" ? "text/css"
+								   : ext == ".md" || ext == ".txt" ? "text/plain; charset=utf-8" : ext == ".png" ? "image/png" : "application/octet-stream";
+			return Reply(s, 200, "OK", type, std::string(bytes.begin(), bytes.end()));
+		}
+	}
+	Reply(s, 404, "Not Found", "text/plain", "not found");
+}
+
+int JsonVerdicts(const std::vector<std::string>& args)
+{
+	for (const auto& f : Inputs(args))
+		for (const auto& [name, text] : UdmfMaps(ReadWad(ReadFile(f))))
+			std::printf("%s\t%s\n", name.c_str(), CheckJson(name, text).c_str());
+	return 0;
+}
+
+int Serve(std::vector<std::string> args)
+{
+	const int port = std::stoi(Option(args, "--port", "8765"));
+	const fs::path root = fs::absolute(Option(args, "--root", "."));
+	// the resources for the textures, in load order (IWAD first); only these files are served besides the root
+	std::vector<fs::path> resources;
+	for (std::string r; !(r = Option(args, "--resource", "")).empty();)
+	{
+		if (!fs::is_regular_file(r)) throw std::runtime_error("resource not found: " + r);
+		resources.push_back(fs::absolute(r));
+	}
+#ifdef _WIN32
+	WSADATA wsa;
+	if (WSAStartup(MAKEWORD(2, 2), &wsa)) throw std::runtime_error("cannot start Winsock");
+#endif
+	const Socket server = socket(AF_INET, SOCK_STREAM, 0);
+	if (server == INVALID_SOCKET) throw std::runtime_error("cannot create a socket");
+#ifdef _WIN32
+	BOOL exclusive = TRUE;
+	setsockopt(server, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
+#endif
+	sockaddr_in addr{};
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(uint16_t(port));
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // this computer only
+	if (bind(server, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(server, 16) != 0)
+		throw std::runtime_error("port " + std::to_string(port) + " is in use (is the validator already running?)");
+	std::printf("UZBloom prefab validator for Prefab Forge: http://127.0.0.1:%d/ (this computer only)\nServing %s\n", port, root.string().c_str());
+	for (const auto& r : resources) std::printf("Texture resource: %s\n", r.string().c_str());
+	std::printf("Close this window to stop it.\n");
+	std::fflush(stdout);
+	for (;;)
+	{
+		const Socket c = accept(server, nullptr, nullptr);
+		if (c == INVALID_SOCKET) continue;
+#ifdef _WIN32
+		DWORD timeout = 10000;
+		setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+#else
+		timeval timeout{10, 0};
+		setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+#endif
+		try
+		{
+			Handle(c, root, resources, port);
+		}
+		catch (const std::exception& e)
+		{
+			Reply(c, 500, "Internal Server Error", "text/plain", e.what());
+		}
+		closesocket(c);
+	}
+}
+
 int Mass(std::vector<std::string> args)
 {
 	const std::string procinfo = Option(args, "--procinfo", nullptr);
@@ -392,6 +637,8 @@ int main(int argc, char** argv)
 		if (!std::strcmp(argv[1], "mass")) return Mass(args);
 		if (!std::strcmp(argv[1], "explain")) return Explain(args);
 		if (!std::strcmp(argv[1], "fix")) return Fix(args);
+		if (!std::strcmp(argv[1], "serve")) return Serve(args);
+		if (!std::strcmp(argv[1], "json")) return JsonVerdicts(args);
 	}
 	catch (const std::exception& e)
 	{

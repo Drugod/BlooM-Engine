@@ -97,6 +97,7 @@ Las opciones del ensamblador son las `config` de `defaults` o del episodio. Ning
 | `zonecluster` | 0–1, probabilidad de que una sala conserve la zona de la anterior | 0,75 |
 | `hallways`, `doors` | 0–1, probabilidad de pasillo tras una sala y de puerta en una junta | 0,3 y 0,3 |
 | `corridors` | 0/1, pasillos generados donde no cabe ninguna pieza | 1 |
+| `crouch` | 0/1, el jugador puede agacharse: los pasos de 28 unidades cuentan como camino (con 0, solo los de 56) | 1 |
 | `keys` | `"tipo:cerradura[:textura],..."`, llaves y su número de cerradura (`LOCKDEFS`) | ninguna |
 | `maxkeys` | máximo de llaves por mapa (además, 1 + (mapa − 1) / 2) | 3 |
 | `door`, `doortrack` | texturas de las puertas y de sus guías | sin puertas |

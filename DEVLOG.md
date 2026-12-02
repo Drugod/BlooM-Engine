@@ -173,3 +173,160 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - **Corrección tras la primera partida del responsable:** `-procexport` fallaba en un runtime sin `build-procedural-generated/`, porque la exportación de la campaña no creaba la carpeta. Corregido en `ExportCampaignMap`; el smoke lo cubre ahora.
 - **Pendiente:** Ultimate Doom Builder y partidas del responsable; prefabs por referencia al IWAD.
 - No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge y 3D floors
+
+- **Pregunta del responsable:** cómo exportar como prefab un suelo Doom «contaminado» con hiedra o hierba hecha con un 3D floor.
+- **Causa del problema:** el 3D floor vive en un sector de control apartado, y Prefab Forge solo copiaba los sectores seleccionados.
+- **Cambios en `prefabforge/index.html`:**
+  - incluye los sectores de control (160, 209, 210, 211, 50) que apuntan a la selección, con vértices propios y apartados bajo la pieza;
+  - validación más próxima a la del motor;
+  - reapertura del WAD sin renumerar;
+  - `Validar-prefabs.bat`.
+- **Motor:** `sideback = -1` se normaliza al leer un prefab.
+- **Verificado** con 3D floors reales de BlooM y con mapas ensamblados.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: validador al momento y vista 3D
+
+- **Petición del responsable:** validar cada prefab antes de exportar, para corregirlo al momento.
+  - `uzb_prefab serve`: el mismo validador del motor, por HTTP local.
+  - `PrefabForge.bat` lo arranca y abre la herramienta.
+  - La herramienta muestra el veredicto con explicaciones en castellano y marca en el mapa las líneas que fallan y dónde se corta el camino.
+- **Petición del responsable:** vista 3D con Q (WASD sin colisiones, ratón, Espacio/C) para entender lo que se ve desde arriba. Implementada con WebGL, sin dependencias; superficies coloreadas por textura, pendientes, 3D floors, overlays, cosas, conectores y marcas del validador.
+- Se sustituyó `prefabforge/UZBloom-format.md`, que estaba estropeado, por la especificación correcta, a petición del responsable.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: idiomas, pendientes y texturas
+
+- **Aviso al crear un prefab en BLM01** («Plane_Align on a cut edge»): las pendientes se convierten en planos explícitos al recortar, con el mismo cálculo que el motor. Se quitó el aviso de «lumps locales».
+- **Interfaz en castellano e inglés**, con los mensajes del validador traducidos y una explicación de cómo corregir cada error.
+- **Texturas reales en la vista 3D**, leídas como el motor desde el IWAD y el mod, por rangos (el PK3 no se carga entero). Botón «Texturas…» y, con `PrefabForge.bat`, carga automática mediante `uzb_prefab serve --resource`. La carga automática se probó en Chrome.
+- **Tecla T** para mostrar u ocultar las cosas en 3D.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: ACS en piezas recortadas
+
+- **Cambio:** la herramienta nombra y marca en rojo las líneas con ACS, polyobject o portal, y añade un botón para quitar los especiales ACS y las marcas de polyobject o cámara.
+- **Comprobado** en Chrome con una pieza de BLM01: pasa de rechazada a válida.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: proyectos
+
+- **Proyectos:** botones «Guardar proyecto» y «Abrir proyecto», archivos `.pfproj` y atajo Ctrl+S. Cada prefab guarda de dónde salió (archivo, mapa y sectores).
+- **Corrección:** los archivos abiertos se suman como recursos de texturas, así que los prefabs ya no se quedan sin texturas al abrir el WAD exportado.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: reconexión automática
+
+- La página se reconecta sola al validador cuando este vuelve.
+- Mensajes distintos para `index.html` abierto directamente y para validador cerrado.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: validador dentro de la página
+
+- **Decisión del responsable:** integrar el validador en `index.html` compilando a WebAssembly el código del motor, en lugar de reescribirlo en JavaScript. Autorizó instalar Emscripten.
+- **Resultado:**
+  - la página funciona abierta como archivo, sin servidor;
+  - sus veredictos son idénticos a los del validador nativo en 348 prefabs;
+  - «Texturas…» recuerda el IWAD y el mod entre sesiones.
+- **`PrefabForge.bat`:** sigue disponible y es opcional.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: conectores aislados
+
+- **Cambio:** el veredicto incluye qué conectores se alcanzan desde cada uno, y el botón «Desmarcar conectores aislados» deja la pieza válida en un clic cuando el problema son conectores aislados.
+- **Origen:** pieza de BLM01 del responsable rechazada por el conector de la línea 117.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: elección automática de conectores
+
+- **Cambio:** el validador devuelve el suelo que alcanza cada conector, y la herramienta elige sola el mejor grupo de conectores (botón del editor) y avisa cuando ningún grupo lleva a mucho suelo.
+- **Origen:** pieza de BLM01 del responsable válida pero con 0 % de suelo alcanzable.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: conectores con clic
+
+- La lista de líneas del editor se sustituye por clic en el mapa, con candidatas visibles y etiqueta al pasar el ratón, a petición del responsable.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: motivo de las paredes que no pueden ser conector
+
+- La etiqueta del ratón explica por qué una pared no puede ser conector.
+- No se realizaron commits.
+
+## 2026-12-02 — Pasarelas sobre abismos mortales
+
+- **Corrección del modelo de navegación del validador y del ensamblador:** un sector `Damage_InstantDeath` solo mata en su suelo, como en el motor, así que una pasarela de 3D floor sólido sobre él es camino y puede llevar conectores.
+- **Detectado por el responsable** con BLM01 (189 de 214 sectores mortales tienen pasarela).
+- **Verificado:** pruebas nuevas, paridad y prueba masiva sin cambios.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: unir paredes partidas
+
+- Un clic une los trozos rectos de una pared del borde en una sola línea conector, a petición del responsable (pared de 63 + 128 unidades en BLM01).
+- No se realizaron commits.
+
+## 2026-12-02 — Conectores flexibles y nuevas herramientas de Prefab Forge
+
+- **Decisiones del responsable:** el techo bajo y el foso mortal sin pasarela pasan a ser avisos.
+- **Motor:**
+  - modela agacharse (altura de paso 28, opción `crouch` de `PROCINFO`);
+  - reconoce los 3D floors Vavoom.
+- **Prefab Forge:** parte paredes largas y quita especiales con confirmación.
+- **Verificado:** pruebas, paridad, prueba masiva y prueba de humo del motor.
+- No se realizaron commits.
+
+## 2026-12-02 — El autor elige los conectores
+
+- Los conectores que marca el autor se respetan; los problemas pasan a ser avisos.
+- En Prefab Forge, el clic marca cualquier pared exterior y Ctrl+clic hace los arreglos (unir, partir, quitar especial).
+- Los especiales se describen en castellano.
+- Verificado con pruebas, paridad, prueba masiva y prueba de humo.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: especiales con referencias fuera de la pieza
+
+- Botón para quitarlos, Ctrl+clic también en líneas interiores y exportación con pregunta en vez de bloqueo.
+- Origen: MAP05 del responsable.
+- No se realizaron commits.
+
+## 2026-12-02 — Prefab Forge: quitar sectores con Supr y deshacer
+
+- Selección de sectores dentro de una pieza, Supr para quitarlos y Ctrl+Z para deshacer cualquier cambio de la pieza.
+- No se realizaron commits.
+
+## 2026-12-02 — Partida procedural: muerte y momento de generación
+
+- **Detectado por el responsable:**
+  - al morir se volvía a generar el mapa en el que había muerto;
+  - al completar un nivel, el siguiente se generaba en el acto, antes de la pantalla de estadísticas.
+- **Causas:**
+  - la muerte carga el guardado automático; `ReadCampaign` reiniciaba la sesión (`StartSession` → `EndSession` vacía `C.maps`) y el mapa se reconstruía;
+  - `CampaignTransition` generaba el siguiente mapa dentro de `G_ChangeLevel`.
+- **Cambios** (`proc_campaign.cpp`, `g_level.cpp`):
+  - `ReadCampaign` conserva la sesión y sus mapas cuando la partida guardada es la que está en curso (misma semilla; versión y resumen ya comprobados). Otra partida, o un proceso nuevo, reconstruye como antes.
+  - `CampaignTransition` ya no genera: solo marca episodios completados y, con prefabs, pone el título del siguiente mapa (`PrefabTitle`), que la pantalla de estadísticas muestra.
+  - `FLevelLocals::DoLoadLevel` llama a `EnsureCampaignMap` antes de `Init()`, así que el mapa se genera al cargarse, después de las estadísticas.
+  - Con v20, las estadísticas muestran el nombre provisional del MAPINFO, porque el título lo elige el generador.
+- **Verificado:**
+  - motor con `prueba-mis-prefabs.pk3`, semilla 777: «generating PE1M2» no aparece mientras están las estadísticas;
+  - copia sin estadísticas: PE1M2 se genera al cargarse; muerte en PE1M2 con guardado automático `auto01.zds`: reaparece en (-3944, 3208, 200) sin volver a generar;
+  - `smoke_prefab_assembler.ps1` 5/5 OK; `smoke_uzbloom_campaign.ps1` en el runtime 1.5: 8/8 OK.
+- **Pendiente:** comprobar a mano el paso real por las estadísticas con teclado (con la ventana oculta, la prueba automática no puede pulsar una tecla).
+- No se realizaron commits.
+
+## 2026-12-02 — Limpieza de compilaciones de fases anteriores
+
+- **Borrado, con autorización del responsable** (carpetas ignoradas por Git, unos 8 GB):
+  - `build-runtime-phase0.1` … `build-runtime-phase1.2.9-v20` y `build-runtime-phase1.3-uzbloom-test`;
+  - `build-bloom-phase1`, los siete `build-procedural-tests*` y `build-phase14`;
+  - 110 registros `build-phase*.log`/`.err` de la raíz.
+- **Conservado:**
+  - `build-phase0-x64` (referencia obligatoria);
+  - `build-bloom-phase124a` (motor actual), `build-phase15`, `build-phase15-tests` y `build-runtime-phase1.5`;
+  - `build-runtime-phase1.3-uzbloom` y su `.zip`;
+  - `build-phase127-reference`, `build-phase128-reference` y `build-phase129-reference` (datos de paridad de v20; el responsable decidió conservar los 19 GB);
+  - después, también a petición del responsable, se borraron las carpetas pequeñas de corpus e historial `build-phase125` a `build-phase129` (unos 10 MB); `build-phase127/128/129-reference` siguen.
+- Los guiones de pruebas de fases cerradas (`smoke_detail.ps1`, `smoke_combat.ps1`, `smoke_director.ps1` y otros) apuntan por defecto a ejecutables borrados; para repetirlos hay que pasarles `-RuntimeDirectory build-runtime-phase1.5`.
+- Ningún archivo versionado cambió.

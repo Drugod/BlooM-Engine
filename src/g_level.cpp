@@ -1400,6 +1400,10 @@ void FLevelLocals::DoLoadLevel(const FString &nextmapname, int position, bool au
 	MapFName = MapName;
 	unsigned int i;
 
+	// UZBloom: the next procedural map is built here, when it loads (after
+	// the intermission of the previous one), before Init() reads its descriptor
+	BloomProc::EnsureCampaignMap(nextmapname.GetChars());
+
 	if (NextSkill >= 0)
 	{
 		UCVarValue val;

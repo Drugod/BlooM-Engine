@@ -508,7 +508,7 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& ca
 				xf.rot = r;
 				const Vec2 nb = xf.Turn(cb.n);
 				if (Dot(nb, ca.n) > -0.999999) { ++why[0]; continue; } // exactly opposite
-				if (std::min(ca.len, cb.len) < 64) { ++why[1]; continue; }
+				if (std::min(ca.len, cb.len) < 32) { ++why[1]; continue; } // the player is 32 wide
 				const Vec2 midB = xf.Turn(Mul(Add(cb.a, cb.b), 0.5));
 				xf.dx = target.x - midB.x;
 				xf.dy = target.y - midB.y;
@@ -632,6 +632,8 @@ void Builder::BuildJoint(const Joint& j)
 		}
 		L.SetInt("sideback", NewSide(js, "-", roomWall, roomWall));
 		Block& L2 = out.lines[size_t(line)];
+		// a connector the author marked on a wall with a special: the opened piece is a passage, not a switch
+		for (const char* k : {"special", "arg0", "arg1", "arg2", "arg3", "arg4", "arg0str"}) L2.Erase(k);
 		L2.SetFlag("twosided", true);
 		L2.Erase("blocking");
 		L2.Erase("blockeverything");
@@ -1110,7 +1112,7 @@ bool Builder::Verify(std::string& failure)
 			failure = "geometry: a side refers to a missing sector";
 			return false;
 		}
-	const MapGeom g(out);
+	const MapGeom g(out, opt.crouch ? 28 : 56);
 	const auto crossings = g.Crossings(4);
 	if (!crossings.empty())
 	{
@@ -1398,7 +1400,7 @@ bool Builder::Run(std::string& failure)
 				found = true;
 				break;
 			}
-		const MapGeom g0(out);
+		const MapGeom g0(out, opt.crouch ? 28 : 56);
 		if (!found)
 		{
 			// in the sector in front of a used connector of the start room
@@ -1555,6 +1557,7 @@ AssembleOptions ParseAssembleOptions(const std::vector<std::pair<std::string, st
 		else if (key == "hallways") o.hallways = Unit(key, v);
 		else if (key == "doors") o.doors = Unit(key, v);
 		else if (key == "corridors") o.corridors = Number(key, v) != 0;
+		else if (key == "crouch") o.crouch = Number(key, v) != 0;
 		else if (key == "maxkeys") o.maxKeys = int(Number(key, v));
 		else if (key == "keys")
 		{

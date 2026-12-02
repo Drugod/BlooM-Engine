@@ -1272,3 +1272,263 @@ Además, el jugador empezaba mirando una pared a pocos pasos. Ahora se aparta de
 Guía: `build-phase15/human-eval/GUIA-EVALUACION-1.5.md`. Lanzadores en `build-runtime-phase1.5/`: `Jugar-Prefabs-Ejemplo.bat` y `Jugar-Prefabs-BlooM.bat`.
 - Revisión en Ultimate Doom Builder: mapas en `build-phase15/dump-sample` y `dump-bloom`.
 - Partidas completas.
+
+### Prefab Forge: 3D floors y exportación (2026-12-02)
+
+Prefab Forge (`prefabforge/index.html`, herramienta del responsable) ajustada para exportar a UZBloom:
+- se lleva los sectores de control de los 3D floors y transferencias;
+- omite `sideback = -1`;
+- comprueba la franja de 32 unidades, las referencias, las cerraduras y los polyobjects;
+- reabre un WAD exportado sin renumerar.
+
+Pruebas, con su código ejecutado en Node 24 y un stub mínimo del DOM:
+- **Caso sintético:** sala con un parche de suelo (etiqueta 7) y su 3D floor de control lejos. La herramienta incluye el sector de control y conserva la línea 160. `uzb_prefab check` da el prefab por válido, y `explain` detecta el sector de control.
+- **BlooM real:** 37 extracciones de sectores con 3D floor de BLM01–09, INT00/01 y TESTMAP, con 70 sectores de control incluidos y apartados.
+  - `uzb_prefab` detecta los sectores de control en las 13 piezas comprobadas.
+  - La herramienta y el validador coinciden en referencias, conectores y cerraduras. La alcanzabilidad solo la comprueba `uzb_prefab`.
+- **Ensamblado:** 5 mapas con las piezas válidas (`uzb_prefab assemble`, semillas 1–5). Todos verificados. Cada línea 160/209/210/211/50 apunta a un sector existente del mapa, y los sectores de control quedan por debajo del mapa.
+- **Reapertura:** reabrir `ejemplos.wad` conserva MAP01–MAP03 y continúa en MAP04.
+
+Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda cara, de modo que el conector se rechazaba y, al renumerar, `-1` pasaba a ser un índice válido. Ahora `MakePrefab` lo normaliza. Prueba nueva en `prefab_tests`, que pasa; motor recompilado e instalado en `build-runtime-phase1.5`.
+
+### Prefab Forge: validación al momento y vista 3D (2026-12-02)
+
+- **`uzb_prefab serve`** (validador HTTP solo en 127.0.0.1), probado con `curl`:
+  - `/ping` responde;
+  - `/check` da el veredicto del motor: prefab sintético válido con 1 sector de control; con un especial ACS en el conector, rechazado con `UnsupportedSpecial`, `BadConnector` y `NoConnector`; con la pieza BlooM MAP16, `Unreachable` y las 4 líneas de corte;
+  - `../AGENTS.md` da 404 y otro `Host` da 403.
+- **`PrefabForge.bat`:** probado en el puerto 8766 sin abrir el navegador; arranca el validador, que sirve la página.
+- **Vista 3D:** la geometría se construye con el código de la página en Node para todos los mapas de `bloom.pk3` (BLM01–09, INT00/01, TESTMAP, TESTMAP2, TITLEMAP), sin errores ni valores no finitos, de 3 a 357 ms (BLM07, 5.628 sectores).
+- **Chrome 158 sin ventana** (DevTools Protocol, WebGL con SwiftShader), con el mapa sintético y con BLM09:
+  - Q activa la vista 3D y la desactiva, y la vista cenital vuelve centrada en la cámara;
+  - W desplaza unas 220 unidades en 0,5 s, y el ratón gira la cámara;
+  - el prefab se valida al momento («VÁLIDO, 4 sectores de control» en BLM09);
+  - sin errores de consola. Capturas revisadas.
+- **No probado:** la captura del ratón con clic (Pointer Lock), porque Chrome sin ventana no la permite. El giro con el botón izquierdo arrastrado sí se probó.
+- **Límite conocido de la vista 3D:** sin texturas reales; donde el lateral de un 3D floor coincide con una pared se ve un rayado.
+
+### Prefab Forge: castellano/inglés, pendientes y texturas reales (2026-12-02)
+
+- **Pendientes `Plane_Align`** en bordes cortados: ahora se convierten en planos explícitos con el algoritmo de `MapLoader::AlignPlane` (`src/maploader/slopes.cpp`).
+  - 12 pendientes reales de BLM01–03.
+  - En cada una, el plano pasa por los extremos de la línea a la altura del sector de referencia y por el vértice más lejano a la altura propia. Error máximo: 1,6·10⁻⁹ unidades.
+  - Normales bien orientadas y especial 181 eliminado.
+  - `uzb_prefab check`: sin errores de formato.
+  - Origen del problema: el responsable lo encontró al crear un prefab en BLM01. También se quitó el aviso de «lumps locales», que no aplica a UZBloom; solo queda una nota si el mapa tiene ACS.
+- **Castellano/inglés** (Chrome sin ventana):
+  - el botón cambia los textos de la cabecera, los paneles, el editor, la colección, la barra de estado y los veredictos, y se recuerda;
+  - los mensajes del validador se traducen; probado con un ACS en el conector y con la pieza MAP16 (`Unreachable`);
+  - sin errores de consola.
+- **Texturas reales en la vista 3D:**
+  - **Node, con `Doom2.wad` + `bloom.pk3`:** el registro se construye en 15 ms (2.860 texturas de pared, 162 flats, 538 parches). Todas las texturas que usan los 14 mapas de `bloom.pk3` se encuentran, entre 7 y 348 por mapa. Se decodifican compuestas de Doom II, flats, `textures/*.lmp` y compuestas del `TEXTURE1` de BlooM.
+  - **Chrome**, con los recursos cargados con el botón «Texturas…»:
+    - BLM09: 33/33 texturas en 1,1 s;
+    - BLM01: 169/169 en 5 s;
+    - BLM02: 187/187 en 4 s;
+    - sin errores de consola. Capturas revisadas.
+- **`uzb_prefab serve --resource`**, probado después de que el responsable cerrara el validador de prueba que bloqueaba el ejecutable:
+  - `/resources` lista `Doom2.wad` y `bloom.pk3`;
+  - los rangos devuelven 206 con `Content-Range` (cabecera `IWAD`, final del PK3);
+  - un índice inexistente da 404 y un rango fuera del archivo, 416.
+  - En Chrome, sin usar el botón, las texturas llegan solas: BLM01, 169/169 en 4,2 s; BLM09, 33/33 en 1,1 s. Sin errores de consola.
+
+### Prefab Forge: líneas con ACS (2026-12-02)
+
+- **Origen:** el responsable recibió «UnsupportedSpecial» sin saber qué línea fallaba (BLM01 tiene 62 líneas con ACS). El «validador no conectado» de su captura se debió a un validador de prueba con tiempo límite que ocupaba el puerto y que después se cerró.
+- **Cambios:**
+  - la comprobación básica nombra las líneas y las cosas con especiales no admitidos y las marca en rojo;
+  - el botón «Quitar ACS y cosas no admitidas» las limpia.
+- **Prueba en Chrome**, con un validador de prueba en el puerto 8770: una pieza de BLM01 con 10 sectores.
+  - Antes: líneas 16 y 52 (especial 80, ACS) y cosa 5 (tipo 9301), rechazada con 3 errores.
+  - Después del botón: «VÁLIDO (2 sectores de control)».
+  - Sin errores de consola.
+
+### Prefab Forge: proyectos y texturas de los prefabs (2026-12-02)
+
+- **Causa de que los prefabs se vieran sin texturas:** abrir un segundo archivo en «Abrir WAD / PK3» (por ejemplo, el WAD de prefabs exportado) sustituía al anterior como recurso de texturas. Ahora se suman.
+  - Prueba en Chrome, sin recursos del validador: se abre `bloom.pk3` y luego un WAD de 37 prefabs.
+  - Recursos: `bloom.pk3, bloom3d.wad`. Un prefab en 3D muestra 11 de 11 texturas.
+- **Proyecto `.pfproj`** (JSON): la colección se guarda y se vuelve a abrir idéntica (37 prefabs: UDMF, avisos y notas iguales; siguiente número 38). El indicador de cambios sin guardar se activa al añadir, editar o quitar.
+- **No probado:** el diálogo «Guardar como» de Chrome (`showSaveFilePicker`), porque Chrome sin ventana no puede abrirlo. La serialización del proyecto y su apertura sí se probaron.
+
+### Prefab Forge: reconexión con el validador (2026-12-02)
+
+- **Origen:** el responsable vio de nuevo «no conectado». La página seguía abierta y el validador que la servía se había cerrado; antes no se reconectaba.
+- **Cambios:**
+  - la página reintenta cada 3 s y, al volver el validador, recarga los recursos y comprueba otra vez todos los prefabs;
+  - el mensaje distingue entre `index.html` abierto directamente y validador cerrado.
+- **Prueba en Chrome** (puerto 8772), con una pieza de BLM01:
+  - «VÁLIDO»;
+  - con el validador cerrado por tiempo, «no responde… se reconecta sola»;
+  - al arrancar otro validador, «conectado de nuevo» y otra vez «VÁLIDO», sin recargar la página.
+
+### Prefab Forge: validador integrado en WebAssembly (2026-12-02)
+
+- **Autorización:** el responsable autorizó instalar Emscripten. Está en `C:\Users\angon\emsdk`, fuera del repositorio; la versión es la última de emsdk de esa fecha.
+- **Código compartido:**
+  - `CheckJson` pasó a `src/procedural/prefab/prefab_check.cpp`, compartido por `uzb_prefab serve`, el nuevo `uzb_prefab json` y la entrada WebAssembly `uzb_check` (`prefab_wasm.cpp`);
+  - `src/procedural/tests/build_prefab_wasm.py` compila (`-O2`, `SINGLE_FILE`) y lo incrusta en `prefabforge/index.html` (343 KB);
+  - `prefab_tests` sigue pasando.
+- **Paridad:** 348 prefabs (24 del ejemplo genérico, 270 recortes de BlooM, 37 extracciones de 3D floors, 12 pendientes, ejemplos y sintéticos). Veredicto JSON del módulo WebAssembly en Node frente a `uzb_prefab json`: **348/348 idénticos byte a byte**; 1,2 ms por prefab.
+- **Chrome con la página abierta como archivo (`file://`)**, sin servidor:
+  - validador listo en 166 ms;
+  - pieza de BLM01 con ACS: rechazada con 3 errores y «VÁLIDO» tras el botón;
+  - texturas desde archivos, 28/28; el IWAD se lee primero aunque se eligió el segundo;
+  - contexto seguro, File System Access e IndexedDB disponibles;
+  - sin errores de consola.
+- **No probado:** el selector nativo de archivos y el recordatorio entre sesiones, porque Chrome sin ventana no puede mostrar el selector. El almacenamiento en IndexedDB sí se probó.
+
+### Prefab Forge: conectores aislados (2026-12-02)
+
+- **Origen:** pieza de BLM01 del responsable rechazada con 12 errores `Unreachable`: el conector de la línea 117 no se alcanzaba desde los demás. Además, `UnreachableArea` (25 % del suelo).
+- **`CheckJson`** devuelve también `reach`: los conectores que se alcanzan desde cada conector, con `ExploreFrom` como `MakePrefab`.
+  - Paridad del WebAssembly con el nativo, repetida: 348/348 idénticos.
+- **Botón «Desmarcar conectores aislados»:** se queda con la clase más grande de conectores mutuamente alcanzables y marca en rojo los demás.
+  - Un primer intento, basado solo en los mensajes, desmarcaba de uno en uno sin resolver la pieza: el validador solo compara con el primer conector. Se sustituyó.
+- **Prueba en Chrome (`file://`)** con la pieza BlooM MAP16: «RECHAZADO, 12 errores» pasa a «VÁLIDO» en un clic (desmarca las líneas 0, 36, 37 y 38; quedan 9 conectores).
+  - Repetida la prueba de ACS y texturas: sin cambios, sin errores de consola.
+
+### Prefab Forge: elección automática de conectores (2026-12-02)
+
+- **Origen:** la pieza del responsable quedó «VÁLIDA» pero con «0 % del suelo». Sus conectores daban a franjas finas (las de BlooM para la hiedra y los marcos) que se comunican entre sí y no con la sala. El botón de conectores aislados elegía el grupo con más conectores, no el que lleva a más suelo.
+- **`CheckJson`** devuelve `area`: el % del suelo alcanzado desde cada conector, con la fórmula de `UnreachableArea`.
+  - Paridad WebAssembly/nativo repetida: 349/349 idénticos.
+- **Puntuación de un grupo:** suelo alcanzado × (1 + 0,15 × (conectores − 1), con un máximo de 4). La usan el botón nuevo «Elegir conectores automáticamente» (marca todos los candidatos, consulta al validador y aplica el mejor grupo) y el de conectores aislados.
+  - El editor muestra el % de cada conector.
+  - La línea morada se dibuja también con el aviso `UnreachableArea`.
+- **Prueba en Chrome (`file://`):** pieza de BLM01 de 459 sectores alrededor de la pirámide, con ACS quitado.
+  - Antes: rechazada, 8 conectores, 0 % del suelo.
+  - El botón tarda 137 ms y deja 14 conectores que se alcanzan entre sí: «VÁLIDO» con el 17 % del suelo y el aviso de poco suelo (la selección de prueba es arbitraria).
+  - Sin errores de consola.
+
+### Prefab Forge: conectores con clic en el mapa (2026-12-02)
+
+- **Petición del responsable:** quitar la lista de líneas del editor y elegir los conectores en el mapa.
+- **Cómo funciona:**
+  - candidatas en gris discontinuo, abiertos en cian y puertas en naranja;
+  - el clic cicla pared → abierto → puerta → pared;
+  - al pasar el ratón, una etiqueta muestra el estado y el % de suelo.
+- **Prueba en Chrome (`file://`) con eventos reales de ratón** (DevTools `Input.dispatchMouseEvent`), con la pieza MAP16:
+  - el editor no tiene botones de línea;
+  - la etiqueta dice «Línea 0: abierto · lleva al 54.8 % del suelo»;
+  - los clics dan puerta → pared → abierto → puerta, y el validador se actualiza;
+  - con una marca elegida, el clic no cambia el conector;
+  - sin errores de consola.
+
+### Prefab Forge: por qué una pared no puede ser conector (2026-12-02)
+
+- **Cambio:** al pasar el ratón por cualquier línea de un prefab, la etiqueta dice si puede cambiar o por qué no; el clic en una que no puede lo repite en la barra de estado. Las reglas son las de `connOK` y el validador.
+- **Prueba en Chrome** con una zona de BLM01 alrededor de la pirámide (1.019 líneas, 49 candidatas):
+  - el resto se reparte en 639 líneas interiores, unas 250 de menos de 64 unidades, 104 sin 72 de altura libre, 89 delante de fosos mortales, 36 con especial y 33 con otra línea a menos de 32 unidades por fuera;
+  - etiqueta y estado: «Línea 5: no puede ser conector — mide 8 unidades (mínimo 64)»;
+  - sin errores de consola.
+
+### Pasarelas sobre abismos mortales (2026-12-02)
+
+- **Origen:** el responsable vio que una salida de la sala de rejilla de BLM01 se rechazaba como «foso mortal» aunque en el mapa da paso. En BLM01, 189 de los 214 sectores mortales tienen encima un 3D floor sólido: pasarelas `FLOOR3_3` sobre un abismo con suelo `F_SKY1` a −216.
+- **Causa:** el modelo de navegación trataba como infranqueable todo el sector mortal. En el motor, `P_ActorInSpecialSector` (`src/playsim/p_spec.cpp`) solo aplica el daño sobre `LowestFloorAt`, y `Damage_InstantDeath` no daña en el aire.
+- **Corrección:**
+  - `prefab_geom.cpp`: solo es mortal el espacio sobre el suelo propio del sector, y el jugador se apoya en el primer espacio sobre un 3D floor sólido;
+  - `prefab.cpp`: el conector se acepta si tiene pasarela y se une a su altura;
+  - Prefab Forge (`standFloor`) aplica la misma regla.
+- **Pruebas nuevas en `prefab_tests`:**
+  - un abismo sin pasarela corta el camino;
+  - con pasarela se cruza;
+  - un conector ante el abismo se rechaza sin pasarela y con ella se apoya a su altura (0).
+  - Todas pasan.
+- **Paridad WebAssembly/nativo:** 349/349.
+- **Prueba masiva** (1.024 semillas × 7 mapas, dos veces): mismos resultados que antes en ambos conjuntos.
+  - Ejemplo: 7.168 verificados, 99,94 % al primer intento.
+  - BlooM recortado: 7.168 verificados, 89,3 %, 878 rechazos «too few rooms».
+  - Deterministas.
+  - Informes: `build-phase15/mass-sample-walkway.md` y `mass-bloom-walkway.md`. Los tiempos medios, 2,0 y 13,6 ms, se midieron con la máquina ocupada por una compilación.
+- **Pieza de BLM01 alrededor de la pirámide** (Chrome): el mejor grupo de conectores pasa del 17,8 % al 33,5 % del suelo (19 conectores, «VÁLIDO»).
+- **Motor** recompilado e instalado en `build-runtime-phase1.5`.
+
+### Prefab Forge: unir trozos de una pared recta (2026-12-02)
+
+- **Origen:** en la sala de rejilla de BLM01, la pared oeste estaba partida en dos trozos rectos; uno medía 63 unidades y no podía ser conector.
+- **Cambio:** `wallChain` encuentra la pared recta entera (trozos de una cara, mismo sector, sin especial, colineales, con vértices de grado 2) y `mergeWall` la une en una línea y la marca como conector. Antes comprueba en una copia que la línea unida cumple `connOK`; los vértices y sidedefs se renumeran.
+- **Prueba en Node**, con una pieza de BLM01 de 459 sectores: 8 trozos cortos se pueden unir en paredes válidas.
+  - Al unir las líneas 194 y 193 (184 unidades) quedan 1.631 líneas, 1.206 vértices y 2.864 sidedefs (uno menos de cada).
+  - `uzb_prefab json` acepta la línea unida como conector, sin `BadGeometry`.
+- **Prueba en Chrome con ratón:** la etiqueta ofrece unir («2 líneas, 184 unidades»), el clic las une y queda el aviso con los números; sin errores de consola.
+
+### Agacharse, fosos sin pasarela, 3D floors Vavoom, partir paredes y quitar especiales (2026-12-02)
+
+- **Decisiones del responsable:**
+  - techo bajo en un conector: aviso, no bloqueo (en BlooM el jugador se agacha);
+  - foso mortal sin pasarela: aviso, decide el autor;
+  - herramientas para partir paredes largas y quitar especiales.
+- **Motor** (`prefab_geom`, `prefab`, `prefab_assembler`, `proc_campaign`):
+  - altura de paso de 28 (`crouchfactor` mínimo 0,5 de 56, según `p_user.cpp`/`player.zs`) o de 56 con `PROCINFO crouch = 0`;
+  - conectores: aviso `LowConnector` por debajo de 72 y error por debajo de la altura de paso; aviso `DeadlyConnector` ante un sector mortal sin pasarela;
+  - 3D floors Vavoom (tipo 0, sólidos con los planos invertidos, `MapLoader::Set3DFloor`) cuentan como sólidos; el tipo 4 (parche de dibujo) no.
+- **Pruebas:** `prefab_tests` actualizado (conector de 64 y de 40 con aviso; 40 sin agacharse y 20 con error; foso sin pasarela con aviso) y pasa.
+  - Paridad WebAssembly/nativo: 350/350.
+- **Prueba masiva** (1.024 × 7, dos veces): ejemplo, 7.168 verificados y 99,94 % al primer intento; BlooM recortado, 7.168 verificados, 89,3 % y 878 rechazos «too few rooms». Deterministas. Informes en `build-phase15/mass-*-crouch.md`.
+- **Prueba de humo del motor**, con el runtime 1.5 actualizado: sample, load, bloom, vanilla y classic, todos OK.
+- **Prefab Forge:**
+  - **Partir:** una sala de prueba de 1.024 × 512, partida por el centro y cerca de la esquina. Conector de 128 (448–576 y 896–1.024), desplazamientos de textura continuos, válida según `uzb_prefab json`.
+  - **Quitar especial:** BLM01 tiene 42 paredes donde se ofrece; nunca en las 39 `Sector_Set3DFloor` ni en las 42 `Line_Horizon`.
+  - **Chrome con ratón:** etiqueta y clic de partir; confirmación al quitar `Exit_Normal` («es la SALIDA de esta sala»); veredicto «VÁLIDO»; sin errores de consola.
+
+### Conectores elegidos por el autor (2026-12-02)
+
+- **Decisión del responsable:** «quiero elegir yo el conector y que sea así».
+- **Validador (`prefab.cpp`):** solo son error una línea interior, una línea sin sector o un `user_conn` erróneo. Son avisos `NarrowConnector`, `WideConnector`, `ConnectorSpecial`, `CrowdedConnector`, `LowConnector` y `DeadlyConnector`. Los conectores de menos de 32 de ancho, o por los que no cabe nadie, quedan marcados pero no se usan.
+- **Ensamblador:** une conectores desde 32 unidades y quita el especial del trozo que se abre.
+- **Pruebas:** `prefab_tests` actualizado (32 con aviso; 16 marcado sin usar; conector con especial con aviso; techo bajo sin uso) y pasa.
+  - Paridad WebAssembly/nativo: 351/351.
+- **Prueba masiva**, sin cambios: ejemplo, 7.168 verificados y 99,94 %; BlooM recortado, 7.168 verificados y 89,3 %; deterministas.
+- **Prueba de humo del motor:** los cinco escenarios OK.
+- **Prefab Forge en Chrome con ratón:**
+  - clic en una pared de 1.024: conector con aviso «muy ancho»;
+  - Ctrl+clic en otra: partida, con un conector de 128;
+  - clic en la pared de salida: conector con aviso del especial;
+  - Ctrl+clic en ella: confirmación («Exit_Normal: salida del nivel», «es la SALIDA de esta sala») y especial quitado;
+  - veredicto «VÁLIDO» con aviso;
+  - sin errores de consola.
+
+### Prefab Forge: especiales que actúan fuera de la pieza (2026-12-02)
+
+- **Origen:** al exportar, el responsable no podía corregir el error de MAP05: la línea 146 tiene `Ceiling_RaiseByValue` (41) sobre la etiqueta 34, de fuera de la pieza. Es una línea interior, y Ctrl+clic solo actuaba en paredes exteriores.
+- **Cambios:**
+  - botón en VALIDACIÓN que quita los especiales con referencias fuera de la pieza;
+  - Ctrl+clic quita también especiales de líneas interiores (salvo los estructurales);
+  - «Exportar WAD» pregunta en lugar de bloquear cuando hay errores.
+- **Prueba en Chrome con el proyecto del responsable** (`blm01.pfproj`, solo lectura):
+  - MAP05 muestra el botón «(1: líneas 146)» y la etiqueta de la línea ofrece quitar «41 (Ceiling_RaiseByValue: mueve el techo)»;
+  - al pulsar, «VALIDADOR DE UZBLOOM: VÁLIDO»;
+  - exportar pregunta por MAP04;
+  - sin errores de consola.
+
+### Prefab Forge: quitar sectores de una pieza y deshacer (2026-12-02)
+
+- **Petición del responsable:** quitar sectores de una pieza ya añadida con la tecla Supr.
+- **Cómo funciona:**
+  - la pieza se vuelve a recortar de sí misma con `extract` sin los sectores elegidos (bordes nuevos, cosas fuera, sectores de control conservados);
+  - la ficha se conserva;
+  - Ctrl+Z deshace los cambios de la pieza (pila de 30);
+  - el clic en un sector de la pieza (no en una pared) lo selecciona.
+- **Prueba en Chrome** con el proyecto del responsable (solo lectura), pieza MAP04:
+  - clic y Mayús+clic seleccionan los sectores 76 y 144;
+  - Supr pasa de 166 sectores y 618 líneas a 164 y 615, y el validador recalcula (14 → 10 errores);
+  - Ctrl+Z vuelve a 166 y 618;
+  - sin errores de consola.
+
+### Partida procedural: muerte y generación tras las estadísticas (2026-12-02)
+
+- **Ejecutable:** `build-runtime-phase1.5/uzbloom.exe`, recompilado desde `build-bloom-phase124a` (RelWithDebInfo, objetivo `zdoom`).
+- **Recursos:** `Doom2.wad`, `bloom.pk3` y `prueba-mis-prefabs.pk3`, con `-procgame 1 -seed 777 -skill 3`.
+- **Con estadísticas** (guion: `changemap +`, espera, capturas):
+  - aparece la pantalla «LEVEL STATS» de BlooM 1;
+  - «generating PE1M2» no aparece en la consola: el mapa ya no se genera al salir.
+  - **Límite:** esa pantalla solo avanza con una tecla real (`OnEvent`), y `wi_autoadvance` no actúa en ella; con la ventana oculta, la prueba no puede avanzar.
+- **Sin estadísticas** (copia del PK3 con `intermission = false`):
+  - «generating PE1M2» aparece después de la salida;
+  - se crea `auto01.zds`;
+  - `kill` + `+use` reaparece en (-3944, 3208, 200) sin un segundo «generating PE1M2».
+- **Pruebas del motor:**
+  - `smoke_prefab_assembler.ps1`: sample, load, bloom, vanilla y classic OK (load: un proceso nuevo reconstruye el mismo mapa; misma posición);
+  - `smoke_uzbloom_campaign.ps1 -RuntimeDirectory build-runtime-phase1.5 -OutputDirectory build-runtime-phase1.5/smoke-campaign`: menu, default, episode, load, hub, classic y back-to-classic OK.

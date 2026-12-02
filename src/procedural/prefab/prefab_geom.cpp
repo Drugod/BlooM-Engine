@@ -46,7 +46,7 @@ double SegmentDistance(Vec2 a, Vec2 b, Vec2 c, Vec2 d)
 	return std::min({PointSegment(a, c, d), PointSegment(b, c, d), PointSegment(c, a, b), PointSegment(d, a, b)});
 }
 
-MapGeom::MapGeom(const UdmfDoc& doc)
+MapGeom::MapGeom(const UdmfDoc& doc, double pass) : passHeight(pass)
 {
 	verts.reserve(doc.vertices.size());
 	for (const auto& v : doc.vertices) verts.push_back({v.Num("x"), v.Num("y")});
@@ -175,12 +175,15 @@ MapGeom::MapGeom(const UdmfDoc& doc)
 	{
 		if (l.special != 160 || l.front < 0) continue;
 		const auto& ctl = sectors[size_t(l.front)];
-		const double bottom = ctl.floor, top = ctl.ceil;
-		const int type = l.args[1] & 3;
+		// as MapLoader::Set3DFloor: type 0 is a Vavoom 3D floor (solid, planes swapped), 4 a rendering fix (not
+		// solid); otherwise the low two bits: 1 solid, 2 swimmable
+		const int param = l.args[1] & ~8;
+		const bool vavoom = param == 0, solid = vavoom || (param != 4 && (param & 3) == 1);
+		const double bottom = std::min(ctl.floor, ctl.ceil), top = std::max(ctl.floor, ctl.ceil);
 		for (int t : TaggedSectors(l.args[0] + 256 * l.args[4]))
 		{
-			if (type == 1) solids[size_t(t)].push_back({bottom, top});
-			else if (type == 2) sectors[size_t(t)].swimTop = std::max(sectors[size_t(t)].swimTop, top);
+			if (solid) solids[size_t(t)].push_back({bottom, top});
+			else if (param != 4 && (param & 3) == 2) sectors[size_t(t)].swimTop = std::max(sectors[size_t(t)].swimTop, top);
 		}
 	}
 	for (size_t s = 0; s < sectors.size(); ++s)
@@ -200,6 +203,16 @@ MapGeom::MapGeom(const UdmfDoc& doc)
 		if (z < S.ceil) S.spaces.push_back({z, S.ceil, onFloor, true});
 		if (S.spaces.empty()) S.spaces.push_back({S.floor, S.floor, true, true});
 		S.main = 0;
+		// a sector that kills (Damage_InstantDeath) does so only on its own floor (P_ActorInSpecialSector checks
+		// LowestFloorAt): a solid 3D floor over it is a safe walkway, as the bridges of BlooM over its chasms. The
+		// player stands on the first such space.
+		if (S.hazard >= 2)
+			for (size_t k = 0; k < S.spaces.size(); ++k)
+				if (!S.spaces[k].onFloor && S.spaces[k].ceil - S.spaces[k].floor >= passHeight)
+				{
+					S.main = int(k);
+					break;
+				}
 	}
 }
 
@@ -377,7 +390,8 @@ ProgressResult ExploreFrom(const MapGeom& g, int startSector, const std::vector<
 	std::deque<std::pair<int, int>> queue;
 	auto reach = [&](int s, int i) {
 		if (s < 0) return;
-		if (g.sectors[size_t(s)].hazard >= 2 && s != r.startSector) return; // a death pit is never a way
+		// a death pit is never a way; a solid 3D floor over it is (the pit kills only on its own floor)
+		if (g.sectors[size_t(s)].hazard >= 2 && s != r.startSector && g.sectors[size_t(s)].spaces[size_t(i)].onFloor) return;
 		const int n = base[size_t(s)] + i;
 		if (reachedNode[size_t(n)]) return;
 		reachedNode[size_t(n)] = 1;
@@ -391,7 +405,7 @@ ProgressResult ExploreFrom(const MapGeom& g, int startSector, const std::vector<
 		const bool front = l.front == s;
 		floor = sp.onFloor ? (front ? l.floorF : l.floorB) : sp.floor;
 		ceil = sp.underCeiling ? (front ? l.ceilF : l.ceilB) : sp.ceil;
-		if (leaving && i == S.main && S.swimTop > floor) floor = std::min(S.swimTop, ceil - 56); // out of the water, at the surface
+		if (leaving && i == S.main && S.swimTop > floor) floor = std::min(S.swimTop, ceil - g.passHeight); // out of the water, at the surface
 	};
 	auto passable = [&](int from, int i, const GLine& l, int to, int j) {
 		if (l.blocking || to < 0) return false;
@@ -402,10 +416,10 @@ ProgressResult ExploreFrom(const MapGeom& g, int startSector, const std::vector<
 		at(l, from, i, bottom, unused, false);
 		at(l, to, j, fb, cb, false);
 		const auto& sp = T.spaces[size_t(j)];
-		if (sp.ceil - sp.floor < 56 && cb - fb < 56) return false;
+		if (sp.ceil - sp.floor < g.passHeight && cb - fb < g.passHeight) return false;
 		// in water the player can leave at the surface or along the bottom
 		for (const double f : {fa, bottom})
-			if (std::min(ca, cb) - std::max(f, fb) >= 56 && fb - f <= 24) return true;
+			if (std::min(ca, cb) - std::max(f, fb) >= g.passHeight && fb - f <= 24) return true;
 		return false;
 	};
 	auto expand = [&](int s, int i) {

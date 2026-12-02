@@ -54,6 +54,7 @@ struct AssembleOptions
 	double hallways = 0.3;		 // chance of a hallway or junction after a room
 	double doors = 0.3;			 // chance of a door in a joint
 	bool corridors = true;		 // generated hallways where no prefab fits
+	bool crouch = true;			 // the player may crouch: gaps of 28 units are ways (PROCINFO crouch = 0: 56)
 	int maxKeys = 3;
 	std::vector<KeyDef> keys;
 	std::string door, doorTrack; // textures of the doors (none: open joints)
