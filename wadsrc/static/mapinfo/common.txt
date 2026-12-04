@@ -292,6 +292,7 @@ DoomEdNums
  32740 = UZBPrefabInfo
  32741 = UZBPrefabSlot
  32742 = UZBPrefabSpot
+ 32743 = UZBEventTrigger
 }
 
 SpawnNums

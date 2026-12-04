@@ -237,6 +237,23 @@ private:
 	IdAllocator ids;
 
 	bool LevelOk(const Prefab& p) const { return opt.level >= p.minLevel && opt.level <= p.maxLevel; }
+	// repeat: a prefab already placed opt.maxRepeat times is not used again in this map (the pieces the assembler
+	// makes itself, generated hallways and exit closets, do not count)
+	bool Available(const Prefab* p) const
+	{
+		if (opt.maxRepeat <= 0 || p->source == "uzbloom") return true;
+		int uses = 0;
+		for (const auto& r : rooms) uses += r.p == p;
+		return uses < opt.maxRepeat;
+	}
+	std::vector<const Prefab*> Unused(const std::vector<const Prefab*>& list) const
+	{
+		if (opt.maxRepeat <= 0) return list;
+		std::vector<const Prefab*> out;
+		for (auto* p : list)
+			if (Available(p)) out.push_back(p);
+		return out;
+	}
 	const Prefab* Pick(const std::vector<const Prefab*>& list)
 	{
 		double total = 0;
@@ -279,6 +296,8 @@ private:
 	void PlaceThings(const MapGeom& g, ProgressResult open);
 	void PlaceDecor(const MapGeom& g, const ProgressResult& open);
 	void PlaceOverlays(const MapGeom& g, const ProgressResult& open);
+	void PlaceSkybox();
+	void PlaceEvents(const MapGeom& g, const ProgressResult& open);
 	Block Thing(int type, Vec2 p, int angle, bool allSkills = true);
 	bool Verify(std::string& failure);
 	std::vector<Vec2> taken; // things placed, to keep them apart
@@ -286,7 +305,8 @@ private:
 	std::vector<std::vector<int>> roomSectors;
 	std::vector<int> keyRooms, lockJoints;
 	long why[5] = {0, 0, 0, 0, 0}; // attachment refusals: direction, length, headroom, overlap, joint gap
-	std::vector<std::array<int, 2>> jointLines; // the two door lines of each joint
+	std::vector<int> sealLines; // walls left by connectors (the rest beside a joint), textured as their neighbours
+	std::vector<std::vector<int>> jointLines; // the opened lines (door lines) of each joint, room A's first
 };
 
 // A hallway built for one free connector when no prefab fits there: straight,
@@ -485,8 +505,9 @@ void Builder::Unplace()
 	for (const auto& j : joints) AddJointToGrid(j.a, j.ca, rooms[size_t(j.b)].conns[size_t(j.cb)]);
 }
 
-bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& candidates, const std::string& zone, int tries)
+bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& all, const std::string& zone, int tries)
 {
+	const std::vector<const Prefab*> candidates = Unused(all);
 	if (candidates.empty()) return false;
 	const Connector ca = rooms[size_t(room)].conns[size_t(conn)];
 	const Vec2 midA = Mul(Add(ca.a, ca.b), 0.5);
@@ -508,6 +529,21 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& ca
 				xf.rot = r;
 				const Vec2 nb = xf.Turn(cb.n);
 				if (Dot(nb, ca.n) > -0.999999) { ++why[0]; continue; } // exactly opposite
+				// what the author marked is kept: open joins open and door joins door (the pieces the
+				// assembler makes itself, generated hallways and exit closets, take what the other side has)
+				if (ca.door != cb.door && rooms[size_t(room)].p->source != "uzbloom" && p->source != "uzbloom") { ++why[1]; continue; }
+				// exact widths (PROCINFO exactwidths): a connector of one of them joins only one as wide
+				// (within 2 units: a cut can leave 126 or 127 for a 128)
+				if (!opt.exactWidths.empty() && rooms[size_t(room)].p->source != "uzbloom" && p->source != "uzbloom")
+				{
+					auto standard = [&](double len) {
+						for (double w : opt.exactWidths)
+							if (std::fabs(len - w) <= 2) return w;
+						return -1.0;
+					};
+					const double wa = standard(ca.len), wb = standard(cb.len);
+					if ((wa > 0 || wb > 0) && wa != wb) { ++why[1]; continue; }
+				}
 				if (std::min(ca.len, cb.len) < 32) { ++why[1]; continue; } // the player is 32 wide
 				const Vec2 midB = xf.Turn(Mul(Add(cb.a, cb.b), 0.5));
 				xf.dx = target.x - midB.x;
@@ -598,10 +634,34 @@ void Builder::BuildJoint(const Joint& j)
 	const Vec2 mid = Mul(Add(ca.a, ca.b), 0.5);
 	const Vec2 a1 = Sub(mid, Mul(dir, w / 2)), a2 = Add(mid, Mul(dir, w / 2));
 	const Vec2 b1 = Add(a2, Mul(ca.n, Gap)), b2 = Add(a1, Mul(ca.n, Gap));
-	const int la = int(A.inst.line) + ca.line, lb = int(B.inst.line) + cb.line;
+	// the opening p1-p2 on a connector of one or several pieces in a row: each
+	// piece it covers is cut to it; first and last give the corners of the joint
+	auto cut = [&](const Placed& R, const Connector& k, Vec2 p1, Vec2 p2, int& v1, int& v2) {
+		std::vector<int> opened;
+		const Vec2 d = Mul(Sub(k.b, k.a), 1.0 / k.len);
+		const double s0 = Dot(Sub(p1, k.a), d), s1 = Dot(Sub(p2, k.a), d);
+		v1 = v2 = -1;
+		for (int piece : k.lines.empty() ? std::vector<int>{k.line} : k.lines)
+		{
+			const int line = int(R.inst.line) + piece;
+			const Block& L = out.lines[size_t(line)];
+			const Vec2 A0{out.vertices[size_t(L.Int("v1"))].Num("x"), out.vertices[size_t(L.Int("v1"))].Num("y")};
+			const Vec2 B0{out.vertices[size_t(L.Int("v2"))].Num("x"), out.vertices[size_t(L.Int("v2"))].Num("y")};
+			const double t0 = std::max(s0, Dot(Sub(A0, k.a), d)), t1 = std::min(s1, Dot(Sub(B0, k.a), d));
+			if (t1 - t0 < 0.5) continue;
+			int u1, u2;
+			const size_t before = out.lines.size();
+			SplitLine(line, Add(k.a, Mul(d, t0)), Add(k.a, Mul(d, t1)), u1, u2);
+			for (size_t x = before; x < out.lines.size(); ++x) sealLines.push_back(int(x)); // the rest of the piece stays a wall
+			if (v1 < 0) v1 = u1;
+			v2 = u2;
+			opened.push_back(line);
+		}
+		return opened;
+	};
 	int va1, va2, vb1, vb2;
-	SplitLine(la, a1, a2, va1, va2);
-	SplitLine(lb, b1, b2, vb1, vb2);
+	const std::vector<int> openA = cut(A, ca, a1, a2, va1, va2);
+	const std::vector<int> openB = cut(B, cb, b1, b2, vb1, vb2);
 
 	// the joint sector
 	const Block& SA = out.sectors[size_t(A.inst.sector) + size_t(ca.sector)];
@@ -651,9 +711,11 @@ void Builder::BuildJoint(const Joint& j)
 		}
 		lineRoom[size_t(line)] = -1;
 	};
-	open(la, ca.wall != "-" ? ca.wall : wall);
-	open(lb, cb.wall != "-" ? cb.wall : wall);
-	jointLines.push_back({la, lb});
+	for (int line : openA) open(line, ca.wall != "-" ? ca.wall : wall);
+	for (int line : openB) open(line, cb.wall != "-" ? cb.wall : wall);
+	std::vector<int> both = openA;
+	both.insert(both.end(), openB.begin(), openB.end());
+	jointLines.push_back(std::move(both));
 	const std::string side = j.door ? (!j.track.empty() ? j.track : !opt.doorTrack.empty() ? opt.doorTrack : wall) : wall;
 	for (auto [from, to] : {std::pair{vb1, va2}, std::pair{va1, vb2}})
 	{
@@ -737,6 +799,23 @@ void Builder::BuildGeometry()
 		}
 	}
 	for (const auto& j : joints) BuildJoint(j);
+	// the walls connectors leave (unused, or the rest beside a joint) take the texture of the wall next to them:
+	// a cut edge of Prefab Forge carries a stand-in texture
+	for (const auto& R : rooms)
+	{
+		if (R.p->source == "uzbloom") continue;
+		for (const auto& k : R.conns)
+			for (int piece : k.lines.empty() ? std::vector<int>{k.line} : k.lines)
+			{
+				const size_t l = R.inst.line + size_t(piece);
+				if (l < out.lines.size() && out.lines[l].Int("sideback", -1) < 0) sealLines.push_back(int(l));
+			}
+	}
+	// and so do the cut edges Prefab Forge marks (user_cut: a wall where the source map was open)
+	for (size_t l = 0; l < out.lines.size(); ++l)
+		if (out.lines[l].Flag("user_cut") && out.lines[l].Int("sideback", -1) < 0) sealLines.push_back(int(l));
+	MatchWalls(out, sealLines);
+	for (auto& l : out.lines) l.Erase("user_cut");
 }
 
 Block Builder::Thing(int type, Vec2 p, int angle, bool allSkills)
@@ -1095,6 +1174,140 @@ void Builder::PlaceOverlays(const MapGeom& g, const ProgressResult& open)
 	}
 }
 
+// Random events (FASE 1.6): in some rooms (not the start, not the pieces the
+// assembler makes) a one-shot trigger (UZBEventTrigger, 32743, a SecActEnter
+// that clears its special once it ran) in the sector the player enters the
+// room through, running a named ACS script with (spot tid, room tag, level);
+// map spots (9001) with that tid spread over the room, and that tag on every
+// sector of the room. Without events nothing is drawn: maps stay the same.
+void Builder::PlaceEvents(const MapGeom& g, const ProgressResult& open)
+{
+	std::vector<const EventDef*> pool;
+	for (const auto& e : opt.events)
+		if (e.weight > 0 && opt.level >= e.minLevel) pool.push_back(&e);
+	if (pool.empty()) return;
+	for (size_t r = 1; r < rooms.size(); ++r)
+	{
+		const Placed& R = rooms[r];
+		if (R.p->source == "uzbloom" || R.joint < 0 || !rng.Chance(opt.eventChance)) continue;
+		double total = 0;
+		for (auto* e : pool) total += e->weight;
+		double pick = rng.Uniform() * total;
+		const EventDef* ev = pool.back();
+		for (auto* e : pool)
+			if ((pick -= e->weight) <= 0)
+			{
+				ev = e;
+				break;
+			}
+		// the trigger: just inside the connector the player comes in by
+		const Joint& J = joints[size_t(R.joint)];
+		const int ci = J.b == int(r) ? J.cb : J.ca;
+		if (ci < 0) continue;
+		const Connector& k = R.conns[size_t(ci)];
+		const int entry = int(R.inst.sector) + k.sector;
+		Vec2 at = Sub(Mul(Add(k.a, k.b), 0.5), Mul(k.n, 24));
+		if (g.SectorAt(at.x, at.y) != entry && !g.InteriorPoint(entry, 8, at)) continue;
+		// the spots: free places in the reachable sectors of the room
+		std::vector<int> list;
+		double area = 0;
+		for (int s : roomSectors[r])
+			if (s >= 0 && open.reached[size_t(s)] && !g.sectors[size_t(s)].hazard && g.sectors[size_t(s)].ceil - g.sectors[size_t(s)].floor >= 64)
+			{
+				list.push_back(s);
+				area += g.sectors[size_t(s)].area;
+			}
+		std::vector<Vec2> spots;
+		// away from the entry and from other things; in a small room, closer
+		for (int tries = 0; tries < 128 && int(spots.size()) < opt.eventSpots && area > 0; ++tries)
+		{
+			const bool small = tries >= 64;
+			double a = rng.Uniform() * area;
+			int s = list.back();
+			for (int c : list)
+				if ((a -= g.sectors[size_t(c)].area) <= 0)
+				{
+					s = c;
+					break;
+				}
+			const auto& S = g.sectors[size_t(s)];
+			const Vec2 q{S.minX + rng.Uniform() * (S.maxX - S.minX), S.minY + rng.Uniform() * (S.maxY - S.minY)};
+			if (g.SectorAt(q.x, q.y) != s || g.Clearance(q.x, q.y) < (small ? 24 : 32) || Dist(q, at) < (small ? 64 : 128)) continue;
+			bool free = true;
+			for (Vec2 t : taken) free = free && Dist(t, q) >= (small ? 40 : 64);
+			if (!free) continue;
+			spots.push_back(q);
+			taken.push_back(q);
+		}
+		if (spots.empty()) continue; // no room for the event here
+		const int tid = ids.tid++;
+		const int tag = ids.tag++;
+		for (int s : roomSectors[r])
+		{
+			Block& S = out.sectors[size_t(s)];
+			if (!S.Int("id")) S.SetInt("id", tag);
+			else S.SetStr("moreids", (S.Str("moreids").empty() ? "" : S.Str("moreids") + " ") + std::to_string(tag));
+		}
+		for (Vec2 q : spots)
+		{
+			Block m = Thing(9001, q, 0);
+			m.SetInt("id", tid);
+			out.things.push_back(std::move(m));
+		}
+		Block t = Thing(32743, at, 0);
+		t.SetInt("special", 80); // ACS_Execute, by name
+		t.SetStr("arg0str", ev->script);
+		t.SetInt("arg2", tid);
+		t.SetInt("arg3", tag);
+		t.SetInt("arg4", opt.level);
+		out.things.push_back(std::move(t));
+		stats.events.push_back(ev->script);
+	}
+}
+
+// A skybox prefab, drawn by weight among those of this level, goes to the
+// east of the map (or to the west when the east has no room), 1024 units
+// away from every line: nothing joins it and the player never gets there.
+// Its first SkyViewpoint keeps tid 0, which makes it the skybox of the whole
+// level; the other things that are not decoration are left out.
+void Builder::PlaceSkybox()
+{
+	std::vector<const Prefab*> list;
+	for (const auto& p : cat.prefabs)
+		if (p.usable && p.IsSkybox() && LevelOk(p)) list.push_back(&p);
+	if (list.empty() || !(rng.Uniform() < opt.skybox)) return;
+	const Prefab* p = Pick(list);
+	double minX = 1e18, minY = 1e18, maxX = -1e18;
+	for (const auto& v : out.vertices)
+	{
+		minX = std::min(minX, v.Num("x"));
+		maxX = std::max(maxX, v.Num("x"));
+		minY = std::min(minY, v.Num("y"));
+	}
+	if (out.vertices.empty()) return;
+	const double width = p->maxX - p->minX;
+	Xform xf;
+	xf.dx = maxX + 1024 - p->minX;
+	if (xf.dx + p->maxX > 32000) xf.dx = minX - 1024 - width - p->minX;
+	if (xf.dx + p->minX < -32000) return; // no room on either side
+	xf.dy = minY - p->minY;
+	bool camera = false;
+	const size_t first = out.things.size();
+	Instance(*p, xf, ids, out, [&](const Block& t) {
+		if (t.Int("type") == SkyViewpointThing)
+		{
+			if (camera) return false;
+			camera = true;
+			return true;
+		}
+		const int c = opt.classify ? opt.classify(t.Int("type")) : Decoration;
+		return c == Decoration;
+	});
+	for (size_t k = first; k < out.things.size(); ++k)
+		if (out.things[k].Int("type") == SkyViewpointThing) out.things[k].Erase("id");
+	stats.skybox = p->map;
+}
+
 bool Builder::Verify(std::string& failure)
 {
 	for (const auto& l : out.lines)
@@ -1112,7 +1325,7 @@ bool Builder::Verify(std::string& failure)
 			failure = "geometry: a side refers to a missing sector";
 			return false;
 		}
-	const MapGeom g(out, opt.crouch ? 28 : 56);
+	const MapGeom g(out, opt.crouch ? 28 : 56, opt.jump);
 	const auto crossings = g.Crossings(4);
 	if (!crossings.empty())
 	{
@@ -1217,6 +1430,8 @@ bool Builder::Run(std::string& failure)
 		Place(p, xf, zone.empty() ? p->zone : zone, -1, -1, -1);
 	}
 	int target = opt.roomsMin > 0 ? opt.roomsMin + rng.Below(std::max(1, opt.roomsMax - opt.roomsMin + 1)) : 4 + opt.level + rng.Below(4);
+	// without repeating, the map has at most as many rooms as there are different rooms (and the exit room)
+	if (opt.maxRepeat > 0) target = std::min(target, int(roomsList.size()) * opt.maxRepeat + (exits.empty() ? 0 : 1));
 	int roomCount = 1, stall = 0;
 	while (roomCount < target && stall < 60)
 	{
@@ -1336,20 +1551,25 @@ bool Builder::Run(std::string& failure)
 	}
 
 	// doors, locks and keys
-	for (auto& j : joints)
-		j.door = (rooms[size_t(j.a)].conns[size_t(j.ca)].door || rooms[size_t(j.b)].conns[size_t(j.cb)].door || rng.Chance(opt.doors)) &&
-			(!opt.door.empty() || rooms[size_t(j.a)].conns[size_t(j.ca)].door || rooms[size_t(j.b)].conns[size_t(j.cb)].door);
+	// a joint is a door when the author marked it so (user_conn "door"); an open connector never gets one
+	for (auto& j : joints) j.door = rooms[size_t(j.a)].conns[size_t(j.ca)].door || rooms[size_t(j.b)].conns[size_t(j.cb)].door;
 	std::vector<int> path; // joints from the start to the exit
 	for (int r = int(rooms.size()) - 1; rooms[size_t(r)].parent >= 0; r = rooms[size_t(r)].parent) path.push_back(rooms[size_t(r)].joint);
 	std::reverse(path.begin(), path.end());
-	const int nKeys = std::min({opt.maxKeys, int(opt.keys.size()), int(path.size()) - 1, 1 + (opt.level - 1) / 2});
+	// locks only on the doors the author marked on that path (not the first joint: the key needs a room before
+	// the lock), spread along it; without doors on the path the map has no key
+	std::vector<int> doorAt;
+	for (int i = 1; i < int(path.size()); ++i)
+		if (joints[size_t(path[size_t(i)])].door) doorAt.push_back(i);
+	const int nKeys = std::min({opt.maxKeys, int(opt.keys.size()), int(doorAt.size()), 1 + (opt.level - 1) / 2});
 	std::vector<int> lockAt;
 	for (int k = 0; k < nKeys; ++k)
 	{
-		int at = std::max(1, int(path.size()) * (k + 1) / (nKeys + 1));
-		if (!lockAt.empty() && at <= lockAt.back()) at = lockAt.back() + 1;
-		if (at >= int(path.size())) break;
-		lockAt.push_back(at);
+		int at = int(doorAt.size()) * (k + 1) / (nKeys + 1);
+		if (!lockAt.empty())
+			while (at < int(doorAt.size()) && doorAt[size_t(at)] <= lockAt.back()) ++at;
+		if (at >= int(doorAt.size())) break;
+		lockAt.push_back(doorAt[size_t(at)]);
 	}
 	for (size_t k = 0; k < lockAt.size(); ++k)
 	{
@@ -1400,7 +1620,7 @@ bool Builder::Run(std::string& failure)
 				found = true;
 				break;
 			}
-		const MapGeom g0(out, opt.crouch ? 28 : 56);
+		const MapGeom g0(out, opt.crouch ? 28 : 56, opt.jump);
 		if (!found)
 		{
 			// in the sector in front of a used connector of the start room
@@ -1495,7 +1715,12 @@ bool Builder::Run(std::string& failure)
 		PlaceThings(g0, open);
 		PlaceDecor(g0, open);
 		PlaceOverlays(g0, open);
+		PlaceEvents(g0, open);
 	}
+	// last, so the maps of a catalog without skyboxes do not change
+	PlaceSkybox();
+	for (const auto& r : rooms)
+		if (r.p->source != "uzbloom") stats.pieces.push_back(r.p->map);
 	Block p1 = Thing(1, start, startAngle);
 	out.things.insert(out.things.begin(), std::move(p1));
 	stats.lines = int(out.lines.size());
@@ -1557,7 +1782,17 @@ AssembleOptions ParseAssembleOptions(const std::vector<std::pair<std::string, st
 		else if (key == "hallways") o.hallways = Unit(key, v);
 		else if (key == "doors") o.doors = Unit(key, v);
 		else if (key == "corridors") o.corridors = Number(key, v) != 0;
+		else if (key == "repeat")
+		{
+			o.maxRepeat = int(Number(key, v));
+			if (o.maxRepeat < 0) throw std::runtime_error("generator option 'repeat' must be 0 (no limit) or more");
+		}
 		else if (key == "crouch") o.crouch = Number(key, v) != 0;
+		else if (key == "jump")
+		{
+			o.jump = Number(key, v);
+			if (o.jump < 0 || o.jump > 128) throw std::runtime_error("generator option 'jump' must be from 0 to 128");
+		}
 		else if (key == "maxkeys") o.maxKeys = int(Number(key, v));
 		else if (key == "keys")
 		{
@@ -1572,6 +1807,31 @@ AssembleOptions ParseAssembleOptions(const std::vector<std::pair<std::string, st
 		else if (key == "door") o.door = Upper(v);
 		else if (key == "doortrack") o.doorTrack = Upper(v);
 		else if (key == "monsters") o.monsters = Pool(key, v);
+		else if (key == "events")
+		{
+			o.events.clear();
+			for (const auto& item : SplitWords(v))
+			{
+				const auto parts = SplitWords(item, ':');
+				if (parts.empty() || parts[0].empty() || parts.size() > 3) throw std::runtime_error("generator option 'events': \"" + item + "\" (script:weight[:minlevel])");
+				EventDef e;
+				e.script = parts[0];
+				if (parts.size() >= 2) e.weight = Number(key, parts[1]);
+				if (parts.size() == 3) e.minLevel = int(Number(key, parts[2]));
+				o.events.push_back(e);
+			}
+		}
+		else if (key == "eventchance") o.eventChance = Unit(key, v);
+		else if (key == "exactwidths")
+		{
+			o.exactWidths.clear();
+			for (const auto& w : SplitWords(v)) o.exactWidths.push_back(Number(key, w));
+		}
+		else if (key == "eventspots")
+		{
+			o.eventSpots = int(Number(key, v));
+			if (o.eventSpots < 1 || o.eventSpots > 16) throw std::runtime_error("generator option 'eventspots' must be from 1 to 16");
+		}
 		else if (key == "items") o.items = Pool(key, v);
 		else if (key == "monsterdensity") o.monsterDensity = Number(key, v);
 		else if (key == "itemdensity") o.itemDensity = Number(key, v);
@@ -1585,6 +1845,7 @@ AssembleOptions ParseAssembleOptions(const std::vector<std::pair<std::string, st
 		else if (key == "overlaymax") o.overlayMax = int(Number(key, v));
 		else if (key == "decordensity") o.decorDensity = Unit(key, v);
 		else if (key == "autoslots") o.autoSlots = Number(key, v) != 0;
+		else if (key == "skybox") o.skybox = Unit(key, v);
 		else if (key == "invasion") o.invasion = Unit(key, v);
 		else if (key == "invasioncell")
 		{
@@ -1626,6 +1887,17 @@ AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
 			if (s.backtracks) r << "; " << s.backtracks << " rooms taken away for the exit";
 			if (s.corridors) r << "; " << s.corridors << " generated hallways";
 			if (s.unlocked) r << "; " << s.unlocked << " locks dropped (no place for the key)";
+			if (!s.skybox.empty()) r << "; skybox " << s.skybox;
+			if (!s.events.empty())
+			{
+				r << "; events";
+				for (const auto& name : s.events) r << ' ' << name;
+			}
+			if (!s.pieces.empty())
+			{
+				r << "; pieces";
+				for (const auto& name : s.pieces) r << ' ' << name;
+			}
 			r << "; zones";
 			for (const auto& [z, n] : s.zones) r << ' ' << (z.empty() ? "-" : z) << ' ' << n;
 			r << "; attempt " << attempt;

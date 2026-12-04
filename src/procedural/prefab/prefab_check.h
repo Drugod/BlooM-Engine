@@ -4,10 +4,12 @@
 // sectors, sectors not reached from the first connector and the lines between).
 #pragma once
 
+#include "prefab.h"
+
 #include <string>
 
 namespace BloomProc::Prefab
 {
 std::string JsonString(const std::string& s);
-std::string CheckJson(const std::string& name, const std::string& textmap);
+std::string CheckJson(const std::string& name, const std::string& textmap, const PrefabEnv& env = {});
 }

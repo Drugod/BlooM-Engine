@@ -1,3 +1,52 @@
+Prefab Forge 1.0 (2026-12-04): editor de scripts ACS
+
+Detalle y teclas en el manual (F1), apartado 17 «El editor de scripts (ACS)».
+
+- F10 o el botón de la barra abren un editor de scripts como el de Ultimate Doom Builder: una pestaña con el SCRIPTS del mapa de origen, otra con los scripts de la pieza activa (no se cierran) y las de los archivos .acs abiertos o nuevos.
+- Colores de sintaxis; lista de palabras al escribir y con Ctrl+Espacio (palabras clave, funciones, especiales, constantes y palabras del texto); número de argumentos al abrir el paréntesis; sangrado automático; Tab y Mayús+Tab sobre varias líneas; buscar y reemplazar (Ctrl+F, F3, Mayús+F3); ir a una línea (Ctrl+G); lista de scripts y funciones; F2 abre la palabra en el ZDoom wiki.
+- Compilar (F9) con ACC 1.60, el compilador oficial de ZDoom, convertido a WebAssembly: los errores salen abajo con su pestaña y su línea, la línea se marca y un clic lleva a ella. Los #include encuentran zcommon.acs y las otras pestañas abiertas.
+- ACC procede del código de Raven Software, que no tiene licencia GPL: no va dentro de index.html. Es el archivo uzb-acc.js, que genera src/procedural/tests/build_acc_wasm.py en build-phase16/acc/web y copia junto a esta página (prefabforge/uzb-acc.js, excluido de Git). Si falta, la página lo pide una vez y el navegador lo guarda.
+- Los scripts de cada pieza se guardan en el proyecto y van en prefabs.wad como BEHAVIOR y SCRIPTS tras su TEXTMAP. El motor todavía no los ejecuta (FASE 1.6, parte 2, pendiente) y el validador sigue rechazando las líneas que llaman a ACS.
+- Namespace: las piezas con "dsda" (lo escribe Ultimate Doom Builder si se guardan con la configuración de DSDA-Doom, como la MAP01 de prefabs/prefabs.wad de bloom.pk3) se cambian solas a "zdoom" al cargarlas; con otro namespace distinto de zdoom, la consola de validación ofrece un botón. Para que quede, guarda el proyecto o exporta el WAD.
+- «Exportar mapa» descarga el mapa de origen como WAD UDMF con su TEXTMAP, su BEHAVIOR (el original si el texto no cambió; si no, recompilado), su SCRIPTS y sus otros lumps (DIALOGUE...).
+
+Prefab Forge 0.9 (2026-12-04): controles de Ultimate Doom Builder
+
+Detalle en el manual (F1), apartados 8 y 9.
+
+- Ratón como en UDB con su configuración de serie: el botón izquierdo elige (clic: añade o quita; arrastrar: rectángulo; Mayús amplía, Ctrl quita, las dos intersecan); el derecho edita (clic: propiedades; arrastrar: mover; en el vacío: dibujar o, en modo cosas, añadir una cosa); el central pinta la selección; Espacio mantenido desplaza la vista.
+- Teclas de UDB: Ctrl+D dibuja y Ctrl+Mayús+D dibuja un rectángulo; Insert inserta; Supr borra y Retroceso disuelve; J une y Mayús+J fusiona sectores; F voltea líneas y Mayús+F intercambia sus caras; E edita la selección (mover, estirar y girar con una caja); Ctrl+C, Ctrl+X y Ctrl+V copian, cortan y pegan; Ctrl+Y rehace; C vacía la selección; Inicio encaja la vista; W (y Q) abren la vista 3D.
+- Al mover, lo arrastrado se pega a un vértice quieto a menos de 20 píxeles, si no a una línea en los cruces de la rejilla, y si no a la rejilla (Mayús quita la rejilla y Ctrl el pegado). Las líneas que se cruzan se parten. Esc devuelve todo a su sitio.
+- Las rampas por plano (floorplane, ceilingplane) de los sectores que se mueven enteros acompañan al moverlos, girarlos, estirarlos y pegarlos.
+- Límites: pegar cosas en modo sectores no está; la caja de editar la selección no tiene botones de espejo; Ctrl o Mayús con la rueda no cambian alturas.
+
+Prefab Forge 0.8 (2026-12-04): editor de mapas, etapa 2 (geometría)
+
+Detalle y teclas en el manual (F1), apartado 9 «Editar la geometría».
+
+- Mover con el ratón vértices, líneas, sectores (con las cosas que tienen dentro) y cosas, una o varias a la vez, ajustando a la rejilla ([ y ] la cambian; Mayús mueve sin rejilla). Al soltar se unen los vértices que coinciden, un vértice sobre una línea la parte y dos líneas superpuestas quedan en una de dos caras: así se pegan dos salas.
+- Dibujar (D) líneas y sectores y rectángulos (R): fuera de los sectores crea un sector nuevo; dentro de uno, un sector interior; de pared a pared, parte el sector en dos; lo que cruza otras líneas las parte.
+- Insertar (Insert) vértices (sobre una línea la parte) y cosas; borrar (Supr) vértices (dos líneas se unen en una), líneas (los dos sectores que separaban se unen) y sectores (con sus paredes y las cosas que tenían dentro, menos la 32740).
+- Botones del visor para dibujar, rectángulo, insertar, borrar y la rejilla.
+- Ctrl+Z deshace también en el mapa de origen, mientras no se cambie de mapa.
+- Esc cierra solo la ventana de encima (por ejemplo, el navegador de texturas abierto desde las propiedades) y vuelve al editor.
+- Q abre la vista 3D con el ratón ya capturado, sin hacer clic; al cerrar una ventana en 3D, o al pulsar W A S D, se vuelve a capturar.
+- Límite: al mover, las líneas que se cruzan sin tocarse en un vértice no se parten.
+
+Prefab Forge 0.7 (2026-12-03): interfaz Forge y editor de mapas, etapa 1
+
+El manual completo está dentro del programa: botón de ayuda (?) de la barra de arriba o F1, en castellano y en inglés. Ya no hay explicaciones repartidas por la interfaz; las secciones de más abajo son el historial de cambios y, donde no coincidan con lo que sigue, manda esto y el manual.
+
+- Estética de las herramientas Forge (la de Modeler Forge): barra de arriba con iconos y nombre al pasar el ratón, lateral izquierdo con cinco paneles en acordeón (uno abierto a la vez, con resumen al cerrarse): Archivo de origen, Colección PFX, Pieza activa, Selección y Reemplazar texturas.
+- Validación abajo, como consola: errores en rojo, avisos en naranja, lo correcto en verde; los botones de arreglo siguen ahí. Un clic en su cabecera la pliega.
+- Modos de edición, como en los editores de mapas: P prefab (lo de siempre: recortar y marcar conectores), V vértices, L líneas, S sectores, T cosas. Clic, Mayús+clic, Ctrl+clic, rectángulo, Esc, Ctrl+A.
+- Ventana de propiedades (doble clic o Intro) de líneas, caras, sectores, cosas y vértices: texturas con miniatura, desplazamientos, escalas, alturas, luz, acciones con sus argumentos, etiquetas, ids y banderas; con varios elementos, solo cambia lo que tocas. Pestaña «Campos UDMF» con todos los campos tal cual.
+- Navegador de texturas con miniaturas de los recursos cargados (botón Texturas), filtro con comodín * y pestañas: en la pieza, paredes, planos, todas.
+- Reemplazar una textura por otra en la pieza o en todas las piezas, y «Texturizar bordes de corte».
+- Vista 3D: un clic elige la superficie de la cruz (parte de pared, suelo o techo); Ctrl+C/Ctrl+V copian y pegan texturas, B abre el navegador, flechas mueven la textura, RePág/AvPág la altura, +/− la luz, Supr quita la textura, R reinicia el desplazamiento.
+- Todo cambio pasa por los bloques UDMF de la pieza: se conservan las marcas del prefab (user_conn, user_cut, cosas 32740-32743 y los campos user_*), cada cambio se puede deshacer (Ctrl+Z) y la pieza se vuelve a validar sola.
+- STARTAN3 de BLM01: las paredes con STARTAN3 de una sola cara se tratan como bordes de corte (user_cut) y en la partida toman la textura de la pared vecina. Si les pones una textura media en la cara frontal (por propiedades, panel Selección, 3D o reemplazo), pierden la marca y se queda la tuya.
+
 Prefab Forge 0.6 — prototype
 Open index.html in current Chrome/Edge. Load WAD/IWAD or PK3/ZIP containing WADs. Select whole sectors, Add to PFX. Click a collection item to edit its kind, zone, role, connectors and markers. Double-click to place selected marker. Select source map again to extract another piece. Export WAD; place under prefabs/ in mod PK3, never maps/.
 Doom classic binary geometry and basic flags, limited action conversion; untranslated specials block export. Hexen binary reading is experimental. UDMF preserved for known block types. IDs are monotonic within current session. No persistent project yet. Connector candidates are automatically marked if basic width and height pass; manually cycle wall/open/door. Official validator not bundled: run uzb_prefab check prefabs.wad separately. No slope baking, external reference resolution, ACS support, texture checks or reachability validation (run the official validator for reachability). Browser version only.
@@ -45,7 +94,25 @@ Especiales que actúan fuera de la pieza: si una línea (también una interior, 
 
 Exportar: si algún prefab tiene errores, la herramienta pregunta si exportar igualmente (el motor no usa los prefabs con errores y usa el resto).
 
-Conectores elegidos por ti (desde 2026-12-02): un clic en cualquier pared exterior la hace conector (pared → abierto → puerta → pared) y se respeta; si algo puede fallar (estrecho, muy ancho, con especial, techo bajo, foso sin pasarela, una línea demasiado cerca por fuera) la etiqueta y el validador lo avisan, pero no lo impiden. Solo las líneas interiores no pueden ser conector. En gris discontinuo siguen las paredes que cumplen todas las reglas (son las que usa «Elegir conectores automáticamente»). Ctrl+clic hace los arreglos: unir trozos rectos, abrir un conector de 128 en una pared larga (desde 160 unidades) o quitar un especial (con confirmación). Los especiales se describen en castellano (por ejemplo, «Exit_Normal: salida del nivel»).
+Líneas en la vista 3D (desde 2026-12-03): con Q entras en la vista 3D; haz clic para capturar el ratón y, ya capturado, cada clic selecciona la pared que está en la cruz del centro (se ve resaltada). Mayús+clic coge también las líneas de paso entre sectores (las que tienen una acción, como una salida, se cogen siempre). Con la línea elegida: 1 = conector (pared → abierto → puerta), 2 = línea de salida, 3 = unir trozos o quitar un especial, 4 = abrir un conector de 128, 0 = soltarla. La barra de abajo dice qué es la línea. Las acciones funcionan dentro de una pieza.
+
+Línea de salida (desde 2026-12-03): en los mapas de BlooM la salida la hace un script (ACS), que las piezas no pueden llevar, así que al recortar desaparece. Para ponerla: en la lista de marcas de abajo elige «línea de salida» y haz clic en una pared (será un interruptor que el jugador pulsa) o en una línea de paso (el nivel termina al pisarla). Otro clic la quita. La pieza pasa a ser sala de salida.
+
+Sectores cerrados (desde 2026-12-03): puertas que en el mapa de origen abría un script quedan cerradas para siempre en la pieza y cortan el camino. En VALIDACIÓN aparece el botón «Convertir en puertas los sectores cerrados que nada abre»: los convierte en puertas normales (se abren con la tecla de usar); si una línea ya tenía otra acción encadenada, la sustituye y lo avisa.
+
+Bordes recortados (desde 2026-12-03): al cortar, los bordes que eran abiertos reciben una textura provisional (STARTAN3) y quedan marcados; en el juego toman la textura de la pared de al lado, continuando su desplazamiento. Las piezas hechas antes se marcan solas al abrir el proyecto: ábrelo, guarda y exporta de nuevo.
+
+Ascensores (desde 2026-12-03): un escalón demasiado alto para subirlo (más de 24 unidades) que en el mapa de origen movía un script se convierte en ascensor con Ctrl+clic en la línea entre el sector bajo y el alto (también con la tecla 3 en la vista 3D): la línea pasa a ser un ascensor normal de Doom (Plat_DownWaitUpStay); el jugador la usa desde abajo, el suelo baja y lo sube.
+
+Colección (desde 2026-12-03): las secciones de la derecha se pliegan con un clic en su título. Las piezas se eligen en un desplegable (✓ válida, ✗ con el número de errores), con ◀ ▶ para pasar a la anterior o la siguiente, «Abrir» y «Quitar».
+
+Paredes partidas (desde 2026-12-03): si una pared está cortada en varios trozos (porque por dentro hay varios sectores pegados a ella), marca cualquiera de los trozos con clic: los trozos marcados que van seguidos en línea recta son UN SOLO conector, y un clic en cualquiera de ellos cambia toda la fila a la vez (pared, abierto o puerta). Al pasar el ratón, la etiqueta dice «un solo conector de N trozos seguidos». En el juego se abren todos juntos.
+
+Salto (desde 2026-12-02): el selector «Salto» de la barra de arriba dice al validador hasta qué altura sube el jugador saltando (48 en BlooM, 32 en Doom, o sin saltos). Pon el mismo valor que «jump» en el PROCINFO. Las pasarelas o suelos que suben más de 24 unidades de golpe (los que en BlooM se suben saltando) ya no cortan el camino.
+
+Piezas de cielo (desde 2026-12-02): selecciona los sectores del skybox de un mapa (la sala cerrada con la cámara de cielo, cosa 9080), añádelos y elige el tipo «cielo (skybox)». Se quitan los conectores y, si no tenía cámara, se añade una en el centro a media altura. En cada mapa el motor sortea una pieza de cielo, la pone aparte del mapa y todo el cielo del mapa muestra esa escena. En PROCINFO, config "skybox" = 0.5 hace que solo la mitad de los mapas lleve una (1 = todos).
+
+Conectores elegidos por ti (desde 2026-12-02): un clic en cualquier pared exterior la hace conector (pared → abierto → puerta → pared) y se respeta; si algo puede fallar (estrecho, muy ancho, con especial, techo bajo, foso sin pasarela, una línea demasiado cerca por fuera) la etiqueta y el validador lo avisan, pero no lo impiden. Solo las líneas interiores no pueden ser conector. En gris discontinuo siguen las paredes que cumplen todas las reglas (son las que usa «Elegir conectores automáticamente»). Ctrl+clic hace los arreglos: unir los trozos rectos de una pared, sean del largo que sean, o quitar un especial (con confirmación). Si no se pueden unir, la barra de abajo dice por qué (otra línea llega a ese punto, el trozo siguiente es de otro sector, hace esquina o tiene un especial). Alt+clic abre un conector de 128 en una pared de 160 unidades o más. Los especiales se describen en castellano (por ejemplo, «Exit_Normal: salida del nivel»).
 
 Conectores en el mapa: dentro de un prefab, las paredes que pueden ser conector se ven en gris discontinuo, los conectores abiertos en cian y las puertas en naranja. Un clic en una pared la cambia: pared → abierto → puerta → pared. Al pasar el ratón se resalta y dice a qué % del suelo lleva. El clic solo cambia conectores con el selector de marcas en «sin marca»; con una marca elegida, el doble clic la coloca. Ya no hay lista de líneas en el editor. Al pasar el ratón por una pared que no puede ser conector, la etiqueta dice por qué (línea interior, longitud fuera de 64-512, poca altura libre, especial, foso mortal delante o una línea a menos de 32 unidades por fuera).
 

@@ -34,9 +34,9 @@ std::string JsonString(const std::string& s)
 // The verdict of the engine on one prefab, plus what Prefab Forge draws: the
 // connectors the validator accepted, the control sectors, and the lines between
 // the sectors reached from the first connector and the rest.
-std::string CheckJson(const std::string& name, const std::string& textmap)
+std::string CheckJson(const std::string& name, const std::string& textmap, const PrefabEnv& env)
 {
-	const Prefab p = MakePrefab("forge", name, textmap, {});
+	const Prefab p = MakePrefab("forge", name, textmap, env);
 	std::ostringstream j;
 	j << "{\"valid\":" << (p.valid ? "true" : "false") << ",\"usable\":" << (p.usable ? "true" : "false") << ",\"kind\":" << JsonString(p.kind)
 	  << ",\"zone\":" << JsonString(p.zone) << ",\"diags\":[";
@@ -47,6 +47,15 @@ std::string CheckJson(const std::string& name, const std::string& textmap)
 	}
 	j << "],\"connectors\":[";
 	for (size_t i = 0; i < p.conns.size(); ++i) j << (i ? "," : "") << p.conns[i].line;
+	// the pieces of each connector (marked walls in a straight row are one connector)
+	j << "],\"groups\":[";
+	for (size_t i = 0; i < p.conns.size(); ++i)
+	{
+		j << (i ? "," : "") << "[";
+		const auto& lines = p.conns[i].lines.empty() ? std::vector<int>{p.conns[i].line} : p.conns[i].lines;
+		for (size_t k = 0; k < lines.size(); ++k) j << (k ? "," : "") << lines[k];
+		j << "]";
+	}
 	j << "],\"controlSectors\":[";
 	for (size_t i = 0; i < p.controlSectors.size(); ++i) j << (i ? "," : "") << p.controlSectors[i];
 	std::vector<int> unreached, boundary;
@@ -58,7 +67,7 @@ std::string CheckJson(const std::string& name, const std::string& textmap)
 	std::vector<double> area;
 	if (!p.conns.empty() && !p.doc.lines.empty())
 	{
-		const MapGeom g(p.doc, 28);
+		const MapGeom g(p.doc, env.crouch ? 28 : 56, env.jump);
 		double total = 0;
 		for (const auto& s : g.sectors) total += s.area;
 		for (const auto& from : p.conns)

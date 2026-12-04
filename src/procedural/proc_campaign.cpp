@@ -444,6 +444,13 @@ void EnsureCatalog()
 	for (int e = 1; e <= int(C.info.episodes.size()); ++e)
 		for (const auto& [k, v] : C.info.Config(e))
 			if (k == "crouch" && std::atof(v.c_str()) == 0) env.crouch = false;
+	// jumping (PROCINFO jump, default 32): likewise, the lowest of the episodes
+	for (int e = 1; e <= int(C.info.episodes.size()); ++e)
+	{
+		std::vector<std::string> unknown; // the level options (sky...), checked elsewhere
+		const auto o = Prefab::ParseAssembleOptions(C.info.Config(e), &unknown);
+		env.jump = e == 1 ? o.jump : std::min(env.jump, o.jump);
+	}
 	for (int lump : PrefabLumps())
 	{
 		const auto data = fileSystem.ReadFile(lump);
@@ -473,6 +480,32 @@ void EnsureCatalog()
 	C.catalog = catalog;
 }
 
+// The options of a prefab episode that are not the assembler's: they set the
+// level (sky texture and its scrolling, lightning, title)
+bool PrefabLevelOption(const std::string& k) { return k == "sky" || k == "skyspeed" || k == "lightning" || k == "title"; }
+
+// "skyspeed" (as the speed of sky1 in MAPINFO, e.g. 0.05) and "lightning"
+// (0/1) of a prefab episode, applied to the level info of one of its maps
+void ApplyPrefabSky(int e, level_info_t* info)
+{
+	for (const auto& [k, v] : C.info.Config(e))
+	{
+		if (k == "skyspeed")
+		{
+			char* end = nullptr;
+			const double speed = strtod(v.c_str(), &end);
+			if (end == v.c_str() || *end) throw std::runtime_error("skyspeed '" + v + "' is not a number");
+			info->skyspeed1 = info->skyspeed2 = float(speed * (TICRATE / 1000.));
+		}
+		else if (k == "lightning")
+		{
+			if (v != "0" && v != "1") throw std::runtime_error("lightning '" + v + "' is not 0 or 1");
+			if (v == "1") info->flags |= LEVEL_STARTLIGHTNING;
+			else info->flags &= ~LEVEL_STARTLIGHTNING;
+		}
+	}
+}
+
 Prefab::AssembleOptions PrefabOptions(int e, std::string* sky = nullptr, std::string* title = nullptr)
 {
 	std::vector<std::string> unknown;
@@ -483,7 +516,7 @@ Prefab::AssembleOptions PrefabOptions(int e, std::string* sky = nullptr, std::st
 		if (k == "title" && title) *title = v;
 	}
 	for (const auto& k : unknown)
-		if (k != "sky" && k != "title") throw std::runtime_error("unknown generator option '" + k + "'");
+		if (!PrefabLevelOption(k)) throw std::runtime_error("unknown generator option '" + k + "'");
 	// the types the populations use are classified on this thread too
 	for (const auto& w : options.monsters) C.thingClasses.emplace(w.type, ThingClassOf(w.type));
 	for (const auto& w : options.items) C.thingClasses.emplace(w.type, ThingClassOf(w.type));
@@ -588,6 +621,7 @@ void GeneratePrefabs(int e, int m)
 	if (!result.ok) Printf(TEXTCOLOR_RED "UZBloom: %s could not be verified after %d attempts; see the report above.\n", name.c_str(), result.attempt + 1);
 	info->LevelName = descriptor.title.c_str();
 	info->flags &= ~LEVEL_LOOKUPLEVELNAME;
+	ApplyPrefabSky(e, info);
 	if (Args->CheckParm(FArg_procexport)) ExportCampaignMap(name, *bytes);
 	Printf("UZBloom: %s \"%s\" (episode %d, map %d of %d): %zu sectors, %zu linedefs, %.0f ms.\n", name.c_str(), descriptor.title.c_str(), e, m, ep.maps,
 		result.doc.sectors.size(), result.doc.lines.size(), ms);
@@ -755,7 +789,10 @@ void LoadProcInfo(const char* iwadAutoname)
 				std::vector<std::string> unknown;
 				Prefab::ParseAssembleOptions(C.info.Config(e), &unknown);
 				for (const auto& k : unknown)
-					if (k != "sky" && k != "title") throw std::runtime_error("unknown generator option '" + k + "' in episode " + std::to_string(e));
+					if (!PrefabLevelOption(k)) throw std::runtime_error("unknown generator option '" + k + "' in episode " + std::to_string(e));
+				// a wrong skyspeed or lightning disables the game here, not in the middle of it
+				level_info_t probe;
+				ApplyPrefabSky(e, &probe);
 			}
 		}
 		catch (const std::exception& error)

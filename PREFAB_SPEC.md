@@ -10,6 +10,7 @@ Un **prefab** es una pieza de arquitectura hecha a mano que el ensamblador coloc
 - Los WAD de prefabs van en la carpeta **`prefabs/`** de un PK3 (en cualquier subcarpeta: `prefabs/doom/techbase.wad`, `prefabs/decoration/furniture.wad`…). **No** van en `maps/`, que UZDoom trata como niveles jugables.
 - El catálogo se construye con los recursos cargados, en su orden de carga. Un prefab se identifica por la ruta de su WAD y el nombre del mapa. Si dos archivos cargados tienen la misma ruta, gana el último cargado, como cualquier otro recurso.
 - Solo se leen `TEXTMAP` y `ENDMAP`. Se ignoran `ZNODES`, `BLOCKMAP`, `REJECT`, `BEHAVIOR`, `SCRIPTS` y `DIALOGUE`: los nodos se construyen al cargar el mapa final y las salas no usan ACS propio (véase §6).
+  - Prefab Forge 1.0 escribe `BEHAVIOR` y `SCRIPTS` tras el `TEXTMAP` de las piezas que tienen scripts. El motor los ignora hasta la parte 2 de la FASE 1.6 (scripts propios de cada pieza).
 
 ## 2. Ficha del prefab
 
@@ -17,7 +18,7 @@ Cada prefab tiene **exactamente una** cosa de tipo **32740** (`UZBPrefabInfo`). 
 
 | Campo | Tipo | Valores | Por defecto |
 |---|---|---|---|
-| `user_kind` | cadena | `room`, `section`, `hallway`, `junction`, `decor` (véase la tabla de categorías) | obligatorio |
+| `user_kind` | cadena | `room`, `section`, `hallway`, `junction`, `decor`, `skybox` (véase la tabla de categorías) | obligatorio |
 | `user_zone` | cadena | grupo de material del arte de la pieza (`doom`, `blood`, `neutral`…; los nombres los define el mod) | `neutral` |
 | `user_target` | cadena | solo en `decor`: zonas donde se puede colocar, separadas por comas, o `any` | `any` |
 | `user_role` | cadena | `start`, `exit`, `any` | `any` |
@@ -36,25 +37,42 @@ Categorías (`user_kind`):
 | `hallway` | Pasillo | Sí (une salas) |
 | `junction` | Cruce o bifurcación | Sí (une salas) |
 | `decor` | Decoración: grupo de actores o isla de geometría | Sí, en huecos |
+| `skybox` | Escena del cielo: sectores cerrados con una cámara de cielo `SkyViewpoint` (9080) | Sí: una por mapa, aparte |
 
 Las demás categorías de Prefab Forge (`entrance`, `wall`, `corner`, `window`, `stair`, `lift`, `courtyard`, `arena`, `landmark`, `secret`) se aceptan en `user_kind`, pero el ensamblador de la versión 1 las ignora con un aviso. Se activarán en versiones posteriores.
 
+`skybox` (desde 2026-12-02): la escena que se ve en el cielo, como el skybox de un mapa hecho a mano. Reglas: sin conectores (error `BadConnector`), con sectores y con al menos una cosa `SkyViewpoint` (9080; sin ella, error `NoSkyViewpoint`; con varias, aviso y se usa la primera); sin especial de salida. El ensamblador sortea una por mapa entre las de ese nivel (por `user_weight`, `user_minlevel` y `user_maxlevel`; la zona no cuenta), con la probabilidad de la opción `skybox` de `PROCINFO` (1 por defecto). La pone entera a 1024 unidades al este del mapa (al oeste si no cabe), sin unirla a nada; deja su primera `SkyViewpoint` con tid 0, que la hace el cielo de todo el nivel, y quita las cosas que no son decoración (monstruos, objetos, llaves, inicios). El sorteo va al final, así que el resto del mapa es idéntico con o sin piezas de cielo. Los techos `F_SKY1` de las salas muestran la escena; los techos de cielo de la propia escena muestran el cielo de `sky`.
+
 `decor` en el modelo de BlooM: «Doom Decoration» son piezas de arte Blood para zonas Doom (`user_zone = "blood"`, `user_target = "doom"`); «Blood Decoration» son piezas de arte Doom para zonas Blood (`user_zone = "doom"`, `user_target = "blood"`); la decoración neutra lleva `user_target = "any"`.
+
+## 2b. Eventos aleatorios (FASE 1.6)
+
+Las piezas no necesitan nada para tener eventos: el ensamblador los pone si `PROCINFO` declara `events`. En una sala elegida coloca:
+- un disparador `UZBEventTrigger` (32743) en el sector por el que se entra, que ejecuta una vez el script con nombre (`ACS_Execute` por nombre) con los argumentos `(spots, tag, level)`;
+- de 1 a `eventspots` puntos de mapa (9001) con el tid `spots`, repartidos por los sectores alcanzables de la sala;
+- la etiqueta `tag` en todos los sectores de la sala (en `moreids` si ya tenían una).
+
+Un mod escribe sus propios eventos con esa firma en una biblioteca ACS (`#library`, cargada con `LOADACS`) y los nombra en `events`.
 
 ## 3. Conectores
 
 Un conector es una **línea de una sola cara** (pared) del borde de la sala marcada con:
 
-- `user_conn = "open"`: paso abierto o puerta, a elección del ensamblador;
-- `user_conn = "door"`: el ensamblador pone siempre una puerta.
+- `user_conn = "open"`: paso abierto; nunca lleva puerta (desde 2026-12-03);
+- `user_conn = "door"`: el ensamblador pone siempre una puerta. Las puertas con llave solo van en conectores `door` del camino a la salida; sin ninguno, el mapa no tiene llave.
+- Un conector `open` solo se une con otro `open` y uno `door` con otro `door`. Los pasillos y cuartos de salida que genera el propio ensamblador se adaptan al conector al que se unen.
 
 Reglas:
 
 - La sala queda al **lado frontal** de la línea (a la derecha de `v1 → v2`, como en cualquier mapa de Doom). El ensamblador abre la conexión hacia el otro lado.
 - **Los conectores que marca el autor se respetan.** Solo son error una línea interior (de dos caras), una línea sin sector delante o un valor de `user_conn` distinto de `open`/`door`. Lo demás son avisos: `NarrowConnector` (menos de 64; por debajo de 32 el jugador no cabe y el conector no se usa), `WideConnector` (más de 512), `ConnectorSpecial` (el especial se quita en el trozo que se abre), `CrowdedConnector` (una línea a menos de 32 unidades por fuera: si la unión choca, el ensamblador prueba otra combinación), `LowConnector` y `DeadlyConnector`.
+- **Paredes que deja un conector** (desde 2026-12-03): un conector sin usar, o el trozo que sobra junto a una junta, toma la textura de la pared de al lado (la anterior, o si no la siguiente, por largo que sea el tramo de líneas selladas), con el desplazamiento horizontal que la continúa, su desplazamiento vertical, su escala y su anclaje. Las paredes laterales de la junta usan esa misma textura. Lo mismo vale para las líneas marcadas `user_cut = true`: Prefab Forge las marca al recortar un borde que era abierto, porque les pone una textura provisional (STARTAN3). Un contorno cerrado de líneas selladas, sin pared que continuar, toma la textura de pared más usada en los sectores que lo forman (si no hay, la de sus escalones, y si no, la más usada del mapa), con el desplazamiento continuado a lo largo del contorno.
+- **Pendientes por vértice** (desde 2026-12-03): las cosas 1504 y 1505 (altura del suelo o del techo en el vértice donde están) llevan altura absoluta; cuando el ensamblador sube o baja la pieza, su altura se mueve lo mismo que los sectores. Las demás cosas de pendiente (9500–9503, 1500, 1501) miden desde el plano del sector y no necesitan nada.
+- **Paredes marcadas seguidas = un conector** (desde 2026-12-03): las líneas marcadas que van una detrás de otra en línea recta, en el mismo sentido y compartiendo vértice, forman un solo conector aunque las corten los sectores de detrás. Es el caso de una pared partida por un escalón o una franja junto a ella. Si una de ellas es `door`, todo el conector es puerta. Su sector, alturas y textura son los del trozo del centro; la junta abre todos los trozos que cubre. Prefab Forge cambia la fila entera con un solo clic.
 - Longitud recomendada **de 64 a 512 unidades**, mejor múltiplo de 64. Dos conectores se unen por el ancho del menor, centrado; el ensamblador acepta uniones desde 32 unidades (el ancho del jugador).
 - Altura libre donde se pisa delante del conector: **72 unidades o más** sin aviso; entre la altura de paso y 72, aviso `LowConnector` (por debajo de 56 el jugador se agacha); por debajo de la altura de paso, error. La altura de paso es 28 si el jugador puede agacharse (lo normal en el motor) y 56 con `crouch = 0` en `PROCINFO`. Si un 3D floor sólido (también uno de tipo Vavoom) cubre el suelo de ese sector, cuenta su cara superior: el ensamblador une los conectores a esa altura.
 - Si el sector de delante es mortal (`Damage_InstantDeath`, especial de sector 115) y tiene un 3D floor sólido encima, el conector se apoya en esa pasarela; sin pasarela es un aviso `DeadlyConnector` (la junta quedaría en el fondo) y decide el autor.
+- Camino dentro de la pieza: escalones de hasta 24 unidades, y desde 2026-12-02 también escalones que se suben saltando, hasta la altura `jump` de `PROCINFO` (32 por defecto; BlooM, 48), si encima quedan 56 unidades libres. Prefab Forge tiene el selector «Salto» con ese mismo valor.
 - Recomendado: alineados con los ejes y con los extremos en una rejilla de 16. Un conector diagonal solo se une con otro de la dirección opuesta exacta.
 - Si el ensamblador no usa un conector, queda como la pared que es. Por eso su textura central debe ser una pared normal.
 - Ningún otro elemento del prefab puede quedar a menos de 32 unidades **por fuera** de un conector (ahí va la junta).

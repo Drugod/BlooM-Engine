@@ -95,7 +95,13 @@ Las opciones del ensamblador son las `config` de `defaults` o del episodio. Ning
 | `rooms` | `"min-max"` o un número de salas | 4 + mapa + 0–3 |
 | `zones` | `"zona:peso,..."`, grupos de material que se reparten | los de los prefabs |
 | `zonecluster` | 0–1, probabilidad de que una sala conserve la zona de la anterior | 0,75 |
-| `hallways`, `doors` | 0–1, probabilidad de pasillo tras una sala y de puerta en una junta | 0,3 y 0,3 |
+| `hallways` | 0–1, probabilidad de pasillo tras una sala | 0,3 |
+| `events` | eventos aleatorios (FASE 1.6): `guion:peso[:mapa mínimo],…`, scripts ACS con nombre de una biblioteca cargada con `LOADACS`. El motor trae `uzbevents` (`UZB_Ambush`, `UZB_Quake`, `UZB_QuakeAmbush`, `UZB_Swarm`); un mod puede añadir los suyos con la misma firma `(int spots, int tag, int level)` | ninguno |
+| `eventchance` | 0–1, probabilidad de evento en cada sala (no en la de inicio ni en las piezas que genera el ensamblador) | 0,3 |
+| `eventspots` | 1–16, puntos de mapa (9001) que se reparten por la sala del evento | 4 |
+| `exactwidths` | anchos de conector que solo se unen con otro igual (±2 unidades), por ejemplo `"64,128"`: uno de 64 solo con otro de 64 y uno de 128 solo con otro de 128; los demás anchos se unen con cualquiera | ninguno |
+| `repeat` | veces que puede salir la misma pieza en un mapa (salas, pasillos y cruces; no cuentan los pasillos y cuartos de salida que genera el ensamblador). 0 = sin límite. Con pocas piezas el mapa sale más pequeño en lugar de repetir: el número de salas se limita a las piezas distintas disponibles | 0 |
+| `doors` | sin uso desde 2026-12-03: hay puerta donde el autor marca `user_conn = "door"` y en ningún otro sitio (se acepta para no romper PROCINFO antiguos) | — |
 | `corridors` | 0/1, pasillos generados donde no cabe ninguna pieza | 1 |
 | `crouch` | 0/1, el jugador puede agacharse: los pasos de 28 unidades cuentan como camino (con 0, solo los de 56) | 1 |
 | `keys` | `"tipo:cerradura[:textura],..."`, llaves y su número de cerradura (`LOCKDEFS`) | ninguna |
@@ -109,6 +115,10 @@ Las opciones del ensamblador son las `config` de `defaults` o del episodio. Ning
 | `invasion`, `invasioncell` | intensidad base 0–1 y tamaño de celda del campo de invasión | 0,5 y 768 |
 | `exitwall`, `exitswitch`, `exitfloor`, `exitceiling` | materiales del cuarto de salida cuando no cabe ninguna sala de salida | sin cuarto |
 | `sky`, `title` | cielo del mapa y prefijo del título | los de MAPINFO |
+| `skyspeed` | velocidad de desplazamiento del cielo, en las unidades de `sky1` de MAPINFO (BlooM usa `0.05`); `0` = quieto | 0 |
+| `lightning` | `1` = relámpagos en el mapa, como `lightning` de MAPINFO | 0 |
+| `skybox` | probabilidad (0–1) de que un mapa lleve una de las piezas de cielo (`user_kind = "skybox"`) | 1 |
+| `jump` | altura máxima (0–128) de un escalón que el jugador sube saltando; el validador y el ensamblador lo cuentan como camino si encima hay 56 unidades libres. 32 corresponde al salto de Doom (`JumpZ` 8, unas 36 unidades); BlooM usa 48 (`JumpZ` 10, unas 55); 0 = sin saltos, solo escalones de 24. Como `crouch`, el catálogo usa el valor menor de los episodios | 32 |
 
 Ejemplo con Doom II: `src/procedural/tests/make_prefab_sample.py`. En BlooM las llaves sustituyen a las tarjetas con otras cerraduras (`LOCKDEFS` de BlooM: azul 1, amarilla 2, roja 3), así que su `PROCINFO` declararía `config "keys" = "5:1,6:2,13:3"`. Un mapa queda determinado por la semilla, el `PROCINFO`, la receta del ensamblador (`AssemblerRecipe`, hoy 1) y el catálogo de prefabs cargado; los tres últimos entran en el digest de las partidas guardadas.
 

@@ -65,3 +65,16 @@ class UZBPrefabSpot : UZBPrefabInfo
 	//$Title Gameplay spot (user_spot: start, key, monster, item)
 	//$Sprite internal:Arrow
 }
+
+// UZBloom (FASE 1.6): the trigger of a random event of the procedural game.
+// As SecActEnter, but it runs its special once: the special is cleared after
+// it ran. Placed by the prefab assembler (DoomEdNum 32743), never by maps.
+class UZBEventTrigger : SecActEnter
+{
+	override bool TriggerAction (Actor triggerer, int activationType)
+	{
+		bool done = Super.TriggerAction(triggerer, activationType);
+		if (done) special = 0;
+		return done;
+	}
+}

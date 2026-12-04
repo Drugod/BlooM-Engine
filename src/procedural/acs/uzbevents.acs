@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// UZBloom (FASE 1.6): the random events of the procedural game. A library that
+// uzbloom.pk3 loads in the Doom games (filter/game-doomchex/loadacs.txt); its
+// scripts only run when the prefab assembler places a trigger for them
+// (PROCINFO events = "UZB_Ambush:4,UZB_Quake:1,...").
+//
+// Every event gets, from its trigger (UZBEventTrigger, DoomEdNum 32743, which
+// runs once when the player enters the room):
+//   spots  the tid of the map spots (9001) spread over the room
+//   tag    a tag every sector of the room carries
+//   level  the map of the episode (1 = the first one)
+// The monsters are the classes of Doom: a mod that replaces them (BlooM does)
+// gets its own monsters.
+//
+// Compiled with ACC 1.60 (build-phase16/acc):
+//   acc -i build-phase16/acc/bin src/procedural/acs/uzbevents.acs wadsrc/static/filter/game-doomchex/acs/uzbevents.o
+#library "uzbevents"
+#include "zcommon.acs"
+
+// a monster for the level: the stronger ones appear in the later maps
+function str UZB_Monster (int level)
+{
+	int top = 2 + level / 2;
+	if (top > 7) top = 7;
+	switch (random(0, top))
+	{
+	case 0: return "ZombieMan";
+	case 1: return "ShotgunGuy";
+	case 2: return "DoomImp";
+	case 3: return "Demon";
+	case 4: return "ChaingunGuy";
+	case 5: return "Spectre";
+	case 6: return "HellKnight";
+	}
+	return "Revenant";
+}
+
+// monsters teleport in, one on every spot of the room
+function void UZB_Wave (int spots, int level)
+{
+	SpawnSpot("TeleportFog", spots);
+	SpawnSpotFacing(UZB_Monster(level), spots, 0);
+}
+
+// an ambush: monsters appear around the player
+script "UZB_Ambush" (int spots, int tag, int level)
+{
+	UZB_Wave(spots, level);
+}
+
+// the ground shakes for a few seconds
+script "UZB_Quake" (int spots, int tag, int level)
+{
+	Radius_Quake2(spots, 3, 4 * 35, 0, 3072, "world/quake");
+}
+
+// the ground shakes, then monsters appear
+script "UZB_QuakeAmbush" (int spots, int tag, int level)
+{
+	Radius_Quake2(spots, 4, 3 * 35, 0, 3072, "world/quake");
+	Delay(2 * 35);
+	UZB_Wave(spots, level);
+}
+
+// two waves of monsters, the second a few seconds later
+script "UZB_Swarm" (int spots, int tag, int level)
+{
+	UZB_Wave(spots, level);
+	Delay(6 * 35);
+	UZB_Wave(spots, level);
+}

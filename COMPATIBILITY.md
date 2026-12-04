@@ -28,6 +28,11 @@ FASE 1.5 (existente):
 - `uzbloom.pk3` registra los números de editor 32740–32742 (`UZBPrefabInfo`, `UZBPrefabSlot`, `UZBPrefabSpot`) para Ultimate Doom Builder. En un mapa normal esas cosas desaparecen al aparecer. Un mod que use los mismos números para sus actores los sustituye con su propio MAPINFO, y entonces no debe usarlos como marcas de prefab.
 - Con `generator = "obsidian-v20"` (el `PROCINFO` del motor) nada cambia: el generador v20 y su paridad no se tocan.
 
+FASE 1.6 (existente, parte 1):
+- `uzbloom.pk3` registra el número 32743 (`UZBEventTrigger`): un `SecActEnter` que ejecuta su especial una sola vez. Solo lo coloca el ensamblador.
+- En los juegos de Doom (`filter/game-doomchex`), `uzbloom.pk3` carga con `LOADACS` la biblioteca `uzbevents` (fuente en `src/procedural/acs/uzbevents.acs`, compilada con ACC 1.60). Solo tiene scripts con nombre, sin `OPEN` ni `ENTER`: en un mapa clásico no se ejecuta nada. Comprobado: MAP01 de Doom II y BLM01 de BlooM cargan igual.
+- Los eventos crean monstruos con los nombres de clase de Doom; los reemplazos del mod (`replaces`) se aplican, así que BlooM recibe los suyos.
+
 ## Guardados y hubs
 
 El mapa exacto debe estar disponible antes de restaurar un guardado. `FLevelLocals::Serialize` comprueba checksum y tamaños de arrays; no omitir esas comprobaciones. Preservar `SnapshotLevel`, `UnSnapshotLevel`, traslado de jugadores/inventarios y scripts de retorno.

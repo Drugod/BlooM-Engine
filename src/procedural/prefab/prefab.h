@@ -34,7 +34,8 @@ int DoomThingClass(int type);
 
 struct Connector
 {
-	int line = -1;
+	int line = -1;	  // the piece at the middle of the connector (its sector, heights and wall)
+	std::vector<int> lines; // every piece, from a to b: marked lines in a straight row are one connector
 	bool door = false;
 	Vec2 a, b; // the line, v1 to v2, with the room on its right
 	Vec2 n;	   // outward unit normal
@@ -99,12 +100,18 @@ struct Prefab
 	bool IsRoom() const { return kind == "room" || kind == "section"; }
 	bool IsLink() const { return kind == "hallway" || kind == "junction"; }
 	bool IsDecor() const { return kind == "decor"; }
+	// a skybox: a closed scene with a SkyViewpoint, placed apart from the map
+	// with nothing joining it; the sky of the map shows it
+	bool IsSkybox() const { return kind == "skybox"; }
 };
+
+constexpr int SkyViewpointThing = 9080;
 
 struct PrefabEnv
 {
 	ClassifyThing classify = DoomThingClass;
 	bool crouch = true; // the player may crouch (the default of the engine; PROCINFO crouch = 0 forbids it)
+	double jump = 32;	// the highest ledge climbed by jumping (PROCINFO jump; 0: no jumping)
 };
 
 Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env);
@@ -135,6 +142,21 @@ struct InstanceInfo
 // Appends the prefab, transformed and with new ids, to out. Things that
 // filter() rejects are left out.
 InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDoc& out, const std::function<bool(const Block&)>& filter = {});
+
+// The wall a one-sided line continues: the one-sided line before it (ending at
+// its v1), walking past the lines skip() names, or else the one after it. line
+// is that wall (-1: none) and offsetx the texture offset that makes the line
+// continue its texture.
+struct WallSource
+{
+	int line = -1;
+	double offsetx = 0;
+};
+WallSource FindWallSource(const UdmfDoc& doc, int line, const std::function<bool(int)>& skip);
+// Gives each line of lines (one-sided walls left by connectors: unused, or the
+// rest of a connector beside a joint) the texture of the wall next to it, with
+// the offsets and pegging that continue it. Lines without such a wall keep theirs.
+void MatchWalls(UdmfDoc& doc, const std::vector<int>& lines);
 
 std::string Join(const std::vector<std::string>& v, const char* sep = ", ");
 }

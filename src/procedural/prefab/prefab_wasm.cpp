@@ -8,12 +8,15 @@
 #include <exception>
 #include <string>
 
-extern "C" const char* uzb_check(const char* name, const char* textmap)
+// jump: the highest ledge the player climbs by jumping, as PROCINFO jump (0: no jumping)
+extern "C" const char* uzb_check(const char* name, const char* textmap, int jump)
 {
 	static std::string out;
 	try
 	{
-		out = BloomProc::Prefab::CheckJson(name, textmap);
+		BloomProc::Prefab::PrefabEnv env;
+		env.jump = jump;
+		out = BloomProc::Prefab::CheckJson(name, textmap, env);
 	}
 	catch (const std::exception& e)
 	{

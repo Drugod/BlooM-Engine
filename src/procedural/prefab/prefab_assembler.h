@@ -19,7 +19,10 @@
 namespace BloomProc::Prefab
 {
 // Bumped when a change makes other maps from the same seed and prefabs.
-constexpr int AssemblerRecipe = 1;
+// 2 (2026-12-02): jumping in the navigation model (option jump) and skyboxes
+// 3 (2026-12-03): marked walls in a straight row are one connector
+// 4 (2026-12-03): doors only where the author marked them; open joins open, door joins door; locks on doors
+constexpr int AssemblerRecipe = 5; // 5 (2026-12-03): exact widths; unused connectors take the texture of the wall next to them
 
 struct Catalog
 {
@@ -44,6 +47,16 @@ struct KeyDef
 	std::string track; // side texture of its doors
 };
 
+// A random event (FASE 1.6): a named ACS script of a library the mod loads (LOADACS), run when the player first
+// enters a room through its entry. The script gets (spot tid, room tag, level): the tid of a few map spots spread over
+// the room (where to spawn monsters, the origin of a quake...) and a tag every sector of the room carries (lights...).
+struct EventDef
+{
+	std::string script;
+	double weight = 1;
+	int minLevel = 1;
+};
+
 struct AssembleOptions
 {
 	uint64_t seed = 1;
@@ -52,9 +65,16 @@ struct AssembleOptions
 	std::vector<std::pair<std::string, double>> zones; // empty: the zones of the prefabs as they come
 	double zoneCluster = 0.75;	 // chance that a room keeps the zone of the room it grows from
 	double hallways = 0.3;		 // chance of a hallway or junction after a room
-	double doors = 0.3;			 // chance of a door in a joint
+	double doors = 0.3;			 // no longer used (recipe 4): a joint is a door where the author marked one
 	bool corridors = true;		 // generated hallways where no prefab fits
+	std::vector<EventDef> events; // PROCINFO events: "script:weight[:minlevel],..." (empty: no events)
+	double eventChance = 0.3;	  // chance that a room (not the start) gets an event
+	int eventSpots = 4;			  // map spots for the event in its room
+	std::vector<double> exactWidths; // PROCINFO exactwidths: a connector of one of these widths (within 2 units) joins only one as wide
+	int maxRepeat = 0;			 // times one prefab may appear in a map (PROCINFO repeat; 0: no limit). With few prefabs
+								 // the map is smaller rather than repeated
 	bool crouch = true;			 // the player may crouch: gaps of 28 units are ways (PROCINFO crouch = 0: 56)
+	double jump = 32;			 // the highest ledge climbed by jumping (PROCINFO jump; 0: steps of 24 only)
 	int maxKeys = 3;
 	std::vector<KeyDef> keys;
 	std::string door, doorTrack; // textures of the doors (none: open joints)
@@ -65,6 +85,7 @@ struct AssembleOptions
 	int overlayMax = 600;
 	double decorDensity = 0.6;
 	bool autoSlots = true;
+	double skybox = 1; // chance that a map gets one of the skybox prefabs (when the catalog has any)
 	double invasion = 0.5, invasionCell = 768;
 	std::string exitWall, exitSwitch, exitFloor, exitCeiling; // the exit closet when no prefab has an exit
 	int attempts = 16;
@@ -85,6 +106,9 @@ struct AssembleStats
 	int unlocked = 0;	// locks dropped because their key found no place
 	int corridors = 0;	// generated hallways
 	int controlBlocks = 0; // prefabs whose control sectors were moved below the map
+	std::string skybox;	   // the skybox prefab placed (empty: none)
+	std::vector<std::string> pieces; // the prefabs placed, in order (not the generated hallways and closets)
+	std::vector<std::string> events; // the events placed (script names)
 	std::map<std::string, int> zones;
 };
 

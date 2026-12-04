@@ -46,3 +46,6 @@ wadsrc/static/meta.xml
 .cache/
 /wads
 /gfx
+
+# ACC compiled to WebAssembly for Prefab Forge (Raven licence, not GPL: never versioned)
+/prefabforge/uzb-acc.js

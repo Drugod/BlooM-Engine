@@ -46,7 +46,7 @@ double SegmentDistance(Vec2 a, Vec2 b, Vec2 c, Vec2 d)
 	return std::min({PointSegment(a, c, d), PointSegment(b, c, d), PointSegment(c, a, b), PointSegment(d, a, b)});
 }
 
-MapGeom::MapGeom(const UdmfDoc& doc, double pass) : passHeight(pass)
+MapGeom::MapGeom(const UdmfDoc& doc, double pass, double jump) : passHeight(pass), jumpHeight(jump)
 {
 	verts.reserve(doc.vertices.size());
 	for (const auto& v : doc.vertices) verts.push_back({v.Num("x"), v.Num("y")});
@@ -419,7 +419,12 @@ ProgressResult ExploreFrom(const MapGeom& g, int startSector, const std::vector<
 		if (sp.ceil - sp.floor < g.passHeight && cb - fb < g.passHeight) return false;
 		// in water the player can leave at the surface or along the bottom
 		for (const double f : {fa, bottom})
-			if (std::min(ca, cb) - std::max(f, fb) >= g.passHeight && fb - f <= 24) return true;
+		{
+			if (std::min(ca, cb) - std::max(f, fb) < g.passHeight) continue;
+			// a step, or a ledge reached by jumping (standing room above it, under both ceilings)
+			const double climb = fb - f;
+			if (climb <= 24 || (climb <= g.jumpHeight && std::min(ca, cb) - fb >= 56)) return true;
+		}
 		return false;
 	};
 	auto expand = [&](int s, int i) {

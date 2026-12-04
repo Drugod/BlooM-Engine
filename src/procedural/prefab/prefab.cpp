@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -13,7 +14,7 @@ namespace
 {
 constexpr double Pi = 3.14159265358979323846;
 
-const std::set<std::string> AssembledKinds = {"room", "section", "hallway", "junction", "decor"};
+const std::set<std::string> AssembledKinds = {"room", "section", "hallway", "junction", "decor", "skybox"};
 const std::set<std::string> LaterKinds = {"entrance", "wall", "corner", "window", "stair", "lift", "courtyard", "arena", "landmark", "secret"};
 
 std::string Lower(std::string s)
@@ -191,7 +192,7 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 	for (const auto& t : p.doc.things) grow(t.Num("x"), t.Num("y"));
 	if (p.minX > p.maxX) p.minX = p.maxX = p.minY = p.maxY = 0;
 
-	const MapGeom g(p.doc, env.crouch ? 28 : 56);
+	const MapGeom g(p.doc, env.crouch ? 28 : 56, env.jump);
 	// references inside the prefab
 	std::set<int> tags, lineIds, tids;
 	for (const auto& s : p.doc.sectors)
@@ -238,7 +239,10 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		else if (cls & Key) c.Add("RemovedThing", false, "thing " + std::to_string(i) + ": key removed (the assembler places keys)");
 	}
 
-	// connectors
+	// connectors: the marked walls; marked walls one after another in a straight
+	// row (a wall cut in pieces by the sectors behind it) are one connector
+	std::vector<int> marked;
+	std::set<int> doors;
 	for (size_t i = 0; i < p.doc.lines.size(); ++i)
 	{
 		const auto& l = p.doc.lines[i];
@@ -258,13 +262,70 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			continue;
 		}
 		if (gl.special) c.Add("ConnectorSpecial", false, where + " has a special (it is removed where the joint opens)");
+		if (l.Has("sideback")) continue;
+		marked.push_back(int(i));
+		if (type == "door") doors.insert(int(i));
+	}
+	std::vector<std::vector<int>> rows;
+	{
+		auto unit = [&](int i) {
+			const Vec2 a = g.verts[size_t(g.lines[size_t(i)].v1)], b = g.verts[size_t(g.lines[size_t(i)].v2)];
+			const double d = std::max(1e-9, std::hypot(b.x - a.x, b.y - a.y));
+			return Vec2{(b.x - a.x) / d, (b.y - a.y) / d};
+		};
+		std::map<int, std::vector<int>> starting; // vertex -> marked lines that start there
+		for (int i : marked) starting[g.lines[size_t(i)].v1].push_back(i);
+		std::map<int, int> next;
+		std::set<int> hasPrev;
+		for (int i : marked)
+		{
+			const Vec2 u = unit(i);
+			for (int j : starting[g.lines[size_t(i)].v2])
+			{
+				const Vec2 w = unit(j);
+				if (j == i || hasPrev.count(j) || std::fabs(u.x * w.y - u.y * w.x) > 1e-3 || u.x * w.x + u.y * w.y <= 0) continue;
+				next[i] = j;
+				hasPrev.insert(j);
+				break;
+			}
+		}
+		for (int i : marked)
+		{
+			if (hasPrev.count(i)) continue;
+			std::vector<int> row{i};
+			for (auto it = next.find(i); it != next.end() && row.size() <= marked.size(); it = next.find(row.back())) row.push_back(it->second);
+			rows.push_back(std::move(row));
+		}
+	}
+	for (const auto& row : rows)
+	{
 		Connector k;
-		k.line = int(i);
-		k.door = type == "door";
-		k.a = g.verts[size_t(gl.v1)];
-		k.b = g.verts[size_t(gl.v2)];
+		k.lines = row;
+		k.door = std::any_of(row.begin(), row.end(), [&](int i) { return doors.count(i) > 0; });
+		k.a = g.verts[size_t(g.lines[size_t(row.front())].v1)];
+		k.b = g.verts[size_t(g.lines[size_t(row.back())].v2)];
 		k.len = std::hypot(k.b.x - k.a.x, k.b.y - k.a.y);
 		if (k.len < 1) continue;
+		// the piece at the middle gives the sector, the heights and the wall
+		{
+			double along = 0;
+			k.line = row.front();
+			for (int i : row)
+			{
+				const Vec2 a = g.verts[size_t(g.lines[size_t(i)].v1)], b = g.verts[size_t(g.lines[size_t(i)].v2)];
+				const double len = std::hypot(b.x - a.x, b.y - a.y);
+				if (along + len >= k.len / 2)
+				{
+					k.line = i;
+					break;
+				}
+				along += len;
+			}
+		}
+		const size_t i = size_t(k.line);
+		const auto& l = p.doc.lines[i];
+		const auto& gl = g.lines[i];
+		const std::string where = "connector line " + std::to_string(i);
 		if (k.len < 32) c.Add("NarrowConnector", false, where + ": length " + FormatNumber(k.len) + " (under 32: the player does not fit, the connector is not used)");
 		else if (k.len < 64) c.Add("NarrowConnector", false, where + ": length " + FormatNumber(k.len) + " (under 64: a narrow joint)");
 		else if (k.len > 512) c.Add("WideConnector", false, where + ": length " + FormatNumber(k.len) + " (over 512: a wide connector)");
@@ -290,6 +351,17 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			c.Add("DeadlyConnector", false, where + ": in front of a sector that kills (Damage_InstantDeath) with no solid 3D floor to walk on");
 		const int side = l.Int("sidefront", -1);
 		k.wall = side >= 0 && size_t(side) < p.doc.sides.size() ? p.doc.sides[size_t(side)].Str("texturemiddle", "-") : "-";
+		// the wall the connector continues gives the texture of the joint (a cut edge of Prefab Forge carries a
+		// stand-in texture)
+		{
+			const std::set<int> markedSet(marked.begin(), marked.end());
+			// past the other connectors and the cut edges, which are no walls of the map either
+			const WallSource src = FindWallSource(p.doc, row.front(),
+				[&](int i) { return markedSet.count(i) > 0 || p.doc.lines[size_t(i)].Flag("user_cut"); });
+			const long s2 = src.line >= 0 ? p.doc.lines[size_t(src.line)].Int("sidefront", -1) : -1;
+			if (s2 >= 0 && size_t(s2) < p.doc.sides.size() && p.doc.sides[size_t(s2)].Str("texturemiddle", "-") != "-")
+				k.wall = p.doc.sides[size_t(s2)].Str("texturemiddle", "-");
+		}
 		// nothing within 32 units outside the connector
 		const Vec2 d{(k.b.x - k.a.x) / k.len, (k.b.y - k.a.y) / k.len};
 		auto local = [&](Vec2 q) { return Vec2{(q.x - k.a.x) * d.x + (q.y - k.a.y) * d.y, (q.x - k.a.x) * k.n.x + (q.y - k.a.y) * k.n.y}; };
@@ -298,7 +370,7 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		bool clear = true;
 		for (size_t j = 0; j < g.lines.size(); ++j)
 		{
-			if (j == i) continue;
+			if (std::find(row.begin(), row.end(), int(j)) != row.end()) continue;
 			const Vec2 p0 = local(g.verts[size_t(g.lines[j].v1)]), p1 = local(g.verts[size_t(g.lines[j].v2)]);
 			// Liang-Barsky clip against u in [-0.25, len + 0.25], v in [0.5, 32]
 			double t0 = 0, t1 = 1;
@@ -367,6 +439,17 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 	if (p.IsDecor() && !p.conns.empty()) c.Add("BadConnector", true, "decor has no connectors");
 	if (p.IsDecor() && !p.geometry && p.doc.things.empty()) c.Add("BadKind", true, "decor without geometry or things");
 	if (p.role == "exit" && !p.hasExit) c.Add("BadKind", true, "user_role \"exit\" without an exit special (Exit_Normal...)");
+	if (p.IsSkybox())
+	{
+		// the scene the sky shows: a SkyViewpoint (its camera), no way in
+		int cameras = 0;
+		for (const auto& t : p.doc.things) cameras += t.Int("type") == SkyViewpointThing;
+		if (!p.conns.empty()) c.Add("BadConnector", true, "a skybox has no connectors (it is placed apart from the map)");
+		if (!p.geometry) c.Add("BadKind", true, "a skybox without sectors");
+		if (!cameras) c.Add("NoSkyViewpoint", true, "a skybox needs a SkyViewpoint (thing 9080): the point from which the sky sees the scene");
+		if (cameras > 1) c.Add("NoSkyViewpoint", false, std::to_string(cameras) + " SkyViewpoints (9080): the first one is used");
+		if (p.hasExit) c.Add("BadKind", true, "a skybox with an exit special");
+	}
 	if (p.IsDecor() && p.size <= 0)
 	{
 		double r = 16;
@@ -451,6 +534,210 @@ std::vector<Prefab> LoadPrefabWad(const std::vector<uint8_t>& wad, const std::st
 	std::vector<Prefab> out;
 	for (const auto& [name, text] : UdmfMaps(ReadWad(wad))) out.push_back(MakePrefab(source, name, text, env));
 	return out;
+}
+
+namespace
+{
+// The one-sided lines of a map by their vertices, to walk along walls.
+struct WallIndex
+{
+	const UdmfDoc& doc;
+	std::multimap<long, size_t> byV1, byV2;
+	explicit WallIndex(const UdmfDoc& d) : doc(d)
+	{
+		for (size_t i = 0; i < d.lines.size(); ++i)
+			if (d.lines[i].Int("sideback", -1) < 0)
+			{
+				byV1.insert({d.lines[i].Int("v1"), i});
+				byV2.insert({d.lines[i].Int("v2"), i});
+			}
+	}
+	double Len(size_t i) const
+	{
+		const auto& a = doc.vertices[size_t(doc.lines[i].Int("v1"))];
+		const auto& b = doc.vertices[size_t(doc.lines[i].Int("v2"))];
+		return std::hypot(b.Num("x") - a.Num("x"), b.Num("y") - a.Num("y"));
+	}
+	double Offset(size_t i) const
+	{
+		const long s = doc.lines[i].Int("sidefront", -1);
+		return s >= 0 && size_t(s) < doc.sides.size() ? doc.sides[size_t(s)].Num("offsetx", 0) : 0.0;
+	}
+	// the wall before i (ending at its v1) or after it (starting at its v2)
+	long Before(size_t i) const
+	{
+		auto r = byV2.equal_range(doc.lines[i].Int("v1"));
+		for (auto it = r.first; it != r.second; ++it)
+			if (it->second != i) return long(it->second);
+		return -1;
+	}
+	long After(size_t i) const
+	{
+		auto r = byV1.equal_range(doc.lines[i].Int("v2"));
+		for (auto it = r.first; it != r.second; ++it)
+			if (it->second != i) return long(it->second);
+		return -1;
+	}
+};
+
+WallSource FindWallSource(const WallIndex& W, int line, const std::function<bool(int)>& skip)
+{
+	WallSource out;
+	const auto& L = W.doc.lines;
+	if (line < 0 || size_t(line) >= L.size()) return out;
+	// backwards: the wall that ends where this line starts, past the skipped
+	// lines (the whole run, however long; a closed run of skipped lines has none)
+	double acc = 0;
+	std::set<size_t> seen{size_t(line)};
+	for (long cur = W.Before(size_t(line)); cur >= 0 && seen.insert(size_t(cur)).second; cur = W.Before(size_t(cur)))
+	{
+		if (skip && skip(int(cur)))
+		{
+			acc += W.Len(size_t(cur));
+			continue;
+		}
+		out.line = int(cur);
+		out.offsetx = W.Offset(size_t(cur)) + W.Len(size_t(cur)) + acc;
+		return out;
+	}
+	// forwards: the wall that starts where this line ends
+	acc = W.Len(size_t(line));
+	seen = {size_t(line)};
+	for (long cur = W.After(size_t(line)); cur >= 0 && seen.insert(size_t(cur)).second; cur = W.After(size_t(cur)))
+	{
+		if (skip && skip(int(cur)))
+		{
+			acc += W.Len(size_t(cur));
+			continue;
+		}
+		out.line = int(cur);
+		out.offsetx = W.Offset(size_t(cur)) - acc;
+		return out;
+	}
+	return out;
+}
+}
+
+WallSource FindWallSource(const UdmfDoc& doc, int line, const std::function<bool(int)>& skip)
+{
+	return FindWallSource(WallIndex(doc), line, skip);
+}
+
+void MatchWalls(UdmfDoc& doc, const std::vector<int>& lines)
+{
+	const std::set<int> seal(lines.begin(), lines.end());
+	const WallIndex W(doc);
+	auto oneSided = [&](int l) { return l >= 0 && size_t(l) < doc.lines.size() && doc.lines[size_t(l)].Int("sideback", -1) < 0; };
+	// src: the line whose front side gives the texture (texture: the name, if
+	// not its middle texture), the offsets, the light and the pegging
+	auto copyWall = [&](int l, int src, double offsetx, const std::string& texture = {}) {
+		const long ss = doc.lines[size_t(src)].Int("sidefront", -1), ds = doc.lines[size_t(l)].Int("sidefront", -1);
+		if (ss < 0 || ds < 0) return;
+		const Block from = doc.sides[size_t(ss)];
+		Block& to = doc.sides[size_t(ds)];
+		to.SetStr("texturemiddle", texture.empty() ? from.Str("texturemiddle", "-") : texture);
+		to.SetInt("offsetx", std::llround(std::fmod(offsetx, 4096.0)));
+		for (const char* k : {"offsety", "scalex_mid", "scaley_mid", "offsetx_mid", "offsety_mid", "light", "lightabsolute"})
+		{
+			to.Erase(k);
+			if (const Field* f = from.Find(k)) to.fields.push_back(*f);
+		}
+		Block& line = doc.lines[size_t(l)];
+		const Block& srcLine = doc.lines[size_t(src)];
+		for (const char* k : {"dontpegtop", "dontpegbottom", "wrapmidtex"})
+		{
+			if (srcLine.Flag(k)) line.SetFlag(k, true);
+			else line.Erase(k);
+		}
+	};
+	std::vector<std::pair<int, WallSource>> plan;
+	std::set<int> lost; // lines whose whole run is sealed (a closed outline)
+	for (int l : lines)
+		if (oneSided(l))
+		{
+			WallSource s = FindWallSource(W, l, [&](int i) { return seal.count(i) > 0; });
+			if (s.line >= 0) plan.push_back({l, s});
+			else lost.insert(l);
+		}
+	for (const auto& [l, src] : plan) copyWall(l, src.line, src.offsetx);
+	if (lost.empty()) return;
+	// A closed outline of sealed lines continues no wall. It takes the wall
+	// texture most used (by length) in the sectors along it; failing that, the
+	// step texture (lower or upper) of their two-sided lines; failing that, the
+	// wall texture most used in the map. The offsets go on around the outline.
+	struct Use
+	{
+		double len = 0;
+		int line = -1; // the longest line with it
+	};
+	using Uses = std::map<std::string, Use>;
+	std::map<long, Uses> walls, steps; // by sector
+	Uses mapWalls;
+	auto add = [&](Uses& u, const std::string& tex, size_t i) {
+		if (tex.empty() || tex == "-") return;
+		Use& e = u[tex];
+		if (e.line < 0 || W.Len(i) > W.Len(size_t(e.line))) e.line = int(i);
+		e.len += W.Len(i);
+	};
+	auto sectorOf = [&](long sd) { return sd >= 0 && size_t(sd) < doc.sides.size() ? doc.sides[size_t(sd)].Int("sector", -1) : -1; };
+	for (size_t i = 0; i < doc.lines.size(); ++i)
+	{
+		if (seal.count(int(i))) continue;
+		const long f = doc.lines[i].Int("sidefront", -1), b = doc.lines[i].Int("sideback", -1);
+		if (f < 0 || size_t(f) >= doc.sides.size()) continue;
+		if (b < 0)
+		{
+			const std::string tex = doc.sides[size_t(f)].Str("texturemiddle", "-");
+			add(walls[sectorOf(f)], tex, i);
+			add(mapWalls, tex, i);
+			continue;
+		}
+		// a step: the texture on the side that faces each sector (only the
+		// front side can be copied, so the line must have it)
+		for (const char* k : {"texturebottom", "texturetop"})
+			add(steps[sectorOf(f)], doc.sides[size_t(f)].Str(k, "-"), i);
+	}
+	auto best = [](const Uses& u, std::string& tex) {
+		int line = -1;
+		double most = 0;
+		for (const auto& [t, e] : u)
+			if (e.len > most) most = e.len, line = e.line, tex = t;
+		return line;
+	};
+	while (!lost.empty())
+	{
+		std::vector<int> outline;
+		for (long cur = *lost.begin(); cur >= 0 && lost.erase(int(cur)); cur = W.After(size_t(cur))) outline.push_back(int(cur));
+		Uses w, s;
+		std::set<long> sectors;
+		for (int l : outline) sectors.insert(sectorOf(doc.lines[size_t(l)].Int("sidefront", -1)));
+		for (long sec : sectors)
+		{
+			for (const auto& [t, e] : walls[sec])
+			{
+				Use& u = w[t];
+				if (u.line < 0 || W.Len(size_t(e.line)) > W.Len(size_t(u.line))) u.line = e.line;
+				u.len += e.len;
+			}
+			for (const auto& [t, e] : steps[sec])
+			{
+				Use& u = s[t];
+				if (u.line < 0 || W.Len(size_t(e.line)) > W.Len(size_t(u.line))) u.line = e.line;
+				u.len += e.len;
+			}
+		}
+		std::string tex;
+		int src = best(w, tex);
+		if (src < 0) src = best(s, tex);
+		if (src < 0) src = best(mapWalls, tex);
+		if (src < 0) continue;
+		double acc = 0;
+		for (int l : outline)
+		{
+			copyWall(l, src, acc, tex);
+			acc += W.Len(size_t(l));
+		}
+	}
 }
 
 InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDoc& out, const std::function<bool(const Block&)>& filter)
@@ -585,6 +872,10 @@ InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDo
 		t.SetNum("y", q.y);
 		if (theta != 0) t.SetInt("angle", (t.Int("angle") + int(theta)) % 360);
 		if (t.Int("id")) t.SetInt("id", remap(tidMap, ids.tid, t.Int("id")));
+		// vertex height things (1504 floor, 1505 ceiling) give an absolute height to the vertex they stand on
+		// (p_slopes.cpp: zFloor = the thing's z): they move with the prefab. The other slope things (9500-9503,
+		// 1500, 1501) measure from the sector plane and need nothing.
+		if (xf.dz != 0 && (t.Int("type") == 1504 || t.Int("type") == 1505)) t.SetNum("height", t.Num("height", 0) + xf.dz);
 		remapArgs(t);
 		out.things.push_back(std::move(t));
 	}

@@ -1532,3 +1532,187 @@ Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda
 - **Pruebas del motor:**
   - `smoke_prefab_assembler.ps1`: sample, load, bloom, vanilla y classic OK (load: un proceso nuevo reconstruye el mismo mapa; misma posición);
   - `smoke_uzbloom_campaign.ps1 -RuntimeDirectory build-runtime-phase1.5 -OutputDirectory build-runtime-phase1.5/smoke-campaign`: menu, default, episode, load, hub, classic y back-to-classic OK.
+
+### Cielo que se mueve y piezas de cielo (2026-12-02)
+
+- **Velocidad del cielo.** Paquete de comprobación con un `EventHandler` que imprime `Level.skyspeed1`:
+  - mapa procedural con `skyspeed = 0.05`: 0.001750;
+  - BLM01 original de BlooM: 0.001750.
+- **`prefab_tests.exe`** (Release, `build-phase15-tests`): pasa, con la nueva `TestSkybox`, que comprueba:
+  - una pieza válida; error sin `SkyViewpoint` y error con conector;
+  - colocación en un mapa verificado, a 1024 unidades o más al este;
+  - cámara con tid 0; se quitan monstruos y se conserva la decoración;
+  - `skybox = 0` deja el mapa idéntico al de un catálogo sin cielos.
+- **Prefab Forge en Chrome sin ventana** (`cdp21.js`):
+  - el skybox de BLM05 (sectores unidos a su `SkyViewpoint`: 397 de 2416) se recorta como pieza;
+  - el tipo «cielo (skybox)» la deja sin conectores y con su cámara;
+  - el validador integrado da «VÁLIDO» (2 sectores de control);
+  - el clic en una pared no crea conector;
+  - sin errores de consola.
+- **Mismo veredicto en el validador integrado y en el nativo:** 300 piezas idénticas (muestra, recorte de BlooM, `prefabs.wad` del responsable y la pieza de cielo).
+- **Prueba masiva** (`uzb_prefab mass`, 128 semillas × 3 mapas) con las 5 piezas del responsable más el cielo de BLM05: 384/384 verificados.
+- **Motor:**
+  - con el paquete de prueba más el cielo: «6 usable», informe «skybox SKY01», mapa con las mismas salas que sin el cielo, cámara de cielo con tid 0 en (3252, -1848, 24);
+  - con la muestra más el cielo (semilla 4242): el patio con cielo muestra las nubes rojas del skybox de BLM05 en lugar del cielo de Doom II.
+- **Prueba rápida del juego** (`smoke_prefab_assembler.ps1`): 5/5 OK.
+- **Límite:** en las 5 piezas del responsable, los sectores con cielo están inundados de líquido verde. No hubo una captura limpia del cielo en ellas.
+
+### Saltos (2026-12-02)
+
+- **`prefab_tests.exe`:** pasa, con la nueva `TestJump`:
+  - 24 sin salto; 32 cortado sin salto y válido con 32;
+  - 40 cortado con 32; 48 válido con 48; 56 cortado con 48;
+  - sin salto bajo un techo bajo;
+  - opción leída, error con -1, valor por defecto 32.
+- **MAP07 del responsable** (`uzb_prefab check --jump`): 0 → 4 errores `Unreachable`; 32 y 48 → válido (aviso `UnreachableArea` del 17 %: casi todo el suelo es el foso mortal).
+- **Mismo veredicto en el validador integrado y en el nativo** (salto 32): 301 piezas idénticas, incluida MAP07.
+- **Chrome sin ventana** (`cdp22.js`, copia de `blm01.pfproj`):
+  - el selector muestra «Salto: no | Salto: 32 (Doom) | Salto: 48 (BlooM)», con 48 por defecto;
+  - MAP07: «VÁLIDO» con 48 y con 32, «RECHAZADO, 4 errores» sin salto;
+  - las 8 piezas, válidas;
+  - sin errores de consola.
+- **Prueba masiva** con las 8 piezas del proyecto y `jump = 48`: 384/384 verificados, 99,2 % al primer intento.
+- **Motor:** «8 prefabs, 8 usable»; PE1M1 de 2257 sectores.
+- **Prueba rápida del juego** (`smoke_prefab_assembler.ps1`): 5/5 OK.
+
+### Paredes marcadas seguidas (2026-12-03)
+
+- **`prefab_tests.exe`**, `TestRowConnector`:
+  - dos trozos marcados de una pared partida por dos sectores (uno abierto, otro puerta) son un conector de 256, de dos trozos y puerta;
+  - con 20 semillas, todos los mapas verificados, y la junta abre los dos trozos (3 o más líneas de puerta de dos caras).
+- **Chrome sin ventana, con clics reales del ratón** (`cdp25.js`):
+  - el clic en un trozo lo marca;
+  - el clic en el trozo vecino marca los dos;
+  - otro clic los pone los dos como puerta y otro los deja los dos como pared;
+  - la etiqueta: «un solo conector de 2 trozos seguidos (384 unidades)»;
+  - validador integrado: `groups [[6,3]]`, válido;
+  - Ctrl+clic real explica por qué no se unen;
+  - sin errores de consola.
+- **Mismo veredicto en el validador integrado y en el nativo:** idéntico en todas las colecciones de prueba y en `prefabs.wad`.
+- **Prueba masiva** con el PROCINFO de `bloom.pk3` (64 × 7): 448/448 verificados, 87,7 % al primer intento.
+- **Motor:**
+  - `smoke_prefab_assembler.ps1`: 5/5 OK;
+  - solo `bloom.pk3`, semilla 777: «8 prefabs, 8 usable», PE1M1 de 2549 sectores;
+  - BLM01 carga.
+
+### Prefab Forge 0.7: interfaz Forge y editor, etapa 1 (2026-12-03)
+
+- **Comandos** (scripts en el directorio temporal de la sesión, `scratchpad/forge`; Chrome sin ventana, SwiftShader para la 3D):
+  - `node cdp33.js chrome.exe ed1/out prefabforge/index.html ed1/blm01.pfproj ed1/tex` sobre una copia de `blm01.pfproj`, con `DOOM2.WAD` como recurso de texturas;
+  - `node cdp34.js chrome.exe ed2 prefabforge/index.html synthetic2.wad`, con eventos reales de ratón y teclado.
+- **Resultado:** 53 comprobaciones correctas y ninguna fallida, sin errores de consola. En detalle:
+  - **Interfaz:** iconos; manual con F1, Esc y clic fuera; cambio de idioma a inglés; acordeón; consola plegable.
+  - **Propiedades:** las 33 líneas STARTAN3 de MAP01 pasan a BROWN1 y pierden `user_cut`. Ctrl+Z lo devuelve todo igual.
+  - **Varios sectores:** luz 200 en todos, y los demás campos distintos no se tocan.
+  - **Textura de suelo** desde el panel Selección.
+  - **Borrar cosas:** la marca 32740 se conserva.
+  - **Reemplazo en todas las piezas:** al deshacer, la colección vuelve a quedar idéntica.
+  - **«Texturizar bordes de corte»:** de 33 a 28 bordes de corte en MAP01, los conectores intactos, y el proyecto guardado conserva las marcas.
+  - **3D:** se elige suelo (sector 0) y pared (línea 178, cara 299, parte media); RePág sube 8, las flechas desplazan la textura y Ctrl+V pega.
+  - **Navegador de texturas:** miniaturas de `DOOM2.WAD`.
+  - **Con ratón y teclado reales:**
+    - abrir un WAD;
+    - recortar una pieza y añadirla;
+    - un clic en un conector lo pasa de abierto a puerta;
+    - teclas L, S, T y P; clic, Mayús+clic y rectángulo;
+    - doble clic abre las propiedades y reconoce la acción `Door_Open` (11);
+    - Intro aplica, Ctrl+Z deshace y Esc quita la selección.
+- **Límites:**
+  - no lo ha probado aún el responsable;
+  - `test_bloom` y `test_slopes` no se han ejecutado;
+  - el motor no ha cargado ninguna pieza editada con esta versión;
+  - los modos de vértices y cosas solo seleccionan y editan propiedades: no hay dibujo ni movimiento de geometría (etapas siguientes).
+
+### Prefab Forge 0.8: geometría (2026-12-04)
+
+- **Comandos:** scripts en `scratchpad/forge` del directorio temporal de la sesión, copiados en `build-phase16/copias/forge-fuentes`. Chrome 64 bits sin ventana.
+  - `cdp33.js` y `cdp34.js` (las de la 0.7): 53 correctas.
+  - `node cdp35.js chrome.exe ed3 prefabforge/index.html`, con eventos reales de ratón y teclado sobre una sala de 512 × 512: 38 correctas.
+    - Rectángulo dentro de la sala: sector nuevo con las propiedades del de fuera y 4 líneas de dos caras.
+    - Línea de pared a pared: la sala se parte.
+    - Rectángulo fuera pegado a la pared: sector nuevo copiado del vecino sin etiqueta; el tramo común pasa a dos caras.
+    - Vértice arrastrado a la rejilla (800, 288).
+    - Sector movido 64 unidades.
+    - Dos salas separadas, una arrastrada contra la otra: 2 vértices unidos y la pared común de dos caras.
+    - Borrar esa pared: los dos sectores se unen.
+    - `Insert` sobre una pared, y botón insertar más clic: el vértice la parte; `Supr` la vuelve a unir.
+    - Borrar un sector (6 paredes menos) y deshacer con `Ctrl+Z` en el mapa de origen.
+    - Cosa añadida y arrastrada a 128, 448.
+    - Rejilla con `]` y `[`.
+    - `Esc` con el cursor en un campo de las propiedades las cierra. Con el navegador de texturas abierto encima, el primer `Esc` cierra solo el navegador y el segundo la ventana; el foco vuelve al mapa.
+    - `Q` pide capturar el ratón en la misma pulsación, con la activación de usuario. Lo vuelve a pedir al cerrar las propiedades en 3D y al pulsar `W`.
+    - En una pieza: el rectángulo se puede deshacer, el validador vuelve a pasar y `Ctrl+Z` la deja como estaba.
+    - En todos los pasos: sectores cerrados (grado par en cada vértice), cada pared de una cara con su sector a la derecha y `twosided` coherente.
+  - `node cdp36.js chrome.exe ed4 prefabforge/index.html ed1/blm01.pfproj`, sobre las 13 piezas de BLM01: 3 correctas.
+    - En cada pieza: se inserta y se borra un vértice en la línea más larga, y se dibuja un rectángulo de 32 × 32 alrededor de la cosa 32740.
+    - Salen tantos sectores nuevos como zonas cubre el rectángulo, contando el vacío: en MAP01 se sale de la pieza.
+    - Ningún sector queda abierto.
+    - El veredicto del validador no cambia: las 13 siguen válidas.
+    - Tres `Ctrl+Z` devuelven el texto UDMF idéntico.
+- **Resultado:** 94 comprobaciones correctas, ninguna fallida y sin errores de consola.
+- **Límites:**
+  - Chrome sin ventana rechaza capturar el ratón incluso tras un clic real («The root document of this element is not valid for pointer lock»), así que solo se comprueba que se pide en la pulsación de `Q`.
+  - Al mover, las líneas que se cruzan sin vértice común no se parten.
+  - No lo ha probado aún el responsable, y el motor no ha cargado ninguna pieza editada con esta versión.
+
+### Prefab Forge 0.9: controles de Ultimate Doom Builder (2026-12-04)
+
+- **Comandos:** scripts en `scratchpad/forge` del directorio temporal de la sesión, copiados en `build-phase16/copias/forge-fuentes-0.9`. Chrome 64 bits sin ventana; cada prueba con un perfil nuevo (con un perfil reutilizado, el panel guardado en `localStorage` hace fallar la comprobación del acordeón de `cdp34`).
+  - `cdp33.js` (texturas): 29 correctas. `cdp34.js` (modos de edición, ajustada a los controles de UDB: `C` vacía y el clic derecho abre las propiedades): 24 correctas.
+  - `cdp36.js` (las 13 piezas de BLM01): 3 correctas.
+  - `node cdp37.js chrome.exe r37 prefabforge/index.html`, con eventos reales de ratón y teclado: 69 correctas. Cubre todos los controles de UDB del apartado anterior, `Esc` con ventanas apiladas, la petición de captura del ratón con `Q` y una pieza con deshacer y rehacer.
+  - `node cdp38.js chrome.exe r38 prefabforge/index.html ed1/blm01.pfproj`, en cada una de las 13 piezas de BLM01: 3 correctas.
+    - Pegar una copia 4096 unidades a la derecha da un sector cerrado más.
+    - Mover 64 unidades y girar 90° con `E` no cambia el veredicto del validador.
+    - Un cuarto de vuelta y su vuelta devuelven vértices y planos (53 planos en MAP01).
+    - `Esc` en editar la selección devuelve el texto exacto.
+    - Disolver un vértice insertado deja la pared entera.
+    - Deshacer y rehacer devuelven el texto exacto.
+  - `cdp35.js` (de la 0.8) queda sustituida por `cdp37.js`: usa las teclas `D`/`R` y el doble clic de antes.
+- **Resultado:** 128 comprobaciones correctas, ninguna fallida; sin errores de consola (en `cdp34`, solo el diálogo esperado de exportar con avisos).
+- **Límites:** la captura del ratón no se puede completar en Chrome sin ventana; no lo ha probado aún el responsable y el motor no ha cargado piezas editadas con esta versión.
+
+### Prefab Forge 1.0: editor de scripts ACS (2026-12-04)
+
+- **Compilador:**
+  - `python src/procedural/tests/build_acc_wasm.py` con Emscripten de `~/emsdk` y la fuente de ACC 1.60 de `build-phase16/acc/fuente/acc-1.60`.
+  - Resultado: `build-phase16/acc/web/uzb-acc.js` (228 KB, 139 funciones internas) y su copia `prefabforge/uzb-acc.js`, que `git check-ignore` confirma excluida por `.gitignore`.
+- **Paridad con ACC nativo** (Node 24.19, en `scratchpad/accw`):
+  - Se extraen el `SCRIPTS` y el `BEHAVIOR` de los 14 mapas de `wads/bloom.pk3` (BLM01–09, INT00, INT01, TESTMAP, TESTMAP2, TITLEMAP).
+  - Cada `SCRIPTS` se compila con `build-phase16/acc/bin/acc.exe -i build-phase16/acc/bin/` y con el módulo (`run2.js`).
+  - Los 14 objetos son idénticos byte a byte entre sí y con el `BEHAVIOR` original de cada mapa (de 72 a 12888 bytes).
+  - También coinciden un script de prueba y la biblioteca `src/procedural/acs/uzbevents.acs` (620 bytes).
+- **Navegador:** `node cdp39.js chrome.exe g39 prefabforge/index.html prefabforge/blm01.pfproj BLM01.wad BLM01.acs build-phase16/acc/web/uzb-acc.js`, con el WAD del mapa BLM01 extraído de `bloom.pk3`. Usa eventos reales de teclado y ratón: 59 correctas.
+  - `F10` abre el editor con el `SCRIPTS` de BLM01; se cargan 427 funciones y 939 constantes de ACC y salen los ocho colores.
+  - `F9` compila y el objeto es idéntico al `BEHAVIOR` del mapa.
+  - Un punto y coma borrado con `Retroceso`: el error sale con su línea, que se marca, el cursor va a ella y un clic en el error también. `Ctrl+Z` lo deshace.
+  - La lista de palabras sale sola, `Intro` elige, la pista de `Door_Open` dice «de 2 a 3 argumentos», `Esc` cierra la pista y no el editor, y `Ctrl+Espacio` completa la única opción.
+  - Buscar: 16 coincidencias de `Delay`; `Intro`, `F3` y `Mayús+F3`; «Reemplazar todo» y un solo `Ctrl+Z` para deshacerlo.
+  - La lista tiene los 24 scripts y funciones de BLM01 y lleva a ellos; escribir `c` no vacía la selección del mapa.
+  - En un archivo nuevo: sangrado tras `{`, `}` que lo quita, `Tab` y `Mayús+Tab` en varias líneas, y el `.o` para descargar.
+  - `#include` de otra pestaña, y un error en ella que lleva a su pestaña y su línea. `×` pregunta si hay cambios.
+  - Pieza: el texto va a `prefabs[0].scripts`, el proyecto lo guarda y lo recupera.
+  - `prefabs.wad` lleva `MAP01, TEXTMAP, BEHAVIOR, SCRIPTS, ENDMAP` y luego `MAP02, TEXTMAP, ENDMAP`…, con el `BEHAVIOR` compilado al exportar.
+  - «Exportar mapa» da `BLM01, TEXTMAP, BEHAVIOR, DIALOGUE, SCRIPTS, ENDMAP` con el `BEHAVIOR` y el `SCRIPTS` originales; al cambiar el texto se recompila.
+  - Inglés, `F1` encima del editor, `Esc` cierra solo el manual y `F10` cierra el editor.
+  - Sin el compilador: lo dice, lo pide, compila con el elegido y el navegador lo recupera de IndexedDB.
+  - Sin errores de consola. Diálogos: el de cerrar una pestaña con cambios y los avisos de exportación de las piezas, aceptados.
+- **Regresión** en paralelo, con perfiles nuevos: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69 y `cdp38` 3 correctas. En total, con `cdp39`, 187 correctas y ninguna fallida.
+- **Motor:** se probó el `prefabs.wad` exportado por `cdp39` (13 piezas, la primera con scripts).
+  - `build-phase15-tests/Release/uzb_prefab.exe json --jump 48` da 13 veredictos, idénticos a los del mismo WAD sin `BEHAVIOR` ni `SCRIPTS`.
+  - `uzb_prefab serve --root prefabforge` sirve `uzb-acc.js` como `text/javascript`, idéntico al archivo.
+- **Límites:**
+  - El motor no ejecuta todavía los scripts de las piezas (FASE 1.6, parte 2).
+  - No se ha probado abrir la página por `PrefabForge.bat` en un navegador con ventana, ni guardar archivos con el selector del sistema (`showSaveFilePicker`), que Chrome sin ventana no permite. La descarga sí se comprobó.
+  - `F2` abre una página externa; solo se comprobó el código.
+  - No lo ha probado aún el responsable.
+
+### Prefab Forge 1.0: namespace "dsda" (2026-12-04)
+
+- **Comando:** `node cdp40.js chrome.exe h40 prefabforge/index.html prefabs-bloom.wad`, con `prefabs/prefabs.wad` extraído de `wads/bloom.pk3`: 11 correctas.
+  - Al abrirlo se aceptan sus 13 piezas y quedan todas en `"zdoom"`. Solo MAP01 anota el cambio y sale el aviso. MAP01 ya no tiene `BadNamespace` y el proyecto queda con cambios.
+  - Un proyecto con una pieza en `"dsda"` se convierte al abrirlo.
+  - Con `"doom"` sale el botón, que pone `"zdoom"`, y `Ctrl+Z` lo devuelve.
+  - Sin errores de consola.
+- **Regresión:** `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59 y `cdp40` 11 correctas: 198, ninguna fallida.
+- **Límite:** no se ha comprobado en la partida; el `prefabs.wad` de `bloom.pk3` no se ha modificado.

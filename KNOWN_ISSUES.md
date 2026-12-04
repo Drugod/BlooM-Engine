@@ -33,6 +33,13 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
   - **Material de prueba de BlooM:** las salas recortadas automáticamente con `cut_prefabs.py` no representan la calidad de los prefabs de Prefab Forge (conectores diagonales, salas grandes, fosos). Sirven para probar el ensamblador con UDMF real y no se distribuyen.
   - **Validaciones humanas:** pendientes la revisión en Ultimate Doom Builder y las partidas del responsable.
   - `bloom_proc_tests` (objetivo antiguo de `src/procedural/tests`) no enlaza: incluye `proc_provider.cpp`, que depende de v20 desde la fase 1.2.9. El ejecutable más reciente es del 2026-11-30. No afecta a esta fase.
+- Prefab Forge 1.0, editor de scripts ACS:
+  - **Licencia de ACC:** el código de ACC procede del de Raven Software, publicado en 1999 con una licencia restrictiva y nunca vuelto a publicar con licencia GPL. Por eso el compilador en WebAssembly (`uzb-acc.js`) no va dentro de `prefabforge/index.html` ni en Git. Queda pendiente decidir cómo llega a otros usuarios (que cada uno lo genere con `build_acc_wasm.py`, buscar otro compilador con licencia libre u obtener permiso).
+  - **Scripts de las piezas:** se editan, se compilan y van en `prefabs.wad`, pero el motor todavía no los carga y el validador sigue rechazando las especiales ACS de las piezas. Ejecutarlos es la parte 2 de la FASE 1.6, en pausa.
+  - **Fuera de ACC:** no hay compiladores alternativos (BCC, GDCC) ni la configuración de otros lenguajes que tiene UDB (DECORATE, ZScript...).
+  - **Ayuda:** la pista de argumentos solo da cuántos admite cada especial o función interna. Sus nombres solo salen si la función está definida en el propio texto.
+  - **Mapa de origen exportado:** se escribe siempre en UDMF; un mapa de formato Doom o Hexen sale convertido.
+  - **Sin prueba manual:** el responsable no lo ha probado y el motor no ha cargado ningún mapa exportado con «Exportar mapa».
 - Las métricas de calidad son indicadores automáticos con su evidencia; no sustituyen la evaluación visual y jugable del responsable. No se han hecho partidas completas sin trucos por un jugador humano en esta fase: la herramienta comprueba la progresión con el modelo y la carga en el motor, y las partidas completas quedan para la evaluación del responsable.
 - Los bucles con escalones usan el `edge_steps` de `render.lua`, que v20 nunca ejecuta; su aspecto (peldaños estrechos de hasta 64 unidades de fondo, sin marco) está pendiente de evaluación visual.
 - `-procprofile` cambia el digest: una partida guardada con un perfil no se carga con el otro.

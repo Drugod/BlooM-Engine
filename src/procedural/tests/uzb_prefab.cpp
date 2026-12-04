@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // uzb_prefab: the prefab tools of UZBloom (FASE 1.5) outside the engine.
 //
-//   uzb_prefab check <wad|dir>...
+//   uzb_prefab check [--jump J] <wad|dir>...
 //       validates every prefab (PREFAB_SPEC.md) and lists errors and warnings
 //   uzb_prefab assemble --procinfo <file> [--episode E] [--map M] --seed S --out <wad> <wad|dir>...
 //       builds one map with the generator options of a PROCINFO episode
 //   uzb_prefab mass --procinfo <file> [--episode E] --seeds N [--maps M] [--first F] [--report <md>] <wad|dir>...
 //       builds N seeds x M maps twice and reports verification, causes of
 //       rejected attempts, times and determinism
-//   uzb_prefab json <wad>...
+//   uzb_prefab json [--jump J] <wad>...
 //       the verdict of each prefab as JSON, one line per map (as uzb_prefab serve
 //       and the WebAssembly validator of Prefab Forge answer)
+//   --jump J: the highest ledge the player climbs by jumping (PROCINFO jump;
+//       default 32; 0: no jumping). assemble and mass take it from the PROCINFO
 //   uzb_prefab serve [--port 8765] [--root <dir>] [--resource <wad|pk3>]...
 //       the validator for Prefab Forge: an HTTP server on 127.0.0.1 only that
 //       serves the files of <dir> (index.html...) and answers POST /check?name=M
@@ -87,14 +89,14 @@ std::vector<fs::path> Inputs(const std::vector<std::string>& args)
 	return out;
 }
 
-Catalog Load(const std::vector<fs::path>& files, bool print)
+Catalog Load(const std::vector<fs::path>& files, bool print, const BloomProc::Prefab::PrefabEnv& env = {})
 {
 	std::vector<BloomProc::Prefab::Prefab> all;
 	for (const auto& f : files)
 	{
 		try
 		{
-			for (auto& p : LoadPrefabWad(ReadFile(f), f.filename().string(), {}))
+			for (auto& p : LoadPrefabWad(ReadFile(f), f.filename().string(), env))
 			{
 				if (print)
 				{
@@ -124,6 +126,21 @@ std::string Option(std::vector<std::string>& args, const char* name, const char*
 	return fallback ? fallback : "";
 }
 
+BloomProc::Prefab::PrefabEnv EnvOf(const AssembleOptions& o)
+{
+	BloomProc::Prefab::PrefabEnv env;
+	env.crouch = o.crouch;
+	env.jump = o.jump;
+	return env;
+}
+
+BloomProc::Prefab::PrefabEnv JumpEnv(std::vector<std::string>& args)
+{
+	BloomProc::Prefab::PrefabEnv env;
+	env.jump = std::stod(Option(args, "--jump", "32"));
+	return env;
+}
+
 AssembleOptions EpisodeOptions(const std::string& procinfo, int episode)
 {
 	std::ifstream in(procinfo, std::ios::binary);
@@ -144,7 +161,8 @@ std::string Hex(uint64_t v)
 
 int Check(std::vector<std::string> args)
 {
-	const Catalog c = Load(Inputs(args), true);
+	const auto env = JumpEnv(args);
+	const Catalog c = Load(Inputs(args), true, env);
 	int errors = 0, valid = 0;
 	std::map<std::string, int> kinds;
 	for (const auto& p : c.prefabs)
@@ -173,7 +191,7 @@ int AssembleOne(std::vector<std::string> args)
 	o.level = map;
 	o.attempts = attempts;
 	const auto t0 = std::chrono::steady_clock::now();
-	const Catalog c = Load(Inputs(args), false);
+	const Catalog c = Load(Inputs(args), false, EnvOf(o));
 	const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	const auto r = Assemble(c, o);
 	const auto wad = AssembledWad(r.doc, mapName);
@@ -261,12 +279,13 @@ int Fix(std::vector<std::string> args)
 // sectors it reaches and the rest, with the heights at each blocking line
 int Explain(std::vector<std::string> args)
 {
-	if (args.size() < 2) throw std::runtime_error("explain <wad> <map>");
-	for (auto& p : LoadPrefabWad(ReadFile(args[0]), fs::path(args[0]).filename().string(), {}))
+	const auto env = JumpEnv(args);
+	if (args.size() < 2) throw std::runtime_error("explain [--jump J] <wad> <map>");
+	for (auto& p : LoadPrefabWad(ReadFile(args[0]), fs::path(args[0]).filename().string(), env))
 	{
 		if (p.map != args[1]) continue;
 		for (const auto& d : p.diags) std::printf("%s [%s] %s\n", d.error ? "ERROR" : "warning", d.code.c_str(), d.message.c_str());
-		const MapGeom g(p.doc);
+		const MapGeom g(p.doc, env.crouch ? 28 : 56, env.jump);
 		std::printf("control sectors:");
 		for (int cs : p.controlSectors) std::printf(" %d", cs);
 		std::printf(" (%zu vertices); segments %zu of %zu lines\n", p.controlVertices.size(), p.segments.size(), p.doc.lines.size());
@@ -283,11 +302,10 @@ int Explain(std::vector<std::string> args)
 				if (!r.reached[size_t(o.sector)]) missing += " " + std::to_string(o.line);
 			std::printf("connector line %d (sector %d): reaches %d of %zu sectors; misses connectors%s\n", c.line, r.startSector, reached, g.sectors.size(),
 				missing.empty() ? " none" : missing.c_str());
-			static bool shownOnce = false;
-			if (missing.empty() || shownOnce) continue;
-			shownOnce = true;
+			// the lines where the way from this connector stops (for every connector that misses others)
+			if (missing.empty()) continue;
 			int shown = 0;
-			for (size_t i = 0; i < g.lines.size() && shown < 40; ++i)
+			for (size_t i = 0; i < g.lines.size() && shown < 25; ++i)
 			{
 				const auto& l = g.lines[i];
 				if (l.front < 0 || l.back < 0) continue;
@@ -456,11 +474,12 @@ void Handle(Socket s, const fs::path& root, const std::vector<fs::path>& resourc
 	Reply(s, 404, "Not Found", "text/plain", "not found");
 }
 
-int JsonVerdicts(const std::vector<std::string>& args)
+int JsonVerdicts(std::vector<std::string> args)
 {
+	const auto env = JumpEnv(args);
 	for (const auto& f : Inputs(args))
 		for (const auto& [name, text] : UdmfMaps(ReadWad(ReadFile(f))))
-			std::printf("%s\t%s\n", name.c_str(), CheckJson(name, text).c_str());
+			std::printf("%s\t%s\n", name.c_str(), CheckJson(name, text, env).c_str());
 	return 0;
 }
 
@@ -531,7 +550,7 @@ int Mass(std::vector<std::string> args)
 	AssembleOptions base = EpisodeOptions(procinfo, episode);
 	base.attempts = std::stoi(Option(args, "--attempts", "16"));
 	const auto t0 = std::chrono::steady_clock::now();
-	const Catalog c = Load(Inputs(args), false);
+	const Catalog c = Load(Inputs(args), false, EnvOf(base));
 	const double loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
 	int total = 0, ok = 0, firstTry = 0, same = 0, differ = 0, attempts = 0, maxAttempt = 0;
