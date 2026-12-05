@@ -1,6 +1,6 @@
 # Cobertura del portado nativo de Obsidian v20
 
-Fase 1.2.9 abierta. Referencia `Obsidian-v20-20250522`, commit `cdb1b64dcca39483e1dc78ec9d33b3ef9e0594f3`. La etiqueta se ha clonado en el directorio ignorado `build-phase129-reference/source`. Los corpus históricos de BlooM verifican regresiones de sus propios modos. La comparación por etapas usa la referencia v20.
+Fase 1.2.9 abierta. Referencia `Obsidian-v20-20250522`, commit `cdb1b64dcca39483e1dc78ec9d33b3ef9e0594f3`. La etiqueta se clonó en el directorio ignorado `build-phase129-reference/source`; ese directorio y `build-phase127-reference`/`build-phase128-reference` se borraron el 2026-12-05 a petición del responsable (véase [DEVLOG.md](DEVLOG.md)), así que para repetir la paridad hay que volver a crearlos. Los corpus históricos de BlooM verifican regresiones de sus propios modos. La comparación por etapas usa la referencia v20.
 
 ## Orden de generación
 

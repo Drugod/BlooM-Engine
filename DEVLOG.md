@@ -710,5 +710,257 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
   - al cargar piezas (colección de un WAD/PK3 o proyecto), las de `"dsda"` pasan solas a `"zdoom"`, porque ese dialecto usa los mismos campos; la pieza lo anota y sale un aviso;
   - con otro namespace (`"doom"`, `"hexen"`…, donde las acciones se numeran distinto) solo se ofrece un botón en la consola de validación, que se puede deshacer;
   - manual, apartado 14.
-- **Pendiente:** el `prefabs.wad` de `bloom.pk3` sigue con `"dsda"` en MAP01 hasta que se exporte de nuevo desde Prefab Forge y se sustituya; en la partida el motor rechaza esa pieza.
+- **`bloom.pk3` corregido** a petición del responsable:
+  - copia previa en `wads/bloom.pk3.antes-namespace`;
+  - en `prefabs/prefabs.wad` solo cambia la palabra `"dsda"` → `"zdoom"` del `TEXTMAP` de MAP01, y los demás lumps son idénticos;
+  - las otras 25607 entradas del PK3 conservan contenido (CRC), compresión y fecha;
+  - `uzb_prefab json --jump 48`: MAP01 pasa de RECHAZADA (`BadNamespace`) a válida, y MAP02–MAP13 dan el mismo resultado que antes.
 - **Verificado** con `cdp40.js` (11 correctas) sobre ese `prefabs.wad` y la batería completa (198 correctas, ninguna fallida). No se realizaron commits.
+
+### Prefab Forge 1.0: longitud de las líneas (2026-12-04)
+
+- **Pedido por el responsable:** saber cuánto mide una línea al pasar el ratón por encima o al elegirla.
+- **Hecho:**
+  - en modo líneas, la línea bajo el ratón y las elegidas (hasta 300) llevan su longitud en el mapa, en el lado de atrás de la línea;
+  - el resumen de la selección (barra superior y panel 4) añade «longitud N» o, con varias, «longitud total N»;
+  - al mover vértices, líneas o sectores se ve la longitud de las líneas que cambian (las que tienen un solo extremo en movimiento);
+  - el aviso de conector del modo prefab ya no aparece en los modos de edición (salía, por ejemplo, al arrastrar un vértice sobre una línea de la pieza);
+  - manual, apartado 8, en castellano y en inglés.
+- **Copias** (fuera de Git): `build-phase16/copias/forge-fuentes-1.0-longitud`.
+- **Verificado** con `cdp42.js` (11 correctas) y la batería completa (209 correctas). No se realizaron commits.
+
+### Cielo en las paredes sin textura y «Guardar en el PK3» (2026-12-04)
+
+- **Pedido por el responsable:** que una pared sin textura en un sector con cielo muestre el cielo, como creía que hacían UZDoom y Ultimate Doom Builder, y poder guardar los prefabs editados dentro de `bloom.pk3`.
+- **Comprobado antes:** en el código de dibujo de UZDoom una pared de una cara sin textura media no se dibuja y no muestra cielo (`hw_walls.cpp`, paredes de una cara). El cielo solo aparece en los escalones entre sectores de cielo o sin textura bajo un techo de cielo (`hw_sky.cpp`), y en las líneas con `Line_Horizon` (9).
+- **Motor** (`prefab_assembler.cpp`; receta 5 → 6):
+  - antes de dar textura a los bordes de corte y a los conectores sobrantes, las paredes de una cara sin especial de un sector con techo o suelo `F_SKY1`, sin textura media o selladas, reciben `Line_Horizon` y se quedan sin textura;
+  - las demás paredes siguen igual; el informe cuenta «N sky walls»;
+  - prueba nueva `TestSkyWalls` en `prefab_tests.cpp`;
+  - no afecta al modo clásico ni a Obsidian v20: solo al ensamblador de prefabs.
+- **Prefab Forge:**
+  - vista 3D con cielo: superficies de cielo en un lote propio dibujado con otro programa de sombreado, que pinta la textura del cielo según la dirección de la mirada (`sky3d.js`);
+  - botón «Guardar en el PK3» (`pk3.js`): rehace el PK3 con trozos del archivo original (sin leerlo entero) y el nuevo `prefabs.wad`, comprimido con DEFLATE;
+  - manual: apartados 2, 10, 13 y 15.
+- **Compilaciones:** `prefab_tests` y `uzb_prefab` en `build-phase15-tests` (Release); `uzbloom.exe` en `build-bloom-phase124a` (RelWithDebInfo), copiado a `build-runtime-phase1.5`. El ejecutable anterior está en `build-phase16/copias/runtime-antes-cielo`. `uzbloom.pk3` no cambia de contenido.
+- **Copias** (fuera de Git): `build-phase16/copias/forge-fuentes-1.0-cielo-pk3` e `index.1.0-cielo-pk3.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: copiar y pegar propiedades y «Crear sector» (2026-12-04)
+
+- **Pedido por el responsable:** copiar texturas, desplazamientos y giro de suelos, techos y paredes con el mismo manejo que Ultimate Doom Builder, y la tecla de UDB que crea un sector en unas líneas cerradas sin sector.
+- **Referencia:** el código fuente de UDB (rama `master` de GitHub), leído en la sesión y no copiado al repositorio:
+  - teclas por defecto de `UDBuilder.default.cfg`;
+  - acciones de `BaseVisualMode.cs`, `BaseVisualGeometrySector.cs`, `BaseVisualGeometrySidedef.cs`, `VisualFloor.cs`, `SectorsMode.cs`;
+  - grupos de `CopyStructures.cs`;
+  - modo `MakeSectorMode.cs`, cuya tecla es `M` (no `Q`, como recordaba el responsable).
+- **Vista 3D:**
+  - `Ctrl+C` copia la textura de la superficie de la cruz. El botón central o `Ctrl+V` la pegan en las elegidas, o en la de la cruz si no hay ninguna. `Mayús`+botón central rellena las vecinas que tienen la misma textura.
+  - `Mayús+C`/`Mayús+V` copian y pegan el desplazamiento: en paredes, el total que se ve; en suelos y techos, también el giro.
+  - `Ctrl+Mayús+C` copia las propiedades: la línea y el lado de una pared, o el sector de un suelo o un techo. `Ctrl+Alt+V` las pega y `Ctrl+Mayús+V` deja elegir los grupos.
+- **Modos 2D:** las mismas tres teclas de propiedades con vértices, líneas (con sus dos lados), sectores y cosas.
+  - No se copian la geometría, el indicador de dos caras ni las marcas `user_conn` y `user_cut`.
+  - La cosa `32740` no da ni recibe propiedades.
+- **«Crear sector» (`M`):**
+  - resalta el área cerrada bajo el ratón, con sus islas;
+  - el botón izquierdo crea un sector nuevo con sus lados, y el derecho abre además sus propiedades (si se cancelan, el sector no se crea, como en UDB);
+  - el sector toma las propiedades del que tenía la mayoría de esos lados, o las de un vecino;
+  - los sectores viejos sin lados se quitan.
+- **Código:** módulo nuevo `copyprops.js` en las fuentes de Forge, concatenado tras `pk3.js`, y una llamada en el manejador de teclas de `editor.js`. El manual se amplía en los apartados 9, 13 y 16. `prefabforge/index.html` se ha reconstruido.
+- **Copias** (fuera de Git): `build-phase16/copias/forge-fuentes-1.0-copiar-propiedades` e `index.1.0-copiar-propiedades.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: la colección al abrir un PK3 (2026-12-04)
+
+- **Problema del responsable:** al abrir `bloom.pk3` y elegir «el primer prefab», el panel 3 (pieza activa) seguía vacío y un clic en una pared elegía el sector en lugar de marcar un conector.
+- **Causa:**
+  - tras abrir el archivo quedaba abierto el panel 1, cuya lista son los mapas de origen (BLM01…), no las piezas;
+  - la lista del panel 2 mostraba la última pieza (MAP13) sin que estuviera abierta, de modo que elegir esa pieza no hacía nada.
+- **Cambio** (módulo nuevo `panels.js`):
+  - al cargar piezas de un WAD o PK3 se abre el panel 2;
+  - sin pieza abierta, su lista muestra «—», sin datos de pieza ni los botones «Abrir» y «Quitar», y elegir cualquier pieza la abre.
+- **Manual:** apartados 4 y 5. Prueba nueva `cdp47`. En `cdp34`, el paso del acordeón abre antes otro panel, porque el 2 ya llega abierto.
+
+### Prefab Forge: rejilla como TrenchBroom (2026-12-04)
+
+- **Pedido por el responsable:** «que el grid sea como el de trenchbroom y que con las teclas 1 al 0 elijas el grid, el 0 para quitar el grid».
+- **Teclas** (las de TrenchBroom por defecto, en el mapa 2D, también con el teclado numérico):
+  - `1` a `9` eligen 1, 2, 4, 8, 16, 32, 64, 128 o 256 unidades, los mismos tamaños que ya tenía la lista del visor;
+  - `0` oculta o muestra la rejilla. Como en TrenchBroom, los puntos se siguen pegando a ella. Elegir un tamaño la vuelve a mostrar;
+  - el tamaño y la visibilidad se recuerdan entre sesiones (`localStorage`).
+  - En la vista 3D no hacen nada con la rejilla: allí `1`–`4` y `0` ya tenían uso. Dentro de campos de texto, ventanas o con `Ctrl`, `Alt` o `Mayús` tampoco.
+- **Dibujo:** líneas tenues del tamaño elegido; líneas más marcadas cada 64 unidades; eje X (y = 0) rojo y eje Y (x = 0) verde. Si al alejarse las líneas quedarían a menos de 4 píxeles, se dibuja una de cada dos (y así sucesivamente) y se van atenuando. El aspecto se ha hecho de memoria; no se consultó el código de TrenchBroom.
+- **Corrección de paso:** la etiqueta de abajo a la derecha del mapa (posición, zoom y rejilla) solo se actualizaba al mover el ratón; ahora sigue también a las teclas, y añade «(oculta)» cuando la rejilla está oculta. La lista del visor aparece tachada mientras está oculta.
+- **Código:** módulo nuevo `grid.js` en las fuentes de Forge, concatenado tras `panels.js`; entra por `cpKey`. El manual se amplía en los apartados 9 y 16. `prefabforge/index.html` se ha reconstruido.
+- **Datos de prueba:** el responsable guardó `wads/bloom.pk3` desde Forge el 2026-12-04 a las 13:55 (copia automática `bloom.pk3.antes-forge-20261204-135537`). Solo cambió `prefabs/prefabs.wad`, en MAP01:
+  - de 6 a 2 conectores (`user_conn`) y de 33 a 31 bordes de corte (`user_cut`);
+  - un vértice y dos líneas más;
+  - ya no lleva `ZNODES` (69 KB). Es lo esperado, porque los nodos quedarían desfasados al cambiar la geometría; las demás piezas ya no los tenían.
+
+  Como `cdp43` usa coordenadas fijas de la versión anterior, la regresión la pasa ahora con una copia de esa versión, fuera de Git.
+- **Copias** (fuera de Git): `build-phase16/copias/forge-fuentes-1.0-rejilla` e `index.1.0-rejilla.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: texturas en el mapa 2D (2026-12-04)
+
+- **Pedido por el responsable:** «¿se podría ver en la vista 2D las texturas?».
+- **Cambio:** una lista nueva junto a la de la rejilla con las cuatro vistas de Ultimate Doom Builder:
+  - **Líneas:** la vista de siempre;
+  - **Luz:** cada sector en gris según su luz;
+  - **Suelos** y **Techos:** cada sector relleno con su textura, colocada con la misma fórmula que la vista 3D (desplazamiento, escala propia y del sector y giro) y oscurecida por su luz (`lightfloor`/`lightceiling`, relativas o absolutas). Si no hay recursos de texturas o una no se encuentra, el sector toma el color de reserva de la vista 3D.
+- **Detalles:**
+  - las texturas se cargan en segundo plano desde los recursos ya cargados (el PK3 abierto y los añadidos) y el mapa se redibuja al llegar;
+  - las áreas de los sectores se guardan en unidades del mapa y solo se rehacen cuando cambian vértices, líneas, lados o sectores;
+  - la rejilla, las líneas, las cosas y la selección se dibujan encima;
+  - la vista se recuerda entre sesiones.
+- **Código:** módulo nuevo `tex2d.js` en las fuentes de Forge, concatenado tras `grid.js`. El manual se amplía en el apartado 9. `prefabforge/index.html` se ha reconstruido.
+- **Copias** (fuera de Git): `build-phase16/copias/forge-fuentes-1.0-texturas-2d` e `index.1.0-texturas-2d.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Grupos de conectores y portales entre ellos (2026-12-04)
+
+- **Pedido por el responsable:** en una pieza con un conector abajo y tres en lo alto de una cornisa a la que no se sube, usar portales (como las «warp zones» de Quake) para que la parte inalcanzable se pueda usar, con camino de vuelta. Aprobó la propuesta estricta: portal solo entre conectores del mismo ancho y a la misma altura de suelo, sin teletransporte como alternativa.
+- **Comprobado antes en el código de UZDoom:**
+  - `Line_SetPortal` (156): `arg0` línea destino, `arg1` esta línea, `arg2` tipo (0 visual, 1 teletransporte, 2 interactivo, 3 enlazado), `arg3` alineación. El tipo interactivo exige alineación absoluta; si no, pasa a teletransporte (`specials.cpp`).
+  - Un portal que se cruza necesita un sector detrás de la línea; sin él queda visual (`portal.cpp`, `UpdatePortal`). Es de ida y vuelta solo si cada línea apunta a la otra.
+  - El jugador avanza como mucho 15 unidades por eje en cada paso (`P_XYMovement`), así que basta un sector de 48 de fondo detrás.
+- **Validador** (`prefab.cpp`, `prefab_geom.cpp`):
+  - los conectores que se alcanzan en los dos sentidos forman un grupo. Varios grupos ya no son el error `Unreachable` sino el aviso `ConnectorGroups`;
+  - los puntos y la salida deben alcanzarse desde algún conector, y `UnreachableArea` se mide sobre la unión de todos;
+  - el inicio de la sala (`startGroup`) se busca en un sector que alcanza todos los conectores de un grupo y al que estos llegan; un punto `start` decide el grupo;
+  - el cálculo de alcance sigue los `Line_SetPortal` de la propia pieza (tipos 1–3, con sector detrás, solo desde la cara frontal);
+  - el JSON del validador (`prefab_check.cpp`) añade `connGroups` y `startGroup`.
+- **Ensamblador** (`prefab_assembler.cpp`; receta 6 → 7, así que la misma semilla da otro mapa):
+  - la sala se une por un grupo (el del conector de la unión; en la inicial, `startGroup`) y los demás grupos quedan cerrados;
+  - tras cada sala nueva, y antes y después de colocar la salida, intenta unir cada grupo cerrado a un conector libre ya alcanzable. Los dos conectores deben ser abiertos y de una sola línea, del mismo ancho (±2), con el mismo suelo y 72 de altura libre, con sitio detrás para el sector de 48 de fondo;
+  - construye un portal interactivo de ida y vuelta (`Line_SetPortal` tipo 2, alineación absoluta) con un sector detrás de cada extremo, cerrado por tres paredes;
+  - si no hay pareja, el grupo sigue cerrado y sus conectores son pared. Al retirar una sala se deshacen sus portales;
+  - el informe cuenta «N portals» y «N connector groups closed»; `uzb_prefab mass` los suma.
+- **Prefab Forge:** módulo nuevo `conngroups.js`.
+  - Sin rojo ni botón «Desmarcar conectores aislados» para estos conectores.
+  - Disco de color con el número del grupo junto a cada conector cuando hay dos o más grupos.
+  - Traducción del aviso nuevo.
+  - El validador WebAssembly se ha recompilado en la base de Forge.
+  - Manual: apartado 7 («Grupos de conectores y portales») y apartado 14.
+- **Compilaciones:** `prefab_tests` y `uzb_prefab` en `build-phase15-tests` (Release); `uzbloom.exe` en `build-bloom-phase124a` (RelWithDebInfo), copiado con su `.pdb` a `build-runtime-phase1.5`. El ejecutable anterior está en `build-phase16/copias/runtime-antes-portales`. `uzbloom.pk3` no cambia de contenido.
+- **Copias** (fuera de Git): fuentes del motor antes del cambio en `build-phase16/copias/motor-antes-portales`; Forge en `build-phase16/copias/forge-fuentes-1.0-portales` e `index.1.0-portales.html`.
+- **Catálogo de BlooM:** ninguna pieza del `prefabs.wad` actual de `bloom.pk3` tiene dos grupos, así que con él no salen portales.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: alturas con la rueda en la vista 3D y sin menú del navegador (2026-12-04)
+
+- **Pedido por el responsable**, para dejar los conectores en 64 o 128 de ancho y 128 de alto: subir y bajar suelos y techos con la rueda en la vista 3D como Ultimate Doom Builder, y que el botón derecho no saque además el menú de Chrome.
+- **Comprobado en el código de UDB** (`BaseVisualMode.cs`, `BuilderModes-Actions.cfg`, `UDBuilder.default.cfg`):
+  - `raisesector8`/`lowersector8` van por defecto en la rueda arriba y abajo, y `raisesector1`/`lowersector1` en `Mayús`+rueda;
+  - actúan sobre lo elegido o, sin nada elegido, sobre lo apuntado (`GetSelectedObjects`);
+  - en un suelo o techo inclinado mueven el desplazamiento del plano (`VisualFloor`/`VisualCeiling.ChangeHeight`), y en un sector de tres lados también las alturas de vértice;
+  - las paredes no cambian nada con la configuración por defecto.
+- **Prefab Forge:** módulo nuevo `height3d.js`.
+  - La rueda en la vista 3D sube o baja 8 (con `Mayús`, 1). Chrome manda `Mayús`+rueda como rueda lateral, y también se acepta.
+  - `RePág`/`AvPág` funcionan ahora también sin nada elegido, sobre el suelo o techo de la cruz.
+  - Los cambios seguidos se deshacen juntos con `Ctrl+Z`, como los de `RePág`.
+  - El menú del navegador se bloquea en toda la página salvo en los campos de texto (el editor de scripts es uno). Salía porque el botón derecho abre las propiedades al pulsarlo y el menú se abría al soltarlo, sobre esa ventana, que no lo bloqueaba.
+  - Manual: apartados 13 y 16.
+- **Anchos de conector:** el responsable pidió que un conector de 64 solo se una con otro de 64 y uno de 128 con otro de 128. Ya lo hace la opción `exactwidths = "64,128"` del `procinfo.txt` de `bloom.pk3` (2026-12-03); no se ha cambiado el motor.
+- **Pruebas:** `regress.sh` usa ahora una copia fija de `bloom.pk3` (la de las 22:44, con 13 piezas) en el directorio temporal de la sesión, porque el responsable está editando el suyo (a las 23:30 tenía 11 piezas).
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: propiedades en el panel, papeles automáticos y salidas que no se pueden pisar (2026-12-05)
+
+- **Pedido por el responsable** (nueve puntos):
+  1. alinear con `Ctrl+D` en la vista 3D los suelos o techos elegidos con el de la cruz;
+  2. y 3. en modo vértices, el botón derecho parte la línea, y un vértice solo se añade sobre una línea, como en UDB;
+  4. la línea de salida de MAP12 no funcionaba;
+  5. las propiedades como un apartado más del acordeón de la izquierda, visible solo con algo elegido en el modo en uso;
+  6. un conector sin usar con su propia textura media;
+  7. en la vista 3D, mover con las flechas la textura del suelo o techo de la cruz, también la de un 3D floor;
+  8. y 9. sala de salida si tiene una línea de salida y sala de inicio si tiene un inicio de jugador, sin marcas.
+- **MAP12:** la línea 36 (`playercross`, salida 243) está a 1 unidad de un pilar de 4 × 64 y a 3 del borde de la cornisa. El jugador mide 32 de ancho, así que nunca la toca. Error nuevo `BlockedExit` en el validador (`prefab.cpp`), con su traducción y un botón en Forge que añade `playeruse` (la salida funciona también al usarla). El responsable puede elegir el botón o mover la línea.
+- **Motor** (receta del ensamblador 8, `prefab_assembler.h`):
+  - un conector sin usar de una cara con textura media propia, y que no es borde de corte, se queda con ella (`prefab_assembler.cpp`);
+  - una pieza sin punto `start` usa como tal el primer inicio del jugador 1 (o el primero de cualquier jugador), con su ángulo (`prefab.cpp`);
+  - con la misma semilla y las mismas piezas sale otro mapa que con la receta 7.
+- **Prefab Forge**, módulos nuevos `vertins.js`, `propsdock.js` y `autorole.js`, y cambios en `surf3d.js` y `editor.js`:
+  - `Ctrl+D` en 3D copia desplazamiento, giro y escala del plano de la cruz a los elegidos;
+  - las flechas en 3D, sin nada elegido, mueven la textura de lo que está en la cruz. La cruz apunta ahora también a las caras y a los lados de los 3D floors, como en UDB;
+  - el apartado 5 «Propiedades» sustituye a la ventana de propiedades (la del pegado selectivo sigue siendo una ventana). Cada cambio se aplica al momento y se deshace con `Ctrl+Z`; `Intro` aplica y `Esc` devuelve el teclado al mapa. El apartado «Texturas» pasa a ser el 6;
+  - papel automático de salas y secciones (salida o inicio); el recorte conserva los inicios de jugador 1–4 para eso;
+  - manual: apartados 5 a 16 donde corresponde.
+- **Pruebas antiguas** adaptadas al panel: `cdp33`, `cdp34`, `cdp37`, `cdp45` y `cdp51`. En `cdp51` los sectores de prueba excluyen los que tienen un 3D floor, porque ahora la cruz apunta a él.
+- **Compilaciones:** `prefab_tests` y `uzb_prefab` (Release, `build-phase15-tests`); `uzbloom.exe` (RelWithDebInfo, `build-bloom-phase124a`), copiado con su `.pdb` a `build-runtime-phase1.5`. El anterior está en `build-phase16/copias/runtime-antes-panel`.
+- **Copias** (fuera de Git): Forge en `build-phase16/copias/forge-fuentes-1.0-panel` (con las pruebas) e `index.1.0-panel.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Limpieza de carpetas fuera de Git (2026-12-05)
+
+- **Pedido por el responsable** («quitar toda la basura que ya no necesitemos»). Eligió borrar las cuatro cosas propuestas:
+  - `build-phase129-reference` (19 GB: el Obsidian v20 original clonado y los volcados por etapas de la FASE 1.2.9), `build-phase127-reference` y `build-phase128-reference` (unos 290 MB: el portable oficial y sus volcados);
+  - `build-runtime-phase1.3-uzbloom` (397 MB: el motor de la FASE 1.3, con sus lanzadores y partidas guardadas);
+  - en `build-phase16/copias`, las versiones anteriores de Prefab Forge, de los documentos y de los motores (unos 440 MB). Quedan `forge-fuentes-1.0-panel`, `index.1.0-panel.html` y `runtime-antes-panel`;
+  - `build-procedural-generated` (WAD de prueba de la FASE 1.0) y los registros `engine-portals.log` y `engine-sky.log` de `build-phase16`.
+- **Se conservan:** `build-phase0-x64` (referencia obligatoria), `build-bloom-phase124a`, `build-phase15`, `build-phase15-tests`, `build-phase16/acc`, `build-runtime-phase1.5`, `wads/` y `gfx/`.
+- **Archivos de pruebas temporales** de la sesión: se borraron los resultados y capturas antiguas y las copias viejas de las fuentes de Forge, de 4,8 GB a unos 1,5 GB; se conserva lo que usa `regress.sh`.
+- **`Jugar-Procedural.bat`** apuntaba al motor borrado; ahora usa `build-runtime-phase1.5`.
+- **Consecuencia:** la comparación con el Obsidian original (`validate_obsidian_v20.sh`, `compare_obsidian_v20_primitives.ps1`, `export_obsidian_v20_data.ps1`, las pruebas de humo de Obsidian) y el modo de `obsidian_v20_tests` que lee recursos de disco ya no se pueden repetir sin volver a clonar la etiqueta `Obsidian-v20-20250522` y bajar el portable (SHA-256 en [TESTING.md](TESTING.md)). El motor no los necesita para jugar: los datos de v20 van compilados y sus recursos en `uzbloom.pk3`. `build-procedural-generated` se vuelve a crear al exportar con `-procexport`.
+
+### Prefab Forge: altura libre del sector (2026-12-05)
+
+- **Pedido por el responsable:** en las propiedades del sector, junto a «Altura suelo» y «Altura techo», la diferencia entre las dos (suelo 64 y techo 164 dan 100).
+- **Prefab Forge** (`editor.js`, `heightFld`): campo «Altura libre» («Height» en inglés).
+  - Se recalcula al escribir el suelo o el techo. Con varios sectores de distinta altura dice «varios».
+  - Si se escribe un valor, el techo de cada sector se pone a esa distancia de su suelo, y se deshace con `Ctrl+Z`.
+  - El campo no se guarda en el mapa; solo cambia `heightceiling`. Ultimate Doom Builder muestra esa altura sin dejar cambiarla; aquí se puede cambiar.
+  - Manual: apartado 10.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: alineado automático de paredes (2026-12-05)
+
+- **Pedido por el responsable:** el alineado automático de texturas de pared de Ultimate Doom Builder en la vista 3D.
+- **Teclas:** en UDB son `A` (horizontal), `Mayús+A` (vertical) y `Ctrl+A` (las dos), porque allí la cámara se mueve con E S D F. En Forge la cámara se mueve con W A S D, así que el responsable eligió `Ctrl+A` (las dos) y `Ctrl+Mayús+A` (solo vertical).
+- **Comprobado en el código de UDB** (`BaseVisualMode.cs`: `AutoAlignTexturesUDMF`, `AddSidedefsForAlignment`; `BaseVisualGeometrySidedef.OnTextureAlign`; `UDBuilder.default.cfg`):
+  - parte de la pared de la cruz y recorre las paredes unidas por sus vértices: hacia delante, los lados que empiezan donde acaba el actual; hacia atrás, los que acaban donde empieza. No vuelve a entrar en una línea con un lado ya hecho;
+  - sin selección sigue mientras la textura coincide; con varias paredes elegidas, solo por ellas, sea cual sea su textura;
+  - copia la escala de la pared de referencia.
+- **Prefab Forge**, módulo nuevo `autoalign.js`:
+  - en horizontal, cada parte sigue el desplazamiento de la anterior más el largo de la pared, ajustado al ancho de la textura;
+  - en vertical, cada parte recibe el desplazamiento que deja la textura a la misma altura del mundo. Usa el mismo punto de anclaje que la vista 3D: techo o suelo, el otro sector y las banderas de anclaje (`dontpegtop`, `dontpegbottom`);
+  - escribe `offsetx_<parte>`/`offsety_<parte>` y no toca los desplazamientos del lado;
+  - un paso de `Ctrl+Z`. Manual: apartado 13.
+- **Límites:** alturas planas (no sigue rampas) y sin lados de 3D floors.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Fosos sin salida y una sola tecla para alinear (2026-12-05)
+
+- **Pedido por el responsable:** una pieza con dos conectores en lo alto (grupo 1) y dos en un foso al que se baja de un salto y del que no se sube (grupo 2). Cuando el ensamblador no unía el grupo del foso, sus conectores quedaban como pared y el jugador quedaba atrapado al saltar (le pasó jugando). Pidió que el motor uniera un conector de arriba con uno del foso por un portal, o por otra sala.
+- **Causa:** hasta la receta 8 solo había portal entre conectores con el suelo a la misma altura. Un grupo en un foso no encontraba nunca pareja y se cerraba.
+- **Ensamblador, receta 9** (`AssemblerRecipe = 9`; cambia los mapas de una misma semilla):
+  - Las parejas para el portal se prueban por orden:
+    1. un conector libre de la misma pieza (el foso vuelve a lo alto de su propia sala);
+    2. otra sala con el mismo ancho y el mismo suelo (portal interactivo, sin corte);
+    3. otra sala con el mismo ancho y otro suelo;
+    4. otra sala con otro ancho (el portal toma el menor, 48 como mínimo).
+  - Con suelos distintos, los dos extremos son **portales de teletransporte alineados a los suelos** (`Line_SetPortal` tipo 1, ancla 1). UZDoom no admite un desnivel en un portal interactivo y lo convierte él mismo en uno de teletransporte (`maploader/specials.cpp`). `P_TranslatePortalZ` deja al jugador en el suelo del otro lado.
+  - Tras cada pieza colocada se intenta unir **cualquier** grupo aislado del mapa, no solo los de la pieza nueva, mientras sus conectores libres aún tienen sitio detrás.
+  - Antes de cerrar un grupo hay una última oportunidad: también vale como pareja un conector donde no cupo nada.
+  - **Sin trampas:** la comprobación final rechaza el mapa si el jugador puede llegar a un grupo cerrado y desde allí no alcanza la salida. Entonces se genera otro intento. Un grupo cerrado al que no se llega (lo alto, si se entra por el foso) no es trampa y se permite.
+  - El informe dice «N portals (X in the same piece, Y between heights)».
+- **Validador:** las paredes marcadas seguidas en línea recta solo forman un conector si sus suelos distan 24 unidades como mucho, un escalón que el jugador sube. Antes, una repisa y el foso de debajo en la misma pared eran un solo conector, con la junta abierta sobre los dos. El validador de Prefab Forge (WebAssembly) se recompiló con el mismo código.
+- **Prefab Forge, una sola tecla para alinear** (el responsable señaló que suelos y techos iban con `Ctrl+D` y paredes con `Ctrl+A`):
+  - en la vista 3D, `Ctrl+A` alinea lo que haya en la cruz: con una pared, el alineado automático; con un suelo o techo, los suelos y techos elegidos toman su desplazamiento, giro y escala;
+  - `Ctrl+D` hace exactamente lo mismo, para no perder la costumbre;
+  - `Ctrl+Mayús+A` sigue siendo solo vertical en paredes. En 2D, `Ctrl+A` elige todo y `Ctrl+D` dibuja, como antes.
+- **Instalado:** motor recompilado en `build-runtime-phase1.5` (copia del anterior en `build-phase16/copias/runtime-antes-receta9`) y Prefab Forge reconstruido. Copias de las fuentes anteriores en `build-phase16/copias/motor-antes-portales-altura`, `motor-antes-trampa`, `forge-fuentes-antes-teclas` y `docs-antes-receta9`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)); el responsable lo probó en el juego y confirmó que funciona. No se realizaron commits.
+
+### Grupos de conectores siempre unidos dentro de su pieza (receta 10, 2026-12-05)
+
+- **Pedido por el responsable**, tras probar la receta 9 en el juego (portales entre alturas, monstruos, disparos y sonido: «funciona genial»): que el grupo 1 y el grupo 2 de una pieza se unan **siempre** entre sí, sean fosos o cualquier otra cosa. Lo considera más seguro.
+- **Ensamblador, receta 10** (`AssemblerRecipe = 10`; cambia los mapas de una misma semilla):
+  - el portal de un grupo aislado solo se busca en un conector libre de **la misma pieza**; ya no hay portales a otras salas;
+  - una pieza con varios grupos solo se coloca donde todos sus grupos quedan unidos así. Si no, se retira (`Unplace`) y se prueba otra posición, giro o pieza. Lo mismo vale para la sala inicial: tras 32 intentos, solo salas de un grupo;
+  - los grupos se unen uno detrás de otro: un grupo unido libera sus otros conectores, que pueden servir de pareja al siguiente;
+  - desaparecen los reintentos de la receta 9 sobre el mapa entero (tras cada pieza, tras el crecimiento, tras quitar salas para la salida y la última oportunidad con conectores cerrados);
+  - una pieza cuyos grupos no se pueden unir nunca (por ejemplo, un grupo con solo conectores de puerta) no se coloca;
+  - la comprobación final de trampas de la receta 9 se mantiene como red de seguridad.
+- **Instalado:** motor recompilado en `build-runtime-phase1.5` (copia del anterior en `build-phase16/copias/runtime-antes-estricto`; fuentes anteriores en `build-phase16/copias/motor-antes-estricto`). El validador no cambia, así que Prefab Forge sigue igual.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.

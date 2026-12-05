@@ -136,12 +136,15 @@ void TestValidator()
 							"sidedef { sector = 1; texturemiddle = \"W\"; }\nsidedef { sector = 1; texturemiddle = \"W\"; }\n"
 							"sector { heightfloor = 0; heightceiling = 256; }\nsector { heightfloor = 64; heightceiling = 256; }\n";
 	const Prefab up = MakePrefab("t", "I", two, {});
-	Expect(HasCode(up, "Unreachable"), "validator: a ledge 64 units up is unreachable");
+	// (2026-12-04) two groups of connectors: a warning; the piece is valid, the low connector is the start group
+	Expect(up.valid && up.groups == 2 && HasCode(up, "ConnectorGroups") && !HasCode(up, "Unreachable") && up.conns.size() == 2 &&
+			up.conns[0].group != up.conns[1].group,
+		"validator: a ledge 64 units up: two groups of connectors (a warning)");
 	std::string lift = two;
 	lift.replace(lift.find("sector { heightfloor = 64; heightceiling = 256; }"), 49, "sector { heightfloor = 64; heightceiling = 256; id = 5; }");
 	lift.replace(lift.find("linedef { v1 = 3; v2 = 0; sidefront = 4; }"), 42, "linedef { v1 = 3; v2 = 0; sidefront = 4; special = 62; arg0 = 5; playeruse = true; }");
 	const Prefab withLift = MakePrefab("t", "J", lift, {});
-	Expect(withLift.valid, "validator: a lift (Plat_DownWaitUpStay) makes the ledge reachable");
+	Expect(withLift.valid && withLift.groups == 1, "validator: a lift (Plat_DownWaitUpStay) makes the ledge reachable");
 
 	// a chasm (Damage_InstantDeath, floor -216) between two floors: it kills on its own floor only, so a solid 3D
 	// floor over it is a walkway (the bridges of BlooM)
@@ -164,7 +167,10 @@ void TestValidator()
 							  "sidedef { sector = 2; texturemiddle = \"W\"; }\nsidedef { sector = 2; texturemiddle = \"W\"; }\n"
 							  "sector { heightfloor = 0; heightceiling = 128; }\nsector { heightfloor = -216; heightceiling = 128; special = 115; id = 9; texturefloor = \"F_SKY1\"; }\n"
 							  "sector { heightfloor = 0; heightceiling = 128; }\n";
-	Expect(HasCode(MakePrefab("t", "K", chasm, {}), "Unreachable"), "validator: a deadly chasm cuts the way");
+	{
+		const Prefab cut = MakePrefab("t", "K", chasm, {});
+		Expect(cut.valid && cut.groups == 2 && HasCode(cut, "ConnectorGroups"), "validator: a deadly chasm cuts the way (two groups)");
+	}
 	std::string bridged = chasm + bridge;
 	// the control sector takes sidedefs 12-15 and vertices 8-11 (after the 12 sidedefs of the room)
 	for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{{"sidefront = 11; special", "sidefront = 12; special"}, {"sidefront = 12; }\nlinedef { v1 = 10", "sidefront = 13; }\nlinedef { v1 = 10"}, {"sidefront = 13; }\nlinedef { v1 = 11; v2 = 8", "sidefront = 14; }\nlinedef { v1 = 11; v2 = 8"}, {"v1 = 11; v2 = 8; sidefront = 14; }", "v1 = 11; v2 = 8; sidefront = 15; }"}})
@@ -342,7 +348,8 @@ void TestJump()
 	PrefabEnv none, doom, bloom;
 	none.jump = 0;
 	bloom.jump = 48;
-	const auto ok = [](const Prefab& p) { return p.valid && !HasCode(p, "Unreachable"); };
+	// the way up is cut: the two connectors are two groups (2026-12-04: a warning, no longer an error)
+	const auto ok = [](const Prefab& p) { return p.valid && p.groups == 1 && !HasCode(p, "ConnectorGroups"); };
 	Expect(ok(MakePrefab("t", "J24", Ledge(24, 256), none)), "jump: a step of 24 needs no jump");
 	Expect(!ok(MakePrefab("t", "J32", Ledge(32, 256), none)), "jump: without jumping a ledge of 32 cuts the way");
 	Expect(ok(MakePrefab("t", "J32", Ledge(32, 256), doom)), "jump: Doom's jump (32) climbs a ledge of 32");
@@ -363,10 +370,11 @@ void TestJump()
 }
 
 // Marked walls in a straight row are one connector: the south wall of Ledge is cut in two at x = 128 by the line
-// between its two sectors; marking both pieces (one open, one door) gives one door connector of 256
-void TestRowConnector()
+// between its two sectors; marking both pieces (one open, one door) gives one door connector of 256. Since
+// 2026-12-05 only when their floors are at most 24 apart (a step): a ledge and a pit are two connectors.
+std::string RowText(int rise)
 {
-	std::string text = Ledge(0, 256);
+	std::string text = Ledge(rise, 256);
 	const auto mark = [&](const std::string& line, const char* conn) {
 		const size_t at = text.find(line);
 		Expect(at != std::string::npos, "row: line found");
@@ -376,6 +384,17 @@ void TestRowConnector()
 	for (size_t at; (at = text.find(" user_conn = \"open\";")) != std::string::npos;) text.erase(at, 20);
 	mark("linedef { v1 = 3; v2 = 0; sidefront = 4; blocking = true;", "open");
 	mark("linedef { v1 = 5; v2 = 3; sidefront = 7; blocking = true;", "door");
+	return text;
+}
+
+void TestRowConnector()
+{
+	const std::string text = RowText(0);
+	{
+		const Prefab step = MakePrefab("t", "ROW24", RowText(24), {}), pit = MakePrefab("t", "ROW64", RowText(64), {});
+		Expect(step.conns.size() == 1, "row: pieces with floors 24 apart (a step) are one connector");
+		Expect(pit.conns.size() == 2, "row: pieces with floors 64 apart (a ledge) are two connectors");
+	}
 	const Prefab p = MakePrefab("t", "ROW", text, {});
 	Expect(p.valid && p.conns.size() == 1, "row: two marked pieces in a row are one connector");
 	if (p.conns.size() == 1)
@@ -657,6 +676,383 @@ void TestSkybox()
 }
 }
 
+// a bare one-sided wall (a cut edge, or one with no middle texture) of a sector with a sky ceiling or floor gets
+// Line_Horizon (9) and no texture, so it shows the sky; the same walls under a normal ceiling take a texture
+void TestSkyWalls()
+{
+	auto skyRoom = [](const std::string& name, bool sky) {
+		std::string t = Room("room", "doom", 256, 256, "NS");
+		auto rep = [&](const std::string& a, const std::string& b) {
+			const size_t at = t.find(a);
+			Expect(at != std::string::npos, "sky walls: test room text");
+			if (at != std::string::npos) t.replace(at, a.size(), b);
+		};
+		rep("linedef { v1 = 2; v2 = 3; sidefront = 2; blocking = true;", "linedef { v1 = 2; v2 = 3; sidefront = 2; blocking = true; user_cut = true;"); // east: a cut edge
+		if (sky) rep("texturemiddle = \"WALL0\"; ", ""); // west: bare (only here: a bare wall elsewhere stays bare)
+		if (sky) rep("textureceiling = \"CEIL\"", "textureceiling = \"F_SKY1\"");
+		return MakePrefab("t", name, t, {});
+	};
+	std::vector<Prefab> list;
+	list.push_back(MakePrefab("t", "S", Room("room", "doom", 256, 256, "N", 0, 128, "", "start"), {}));
+	list.push_back(MakePrefab("t", "R", Room("room", "doom", 256, 256, "NESW"), {}));
+	list.push_back(skyRoom("K", true));
+	list.push_back(skyRoom("P", false));
+	const Catalog c = MakeCatalog(std::move(list));
+	AssembleOptions o = ParseAssembleOptions({{"corridors", "0"}, {"exitwall", "STARTAN2"}, {"exitswitch", "SW1EXIT"}});
+	int withSky = 0, plain = 0, ok = 0, total = 0;
+	bool onlySky = true, bare = true, counted = true, plainTextured = true;
+	for (uint64_t seed = 1; seed <= 60; ++seed)
+	{
+		o.seed = seed;
+		const auto a = Assemble(c, o);
+		++total;
+		ok += a.ok;
+		if (!a.ok) continue;
+		const bool k = std::count(a.stats.pieces.begin(), a.stats.pieces.end(), "K") > 0;
+		const bool pl = std::count(a.stats.pieces.begin(), a.stats.pieces.end(), "P") > 0;
+		int n = 0;
+		for (const auto& l : a.doc.lines)
+		{
+			const long f = l.Int("sidefront", -1);
+			const Block& side = a.doc.sides[size_t(f)];
+			const Block& sec = a.doc.sectors[size_t(side.Int("sector"))];
+			const std::string mid = side.Str("texturemiddle", "-");
+			if (l.Int("special") == 9)
+			{
+				++n;
+				onlySky = onlySky && sec.Str("textureceiling") == "F_SKY1";
+				bare = bare && (mid.empty() || mid == "-");
+			}
+			else if (l.Int("sideback", -1) < 0 && sec.Str("textureceiling") == "CEIL")
+				plainTextured = plainTextured && !(mid.empty() || mid == "-");
+		}
+		counted = counted && n == a.stats.horizons;
+		if (k) withSky += n >= 2; // its cut edge and its bare wall at least
+		else counted = counted && n == 0;
+		plain += pl;
+	}
+	Expect(ok == total, "sky walls: every map verified");
+	Expect(withSky > 0 && plain > 0, "sky walls: maps with the sky room and with the plain one");
+	Expect(onlySky && bare && counted, "sky walls: Line_Horizon only on bare one-sided walls of sky sectors, without texture, counted");
+	Expect(plainTextured, "sky walls: under a normal ceiling the cut edge and the bare wall take a texture");
+	std::printf("sky walls: %d/%d verified, %d with the sky room, %d with the plain one\n", ok, total, withSky, plain);
+}
+
+// 2026-12-05: an unused connector keeps its own middle texture (one without it takes its neighbour's); a player start
+// the author left is the start spot; an exit only walked over that a wall keeps the player off is an error
+void TestAuthorChoices()
+{
+	auto room = [](const std::string& name, const std::string& north) {
+		std::string t = Room("room", "doom", 256, 256, "NS");
+		const size_t at = t.find("texturemiddle = \"WALL1\"; ");
+		Expect(at != std::string::npos, "author choices: test room text");
+		if (at != std::string::npos) t.replace(at, 25, north.empty() ? std::string() : "texturemiddle = \"" + north + "\"; ");
+		return MakePrefab("t", name, t, {});
+	};
+	{
+		std::vector<Prefab> list;
+		list.push_back(MakePrefab("t", "S", Room("room", "doom", 256, 256, "N", 0, 128, "", "start"), {}));
+		list.push_back(MakePrefab("t", "R", Room("room", "doom", 256, 256, "NESW"), {}));
+		list.push_back(room("T", "CONNTEX"));
+		list.push_back(room("U", ""));
+		const Catalog c = MakeCatalog(std::move(list));
+		AssembleOptions o = ParseAssembleOptions({{"corridors", "0"}, {"exitwall", "STARTAN2"}, {"exitswitch", "SW1EXIT"}});
+		int ok = 0, kept = 0;
+		bool filled = true;
+		for (uint64_t seed = 1; seed <= 60; ++seed)
+		{
+			o.seed = seed;
+			const auto a = Assemble(c, o);
+			ok += a.ok;
+			if (!a.ok) continue;
+			for (const auto& l : a.doc.lines)
+			{
+				if (l.Int("sideback", -1) >= 0) continue;
+				const std::string mid = a.doc.sides[size_t(l.Int("sidefront"))].Str("texturemiddle", "-");
+				kept += mid == "CONNTEX";
+				filled = filled && !(mid.empty() || mid == "-");
+			}
+		}
+		Expect(ok == 60, "author choices: every map verified");
+		Expect(kept > 0, "author choices: an unused connector keeps its own middle texture");
+		Expect(filled, "author choices: an unused connector without one takes the texture of its neighbour");
+		std::printf("author choices: %d/60 verified, %d unused connectors with their own texture\n", ok, kept);
+	}
+	{
+		const Prefab p = MakePrefab("t", "P", Room("room", "doom", 256, 256, "N", 0, 128, "thing { x = 40; y = 50; angle = 90; type = 2; }\nthing { x = 60; y = 70; angle = 180; type = 1; }\n", "start"), {});
+		int starts = 0;
+		for (const auto& s : p.spots)
+			if (s.kind == "start")
+			{
+				++starts;
+				Expect(s.p.x == 60 && s.p.y == 70 && s.angle == 180, "author choices: the player 1 start is the start spot");
+			}
+		Expect(starts == 1 && HasCode(p, "RemovedThing") && p.valid, "author choices: one start spot from the player starts, which are still removed");
+		const Prefab q = MakePrefab("t", "Q", Room("room", "doom", 256, 256, "N", 0, 128, "thing { x = 60; y = 70; type = 1; }\nthing { x = 200; y = 200; type = 32742; user_spot = \"start\"; }\n", "start"), {});
+		starts = 0;
+		for (const auto& s : q.spots) starts += s.kind == "start" && s.p.x == 200;
+		Expect(starts == 1 && q.spots.size() == 1, "author choices: a start spot of the author wins over a player start");
+	}
+	{
+		// a 4 x 64 pillar at x 100..104 and an exit line 1 unit in front of it (the case of a BlooM piece)
+		auto exitRoom = [](const std::string& flags, int x) {
+			std::ostringstream e;
+			e << "vertex { x = 100; y = 100; }\nvertex { x = 100; y = 164; }\nvertex { x = 104; y = 164; }\nvertex { x = 104; y = 100; }\n";
+			e << "vertex { x = " << x << "; y = 110; }\nvertex { x = " << x << "; y = 150; }\n";
+			e << "linedef { v1 = 4; v2 = 7; sidefront = 4; blocking = true; }\nlinedef { v1 = 7; v2 = 6; sidefront = 5; blocking = true; }\n";
+			e << "linedef { v1 = 6; v2 = 5; sidefront = 6; blocking = true; }\nlinedef { v1 = 5; v2 = 4; sidefront = 7; blocking = true; }\n";
+			e << "linedef { v1 = 8; v2 = 9; sidefront = 8; sideback = 9; twosided = true; special = 243; " << flags << " }\n";
+			for (int i = 0; i < 6; ++i) e << "sidedef { sector = 0;" << (i < 4 ? " texturemiddle = \"PILLAR\";" : "") << " }\n";
+			return MakePrefab("t", "E", Room("room", "doom", 256, 256, "S", 0, 128, e.str(), "exit"), {});
+		};
+		const Prefab squeezed = exitRoom("playercross = true;", 99);
+		Expect(HasCode(squeezed, "BlockedExit") && !squeezed.valid, "author choices: an exit walked over beside a pillar is an error");
+		Expect(!HasCode(exitRoom("playercross = true; playeruse = true;", 99), "BlockedExit"), "author choices: the same exit also used is fine");
+		const Prefab open = exitRoom("playercross = true;", 60);
+		Expect(!HasCode(open, "BlockedExit") && open.valid, "author choices: an exit walked over in the open is fine");
+	}
+}
+
+// Two rooms side by side that do not touch: room A (0..256) with connectors aw (the west, usually), room B (320..576)
+// with connectors north, east and south (b); the case of a piece with one connector on one side and three on the
+// other that do not reach each other. Connector letters as in Room (lowercase: a door). floorB: the floor of B (a pit
+// below A when negative).
+std::string Split(const std::string& aw, const std::string& b, int floorB = 0)
+{
+	std::ostringstream t;
+	t << "namespace = \"zdoom\";\nthing { x = 128; y = 128; type = 32740; user_kind = \"room\"; user_zone = \"doom\"; }\n";
+	for (int x0 : {0, 320})
+		t << "vertex { x = " << x0 << ".0; y = 0.0; }\nvertex { x = " << x0 << ".0; y = 256.0; }\nvertex { x = " << x0 + 256 << ".0; y = 256.0; }\nvertex { x = "
+		  << x0 + 256 << ".0; y = 0.0; }\n";
+	const char* side[4] = {"W", "N", "E", "S"};
+	for (int r = 0; r < 2; ++r)
+		for (int i = 0; i < 4; ++i)
+		{
+			const std::string& marks = r ? b : aw;
+			t << "linedef { v1 = " << 4 * r + i << "; v2 = " << 4 * r + (i + 1) % 4 << "; sidefront = " << 4 * r + i << "; blocking = true;";
+			if (marks.find(side[i]) != std::string::npos) t << " user_conn = \"open\";";
+			else if (marks.find(char(side[i][0] + 32)) != std::string::npos) t << " user_conn = \"door\";";
+			t << " }\n";
+		}
+	for (int i = 0; i < 8; ++i) t << "sidedef { sector = " << i / 4 << "; texturemiddle = \"WALL" << i % 4 << "\"; }\n";
+	t << "sector { heightfloor = 0; heightceiling = 128; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n";
+	t << "sector { heightfloor = " << floorB << "; heightceiling = " << floorB + 128 << "; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n";
+	return t.str();
+}
+
+// The case of the user (2026-12-05): one room 512 x 256 with a ledge (0..256, floor 0) over a pit (256..512, floor
+// -128), ceiling 256. The player drops from the ledge into the pit and does not climb back. Connectors: the ledge
+// west and north, the pit north, east and south.
+std::string LedgePit()
+{
+	std::ostringstream t;
+	t << "namespace = \"zdoom\";\nthing { x = 128; y = 128; type = 32740; user_kind = \"room\"; user_zone = \"doom\"; }\n";
+	for (auto [x, y] : {std::pair{0, 0}, {0, 256}, {256, 256}, {256, 0}, {512, 256}, {512, 0}}) t << "vertex { x = " << x << ".0; y = " << y << ".0; }\n";
+	// v1, v2, front side, connector; the middle line (2 -> 3) has the ledge in front and the pit behind
+	const struct
+	{
+		int v1, v2;
+		bool conn;
+	} lines[] = {{0, 1, true}, {1, 2, true}, {3, 0, false}, {2, 4, true}, {4, 5, true}, {5, 3, true}};
+	for (int i = 0; i < 6; ++i)
+		t << "linedef { v1 = " << lines[i].v1 << "; v2 = " << lines[i].v2 << "; sidefront = " << i << "; blocking = true;" << (lines[i].conn ? " user_conn = \"open\";" : "")
+		  << " }\n";
+	t << "linedef { v1 = 2; v2 = 3; sidefront = 6; sideback = 7; twosided = true; }\n";
+	for (int i = 0; i < 6; ++i) t << "sidedef { sector = " << (i < 3 ? 0 : 1) << "; texturemiddle = \"WALL" << i % 4 << "\"; }\n";
+	t << "sidedef { sector = 0; texturebottom = \"WALL0\"; }\nsidedef { sector = 1; texturebottom = \"WALL0\"; }\n";
+	t << "sector { heightfloor = 0; heightceiling = 256; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n";
+	t << "sector { heightfloor = -128; heightceiling = 256; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n";
+	return t.str();
+}
+
+// The navigation model crosses line portals as UZDoom does: Line_SetPortal (156) of a crossing type (1-3) to a line
+// with that id, with a sector behind it; an interactive portal keeps the height, a teleport portal aligned to the
+// floors (arg3 1) does not.
+void TestPortalNavigation()
+{
+	// two rooms apart (0..256 and 1000..1256), each with a small sector behind its east / west wall
+	auto map = [](int type, int align, int floorB, bool behind) {
+		std::ostringstream t;
+		t << "namespace = \"zdoom\";\n";
+		for (double x : {0.0, 256.0, 304.0, 1000.0, 952.0, 1256.0})
+			t << "vertex { x = " << x << "; y = 0.0; }\nvertex { x = " << x << "; y = 256.0; }\n";
+		// vertices: 0,1 x=0; 2,3 x=256; 4,5 x=304; 6,7 x=1000; 8,9 x=952; 10,11 x=1256
+		auto line = [&](int v1, int v2, int front, int back, const std::string& more = {}) {
+			t << "linedef { v1 = " << v1 << "; v2 = " << v2 << "; sidefront = " << front << ";";
+			if (back >= 0) t << " sideback = " << back << "; twosided = true;";
+			else t << " blocking = true;";
+			t << more << " }\n";
+		};
+		const std::string pa = " special = 156; arg0 = 2; arg1 = 1; arg2 = " + std::to_string(type) + "; arg3 = " + std::to_string(align) + "; id = 1;";
+		const std::string pb = " special = 156; arg0 = 1; arg1 = 2; arg2 = " + std::to_string(type) + "; arg3 = " + std::to_string(align) + "; id = 2;";
+		// room A (sector 0): the portal on its east wall (v3 -> v2, room on the right), the sector behind it 2
+		line(0, 1, 0, -1);
+		line(1, 3, 1, -1);
+		line(3, 2, 2, behind ? 3 : -1, pa);
+		line(2, 0, 4, -1);
+		// room B (sector 1): the portal on its west wall (v6 -> v7)
+		line(6, 7, 5, behind ? 6 : -1, pb);
+		line(7, 11, 7, -1);
+		line(11, 10, 8, -1);
+		line(10, 6, 9, -1);
+		int sides = 10;
+		if (behind)
+		{
+			// behind A (on the right of 3 -> 5 -> 4 -> 2); behind B (6 -> 8 -> 9 -> 7)
+			line(3, 5, sides++, -1);
+			line(5, 4, sides++, -1);
+			line(4, 2, sides++, -1);
+			line(6, 8, sides++, -1);
+			line(8, 9, sides++, -1);
+			line(9, 7, sides++, -1);
+		}
+		const int sectorOf[10] = {0, 0, 0, 2, 0, 1, 3, 1, 1, 1};
+		for (int s : sectorOf) t << "sidedef { sector = " << s << "; texturemiddle = \"W\"; }\n";
+		for (int i = 10; i < sides; ++i) t << "sidedef { sector = " << (i < 13 ? 2 : 3) << "; texturemiddle = \"W\"; }\n";
+		t << "sector { heightfloor = 0; heightceiling = 128; }\nsector { heightfloor = " << floorB << "; heightceiling = " << floorB + 128 << "; }\n";
+		t << "sector { heightfloor = 0; heightceiling = 128; }\nsector { heightfloor = " << floorB << "; heightceiling = " << floorB + 128 << "; }\n";
+		return t.str();
+	};
+	auto crosses = [](const std::string& text, bool back) {
+		const UdmfDoc d = ParseUdmf(text);
+		const MapGeom g(d);
+		const auto r = ExploreFrom(g, back ? 1 : 0, {});
+		return r.startSector >= 0 && r.reached[back ? 0 : 1] && !r.reached[back ? 3 : 2];
+	};
+	Expect(crosses(map(2, 0, 0, true), false) && crosses(map(2, 0, 0, true), true), "portal model: an interactive portal leads both ways, the sector behind is not entered");
+	Expect(!crosses(map(2, 0, 0, false), false), "portal model: without a sector behind, the portal is visual only");
+	Expect(!crosses(map(0, 0, 0, true), false), "portal model: a visual portal is no way");
+	Expect(!crosses(map(2, 0, 64, true), false) && crosses(map(2, 0, 64, true), true), "portal model: an interactive portal keeps the height (64 up: no way; 64 down: a drop)");
+	Expect(crosses(map(1, 1, 64, true), false), "portal model: a teleport portal aligned to the floors climbs 64");
+}
+
+// Connector groups and portals in the assembler: the piece with one connector on one side and three on the other
+// (Split) is valid with two groups; the player gets in by one and the assembler joins the other by a two-way
+// interactive portal (or closes it when no free connector pairs with it)
+void TestPortals()
+{
+	const Prefab split = MakePrefab("t", "P", Split("W", "NES"), {});
+	Expect(split.valid && split.groups == 2 && HasCode(split, "ConnectorGroups") && split.conns.size() == 4, "groups: the split piece is valid with two groups");
+	{
+		int a = 0, b = 0;
+		for (const auto& k : split.conns) (k.group == split.conns[0].group ? a : b) += 1;
+		Expect(a == 1 && b == 3, "groups: one connector in one group, three in the other");
+	}
+	int own = 0, height = 0, traps = 0;
+	auto run = [&own, &height, &traps](const Prefab& piece, int seeds, bool check, int& withPiece, int& portals, int& closed, int& ok) {
+		std::vector<Prefab> list;
+		list.push_back(MakePrefab("t", "S", Room("room", "doom", 256, 256, "N", 0, 128, "", "start"), {}));
+		list.push_back(MakePrefab("t", "R", Room("room", "doom", 256, 256, "NESW"), {}));
+		list.push_back(MakePrefab("t", "Q", Room("room", "doom", 256, 256, "NS"), {}));
+		list.push_back(piece);
+		list.back().weight = 3;
+		const Catalog c = MakeCatalog(std::move(list));
+		AssembleOptions o = ParseAssembleOptions({{"corridors", "0"}, {"exitwall", "STARTAN2"}, {"exitswitch", "SW1EXIT"}, {"monsters", "3004:1"}});
+		bool pairs = true, reached = true, counted = true, same = true;
+		for (uint64_t seed = 1; seed <= uint64_t(seeds); ++seed)
+		{
+			o.seed = seed;
+			const auto r = Assemble(c, o);
+			ok += r.ok;
+			same = same && WriteUdmf(r.doc) == WriteUdmf(Assemble(c, o).doc);
+			if (!r.ok || (getenv("UZB_TEST_DEBUG") && r.stats.closedGroups)) std::printf("  portals seed %llu: %s\n", static_cast<unsigned long long>(seed), r.report.c_str());
+			withPiece += std::count(r.stats.pieces.begin(), r.stats.pieces.end(), piece.map) > 0;
+			portals += r.stats.portals;
+			closed += r.stats.closedGroups;
+			own += r.stats.ownPortals;
+			height += r.stats.heightPortals;
+			if (!check || !r.ok) continue;
+			// every portal line leads to one other portal line that leads back; both have a sector behind them at
+			// the heights of the front; both fronts at the same floor height (an interactive portal, type 2), or at
+			// different heights and then a teleport portal aligned to the floors (type 1, arg3 1; since recipe 9)
+			std::vector<int> lines;
+			for (size_t i = 0; i < r.doc.lines.size(); ++i)
+				if (r.doc.lines[i].Int("special") == 156) lines.push_back(int(i));
+			counted = counted && int(lines.size()) == 2 * r.stats.portals;
+			auto sectorOf = [&](const Block& L, const char* side) { return r.doc.sides[size_t(L.Int(side))].Int("sector"); };
+			for (int i : lines)
+			{
+				const Block& L = r.doc.lines[size_t(i)];
+				int dest = -1, n = 0;
+				for (int j : lines)
+					if (j != i && r.doc.lines[size_t(j)].Int("id") == L.Int("arg0")) dest = j, ++n;
+				if (n != 1 || !L.Has("sideback") || !L.Flag("twosided") || L.Flag("blocking"))
+				{
+					pairs = false;
+					continue;
+				}
+				const Block& D = r.doc.lines[size_t(dest)];
+				const Block& F = r.doc.sectors[size_t(sectorOf(L, "sidefront"))];
+				const Block& H = r.doc.sectors[size_t(sectorOf(L, "sideback"))];
+				const Block& G = r.doc.sectors[size_t(sectorOf(D, "sidefront"))];
+				const bool level = std::fabs(F.Num("heightfloor") - G.Num("heightfloor")) < 0.01;
+				const bool kind = level ? L.Int("arg2") == 2 && L.Int("arg3") == 0 : L.Int("arg2") == 1 && L.Int("arg3") == 1;
+				pairs = pairs && kind && D.Int("arg0") == L.Int("id") && H.Num("heightfloor") == F.Num("heightfloor") && H.Num("heightceiling") == F.Num("heightceiling");
+			}
+			// the player reaches the front of every portal (the part of the piece behind it too) but never the sector behind
+			const MapGeom g(r.doc);
+			Vec2 start;
+			for (const auto& t : r.doc.things)
+				if (t.Int("type") == 1) start = {t.Num("x"), t.Num("y")};
+			const auto e = Explore(g, start, {}, true);
+			for (int i : lines)
+			{
+				const Block& L = r.doc.lines[size_t(i)];
+				reached = reached && e.reached[size_t(sectorOf(L, "sidefront"))] && !e.reached[size_t(sectorOf(L, "sideback"))];
+			}
+			// no trap: from every sector the player gets to, the exit is reached (with every key)
+			for (size_t s = 0; s < e.reached.size(); ++s)
+				if (e.reached[s] && !ExploreFrom(g, int(s), {}, true).exit) ++traps;
+		}
+		Expect(pairs, "portals: every portal line is a two-way pair with a sector behind it at the same heights (interactive, or aligned to the floors when they differ)");
+		Expect(reached, "portals: the player reaches both ends of every portal and never the sector behind");
+		Expect(counted, "portals: two portal lines for each portal of the report");
+		Expect(same, "portals: deterministic");
+	};
+	// since recipe 10 (2026-12-05, asked by the user: «the 1 and the 2 always joined») every group is joined to its
+	// own piece, or the piece does not go there: no group is ever closed, every portal is within one piece
+	int withPiece = 0, portals = 0, closed = 0, ok = 0;
+	own = 0;
+	run(split, 80, true, withPiece, portals, closed, ok);
+	Expect(ok == 80, "portals: every map verified");
+	Expect(withPiece > 20 && portals > 0, "portals: maps with the split piece and with portals");
+	Expect(closed == 0 && own == portals, "portals: no group closed, every portal within its own piece");
+	std::printf("portals: %d/80 verified, %d with the split piece, %d portals (%d in the same piece), %d groups closed\n", ok, withPiece, portals, own, closed);
+	// the other group only has a door connector: no portal (a door needs its own sector), so the piece is never
+	// placed (until recipe 9 it was, with that group closed)
+	int w2 = 0, p2 = 0, c2 = 0, ok2 = 0;
+	const Prefab doors = MakePrefab("t", "PD", Split("W", "n"), {});
+	Expect(doors.valid && doors.groups == 2, "groups: a piece whose other group is a door");
+	run(doors, 40, false, w2, p2, c2, ok2);
+	Expect(ok2 == 40 && w2 == 0 && c2 == 0, "portals: a piece whose groups cannot be joined is not placed; the maps verified");
+	// the other group 64 units higher: until recipe 8 it was closed (no free connector at its height); since recipe 9
+	// a teleport portal aligned to the floors joins it
+	int w3 = 0, p3 = 0, c3 = 0, ok3 = 0;
+	own = height = 0;
+	run(MakePrefab("t", "PH", Split("W", "NES", 64), {}), 40, true, w3, p3, c3, ok3);
+	Expect(ok3 == 40 && w3 > 0 && p3 > 0 && height > 0 && c3 == 0 && own == p3, "portals: a group at another height is joined to its piece by a portal aligned to the floors");
+	std::printf("portals: doors %d/40 verified, %d with the piece; 64 up %d/40, %d portals (%d between heights), %d closed\n", ok2, w2, ok3, p3, height, c3);
+	Expect(traps == 0, "portals: no sector the player gets to is a trap (split pieces)");
+	// the case of the user (2026-12-05): a ledge with two connectors (W, N) over a pit 128 below with three (N, E, S);
+	// the player drops into the pit and does not climb back. The ledge and the pit are always joined to each other
+	// (by a portal aligned to the floors), whichever the player comes in by.
+	int w4 = 0, p4 = 0, c4 = 0, ok4 = 0;
+	own = height = traps = 0;
+	const Prefab pit = MakePrefab("t", "PIT", LedgePit(), {});
+	Expect(pit.valid && pit.groups == 2, "groups: the ledge over a pit is valid with two groups");
+	{
+		int a = 0, b = 0;
+		for (const auto& k : pit.conns) (k.floor > -1 ? a : b) += 1;
+		Expect(pit.conns.size() == 5 && a == 2 && b == 3, "groups: two connectors on the ledge, three in the pit");
+	}
+	run(pit, 80, true, w4, p4, c4, ok4);
+	Expect(ok4 == 80 && w4 > 20, "portals: every map with the ledge over a pit verified");
+	Expect(traps == 0, "portals: the player never drops into a pit with no way out");
+	Expect(c4 == 0 && own == p4 && height == p4 && p4 > 0, "portals: the ledge and the pit always joined to each other, by a portal aligned to the floors");
+	std::printf("portals: pit %d/80 verified, %d with the piece, %d portals (%d in the same piece, %d between heights), %d closed, %d traps\n", ok4, w4, p4, own,
+		height, c4, traps);
+}
+
 int main()
 {
 	TestUdmf();
@@ -671,6 +1067,10 @@ int main()
 	TestRepeat();
 	TestEvents();
 	TestWidthsAndWalls();
+	TestSkyWalls();
+	TestPortalNavigation();
+	TestPortals();
+	TestAuthorChoices();
 	if (failures) std::printf("%d failures\n", failures);
 	else std::puts("prefab tests passed");
 	return failures ? 1 : 0;

@@ -56,7 +56,11 @@ std::string CheckJson(const std::string& name, const std::string& textmap, const
 		for (size_t k = 0; k < lines.size(); ++k) j << (k ? "," : "") << lines[k];
 		j << "]";
 	}
-	j << "],\"controlSectors\":[";
+	// the connector group of each connector (2026-12-04): connectors that reach one another both ways; the player gets
+	// in by one group and the assembler joins the others by a portal or closes them
+	j << "],\"connGroups\":[";
+	for (size_t i = 0; i < p.conns.size(); ++i) j << (i ? "," : "") << p.conns[i].group;
+	j << "],\"startGroup\":" << p.startGroup << ",\"controlSectors\":[";
 	for (size_t i = 0; i < p.controlSectors.size(); ++i) j << (i ? "," : "") << p.controlSectors[i];
 	std::vector<int> unreached, boundary;
 	// reach[i]: the connectors reached from connector i, with the rule of the validator (MakePrefab: connector k is

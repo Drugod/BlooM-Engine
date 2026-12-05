@@ -86,6 +86,7 @@ MapGeom::MapGeom(const UdmfDoc& doc, double pass, double jump) : passHeight(pass
 		g.cross = l.Flag("playercross") || l.Flag("anycross");
 		g.impact = l.Flag("impact") || l.Flag("playerpush");
 		g.repeat = l.Flag("repeatspecial");
+		g.ids = ParseIds(l);
 		const auto& info = FindSpecial(g.special);
 		g.lock = l.Int("locknumber", 0);
 		if (!g.lock && info.lockArg >= 0) g.lock = g.args[info.lockArg];
@@ -427,10 +428,47 @@ ProgressResult ExploreFrom(const MapGeom& g, int startSector, const std::vector<
 		}
 		return false;
 	};
+	// Line portals (Line_SetPortal, 156) the player crosses (teleport, interactive and linked types, args[2] 1-3), as
+	// UZDoom does (src/playsim/portal.cpp): only with a sector behind the line (otherwise the engine makes the portal
+	// visual only) and a destination line (args[0], its line id; the first other line with that id). The player walks
+	// over the line from its front and comes out in front of the destination line; the sector behind is never entered.
+	auto portalDest = [&](int li) {
+		const auto& l = g.lines[size_t(li)];
+		if (l.special != 156 || l.args[2] < 1 || l.args[2] > 3 || !l.args[0] || l.front < 0 || l.back < 0) return -1;
+		for (size_t i = 0; i < g.lines.size(); ++i)
+			if (int(i) != li && std::find(g.lines[i].ids.begin(), g.lines[i].ids.end(), l.args[0]) != g.lines[i].ids.end()) return int(i);
+		return -1;
+	};
+	std::vector<int> portalOf(g.lines.size(), -2);
+	auto dest = [&](int li) { return portalOf[size_t(li)] == -2 ? (portalOf[size_t(li)] = portalDest(li)) : portalOf[size_t(li)]; };
 	auto expand = [&](int s, int i) {
 		for (int li : lineOf[size_t(s)])
 		{
 			const auto& l = g.lines[size_t(li)];
+			if (const int d = l.special == 156 ? dest(li) : -1; d >= 0)
+			{
+				const auto& D = g.lines[size_t(d)];
+				const int to = D.front;
+				if (l.front != s || to < 0) continue;
+				const int j = g.sectors[size_t(to)].main;
+				if (reachedNode[size_t(base[size_t(to)] + j)]) continue;
+				double fa, ca, fb, cb;
+				at(l, s, i, fa, ca, true);
+				at(D, to, j, fb, cb, false);
+				// a teleport portal aligned to the floors (args[3] 1) puts the player on the floor at the other side;
+				// the others keep the height (an interactive portal always does)
+				const bool aligned = l.args[2] == 1 && l.args[3] == 1;
+				if (aligned)
+				{
+					if (cb - fb >= g.passHeight) reach(to, j);
+				}
+				else if (std::min(ca, cb) - std::max(fa, fb) >= g.passHeight)
+				{
+					const double climb = fb - fa;
+					if (climb <= 24 || (climb <= g.jumpHeight && std::min(ca, cb) - fb >= 56)) reach(to, j);
+				}
+				continue;
+			}
 			if (l.front < 0 || l.back < 0) continue;
 			const int other = l.front == s ? l.back : l.front;
 			for (int j = 0; j < int(g.sectors[size_t(other)].spaces.size()); ++j)

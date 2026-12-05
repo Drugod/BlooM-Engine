@@ -598,6 +598,11 @@ int Mass(std::vector<std::string> args)
 			sums["locks dropped"] += st.unlocked;
 			sums["generated hallways"] += st.corridors;
 			sums["zone frontiers"] += st.zones.size() > 1;
+			sums["portals"] += st.portals;
+			sums["portals in the same piece"] += st.ownPortals;
+			sums["portals between heights"] += st.heightPortals;
+			sums["connector groups closed"] += st.closedGroups;
+			sums["sky walls"] += st.horizons;
 			// determinism: the same map again
 			const auto again = Assemble(c, o);
 			const std::string a = WriteUdmf(r.doc), b = WriteUdmf(again.doc);

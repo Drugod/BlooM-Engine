@@ -22,7 +22,16 @@ namespace BloomProc::Prefab
 // 2 (2026-12-02): jumping in the navigation model (option jump) and skyboxes
 // 3 (2026-12-03): marked walls in a straight row are one connector
 // 4 (2026-12-03): doors only where the author marked them; open joins open, door joins door; locks on doors
-constexpr int AssemblerRecipe = 5; // 5 (2026-12-03): exact widths; unused connectors take the texture of the wall next to them
+// 5 (2026-12-03): exact widths; unused connectors take the texture of the wall next to them
+// 6 (2026-12-04): bare one-sided walls of sky sectors show the sky (Line_Horizon)
+// 7 (2026-12-04): connector groups; the groups the player does not get in by are joined by portals or closed
+// 8 (2026-12-05): an unused connector keeps its own wall texture; a player start is the start spot of a room without one
+// 9 (2026-12-05): a cut-off group is joined first to a free connector of its own piece, and by a portal aligned to the floors when the floors differ;
+//   every cut-off group is tried after each piece; a closed group the player can get into without a way to the exit rejects the map (a trap);
+//   marked walls in a row are one connector only when their floors are at most 24 apart
+// 10 (2026-12-05): a piece with several groups of connectors goes only where every group is joined by a portal to
+//   its own piece (no portals to other rooms; asked by the user, safer); the start room too
+constexpr int AssemblerRecipe = 10;
 
 struct Catalog
 {
@@ -106,6 +115,11 @@ struct AssembleStats
 	int unlocked = 0;	// locks dropped because their key found no place
 	int corridors = 0;	// generated hallways
 	int controlBlocks = 0; // prefabs whose control sectors were moved below the map
+	int horizons = 0;	   // bare one-sided walls of sky sectors turned into Line_Horizon
+	int portals = 0;	   // groups of connectors joined by a portal (Line_SetPortal, both ways); since recipe 10 always within the piece
+	int heightPortals = 0; // of them, between floors at different heights (teleport portals aligned to the floors)
+	int ownPortals = 0;	   // of them, to a connector of the same piece
+	int closedGroups = 0;  // groups of connectors left closed (no pair for a portal): that part of the piece is not reached (0 since recipe 10)
 	std::string skybox;	   // the skybox prefab placed (empty: none)
 	std::vector<std::string> pieces; // the prefabs placed, in order (not the generated hallways and closets)
 	std::vector<std::string> events; // the events placed (script names)

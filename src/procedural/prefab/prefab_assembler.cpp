@@ -98,7 +98,10 @@ struct Placed
 	std::string zone;
 	int parent = -1, depth = 0, joint = -1;
 	std::vector<Connector> conns; // world
-	std::vector<char> used;		  // 0 open, 1 joined, 2 closed
+	// 0 open, 1 joined, 2 closed (nothing fits), 3 a portal, 4 cut off: a group of connectors the player does not
+	// reach (not the group the room is entered by) until a portal joins it
+	std::vector<char> used;
+	int entry = 0; // the connector group the player gets in by
 	std::vector<std::pair<Vec2, Vec2>> segs, outline;
 	double minX = 0, minY = 0, maxX = 0, maxY = 0;
 	InstanceInfo inst;
@@ -112,6 +115,21 @@ struct Joint
 	int lock = 0;
 	std::string track;
 };
+
+// A portal (2026-12-04): connector ca of room a, of a group the player does not get in by, and connector cb of room
+// b, which the player reaches; two interactive line portals (Line_SetPortal) that lead to each other, each with a
+// small sector behind it (UZDoom makes a portal without one visual only).
+// Since 2026-12-05 (recipe 9) the floors may differ: then both ends are teleport portals aligned to the floors
+// (Line_SetPortal type 1, plane anchor 1): UZDoom does not allow a height offset on an interactive portal and turns
+// it into a teleport one itself (maploader/specials.cpp); P_TranslatePortalZ puts the player on the other floor.
+struct PortalLink
+{
+	int a = -1, ca = -1, b = -1, cb = -1;
+	bool aligned = false;
+};
+// Depth of the sector behind a portal: the player (radius 16) moves at most radius - 1 per step on each axis
+// (P_XYMovement), so the box reaches 31 units past an axis-aligned line and 44 past a diagonal one when it crosses.
+constexpr double PortalDepth = 48;
 
 struct SegGrid
 {
@@ -287,6 +305,15 @@ private:
 	int Place(const Prefab* p, const Xform& xf, const std::string& zone, int parent, int connA, int connB);
 	void Unplace(); // removes the last room (always a leaf) and its joint
 	void AddJointToGrid(int parent, int connA, const Connector& cb);
+	// portals (connector groups)
+	std::vector<PortalLink> portals;
+	static bool PortalConnector(const Connector& k);
+	bool PortalSpace(const Connector& k, double w, const Connector* other) const;
+	void AddPortalToGrid(const Connector& k, double w);
+	bool TryPortal(int room, int group);
+	bool LinkGroups(int room); // every cut-off group of a room; false when one is left cut off
+	void BuildPortal(const PortalLink& link);
+	std::vector<int> OpenConnector(const Placed& R, const Connector& k, Vec2 p1, Vec2 p2, int& v1, int& v2);
 	bool TryAttach(int room, int conn, const std::vector<const Prefab*>& candidates, const std::string& zone, int tries);
 	void BuildGeometry();
 	int SplitLine(int line, Vec2 p1, Vec2 p2, int& v1, int& v2);
@@ -305,6 +332,8 @@ private:
 	std::vector<std::vector<int>> roomSectors;
 	std::vector<int> keyRooms, lockJoints;
 	long why[5] = {0, 0, 0, 0, 0}; // attachment refusals: direction, length, headroom, overlap, joint gap
+	long portalWhy[4] = {0, 0, 0, 0}; // portal refusals: not a portal connector (door, several lines, narrow), width, floor or headroom, no room behind
+	long groupWhy = 0; // placements taken back because a group of connectors could not be joined to its own piece
 	std::vector<int> sealLines; // walls left by connectors (the rest beside a joint), textured as their neighbours
 	std::vector<std::vector<int>> jointLines; // the opened lines (door lines) of each joint, room A's first
 };
@@ -458,6 +487,11 @@ int Builder::Place(const Prefab* p, const Xform& xf, const std::string& zone, in
 		r.conns.push_back(k);
 	}
 	r.used.assign(r.conns.size(), 0);
+	// the player gets in by the group of the connector it is joined by (the start room: the group of the start); the
+	// other groups are cut off until a portal joins them
+	r.entry = parent >= 0 ? p->conns[size_t(connB)].group : p->startGroup;
+	for (size_t c = 0; c < r.conns.size(); ++c)
+		if (r.conns[c].group != r.entry) r.used[c] = 4;
 	const int index = int(rooms.size());
 	if (parent >= 0)
 	{
@@ -491,6 +525,7 @@ void Builder::AddJointToGrid(int parent, int connA, const Connector& cb)
 
 void Builder::Unplace()
 {
+	const int index = int(rooms.size()) - 1;
 	const Placed& last = rooms.back();
 	if (last.parent >= 0)
 	{
@@ -498,11 +533,159 @@ void Builder::Unplace()
 		rooms[size_t(j.a)].used[size_t(j.ca)] = 0;
 		joints.pop_back();
 	}
+	// its portals: the other end is free again; a group it joined to the map is cut off again (nothing grew from it
+	// after the portal: those rooms would come after this one)
+	std::vector<PortalLink> keep;
+	for (const auto& L : portals)
+	{
+		if (L.a != index && L.b != index)
+		{
+			keep.push_back(L);
+			continue;
+		}
+		if (L.a == index) rooms[size_t(L.b)].used[size_t(L.cb)] = 0;
+		else
+		{
+			Placed& A = rooms[size_t(L.a)];
+			const int g = A.conns[size_t(L.ca)].group;
+			for (size_t c = 0; c < A.conns.size(); ++c)
+				if (A.conns[c].group == g && A.used[c] != 1) A.used[c] = 4;
+		}
+		--stats.portals;
+		if (L.aligned) --stats.heightPortals;
+		if (L.a == L.b) --stats.ownPortals;
+	}
+	portals.swap(keep);
 	rooms.pop_back();
 	grid.cells.clear();
 	for (const auto& r : rooms)
 		for (const auto& [a, b] : r.segs) grid.Add(a, b);
 	for (const auto& j : joints) AddJointToGrid(j.a, j.ca, rooms[size_t(j.b)].conns[size_t(j.cb)]);
+	for (const auto& L : portals)
+	{
+		const Connector& ka = rooms[size_t(L.a)].conns[size_t(L.ca)];
+		const Connector& kb = rooms[size_t(L.b)].conns[size_t(L.cb)];
+		AddPortalToGrid(ka, std::min(ka.len, kb.len));
+		AddPortalToGrid(kb, std::min(ka.len, kb.len));
+	}
+}
+
+// A connector that can be a portal: open (a door would need its own sector), one line (the portal is one line on
+// each side) and wide enough for the player.
+bool Builder::PortalConnector(const Connector& k)
+{
+	return !k.door && k.lines.size() <= 1 && k.len >= 32;
+}
+
+// The sector behind a portal, w wide at the middle of the connector and PortalDepth deep, meets no line (nor the
+// one behind the other end, when given)
+bool Builder::PortalSpace(const Connector& k, double w, const Connector* other) const
+{
+	const Vec2 dir = Mul(Sub(k.b, k.a), 1.0 / k.len), mid = Mul(Add(k.a, k.b), 0.5);
+	const Vec2 c0 = Add(Sub(mid, Mul(dir, w / 2)), Mul(k.n, PortalDepth / 2)), c1 = Add(Add(mid, Mul(dir, w / 2)), Mul(k.n, PortalDepth / 2));
+	if (grid.Near(c0, c1, PortalDepth / 2 - 0.5)) return false;
+	if (other)
+	{
+		const Vec2 d2 = Mul(Sub(other->b, other->a), 1.0 / other->len), m2 = Mul(Add(other->a, other->b), 0.5);
+		const Vec2 e0 = Add(Sub(m2, Mul(d2, w / 2)), Mul(other->n, PortalDepth / 2)), e1 = Add(Add(m2, Mul(d2, w / 2)), Mul(other->n, PortalDepth / 2));
+		// two rectangles PortalDepth deep: apart when their middle lines are farther than PortalDepth (with the ends)
+		if (SegmentDistance(c0, c1, e0, e1) < PortalDepth + 1) return false;
+	}
+	return true;
+}
+
+void Builder::AddPortalToGrid(const Connector& k, double w)
+{
+	const Vec2 dir = Mul(Sub(k.b, k.a), 1.0 / k.len), mid = Mul(Add(k.a, k.b), 0.5);
+	const Vec2 u1 = Sub(mid, Mul(dir, w / 2)), u2 = Add(mid, Mul(dir, w / 2));
+	const Vec2 q1 = Add(u1, Mul(k.n, PortalDepth)), q2 = Add(u2, Mul(k.n, PortalDepth));
+	grid.Add(u1, q1);
+	grid.Add(q1, q2);
+	grid.Add(q2, u2);
+}
+
+// Joins a cut-off group of connectors of a room by a portal to a free connector of the same piece the player
+// reaches: both portal connectors (PortalConnector), with 72 units of headroom at each end, 48 wide at least when
+// their widths differ (the portal takes the narrower), and room behind both. The other connectors of the group are
+// free from then on. Floors at different heights: a teleport portal aligned to the floors.
+// Recipe 9 (2026-12-05, asked by the user: a group in a pit the player drops into, closed for want of a pair, left
+// the player trapped there) tried the same piece first and then other rooms. Recipe 10 (2026-12-05, asked by the
+// user: «the 1 and the 2 always joined», safer): the same piece only; a piece whose groups cannot all be joined is
+// not placed there (Builder::TryAttach takes it back).
+bool Builder::TryPortal(int room, int group)
+{
+	struct Cand
+	{
+		int c, q, d;
+	};
+	std::vector<Cand> list;
+	const Placed& R = rooms[size_t(room)];
+	for (size_t c = 0; c < R.conns.size(); ++c)
+	{
+		const Connector& k = R.conns[c];
+		if (k.group != group || R.used[c] != 4) continue;
+		if (!PortalConnector(k))
+		{
+			++portalWhy[0];
+			continue;
+		}
+		const size_t q = size_t(room);
+		for (size_t d = 0; d < rooms[q].conns.size(); ++d)
+		{
+			const Connector& e = rooms[q].conns[d];
+			if (rooms[q].used[d] != 0) continue;
+			if (!PortalConnector(e)) { ++portalWhy[0]; continue; }
+			const bool sameFloor = std::fabs(k.floor - e.floor) <= 0.01, sameWidth = std::fabs(k.len - e.len) <= 2;
+			// headroom: at each end its own (floors aligned) or the common one (same floor)
+			if (sameFloor ? std::min(k.ceil, e.ceil) - k.floor < 72 : std::min(k.ceil - k.floor, e.ceil - e.floor) < 72) { ++portalWhy[2]; continue; }
+			// a narrower portal: room for the player (32 wide) with some play
+			if (!sameWidth && std::min(k.len, e.len) < 48) { ++portalWhy[1]; continue; }
+			list.push_back({int(c), int(q), int(d)});
+		}
+	}
+	if (list.empty()) return false;
+	rng.Shuffle(list);
+	for (const auto& x : list)
+	{
+		const Connector& k = rooms[size_t(room)].conns[size_t(x.c)];
+		const Connector& e = rooms[size_t(x.q)].conns[size_t(x.d)];
+		const double w = std::min(k.len, e.len);
+		if (!PortalSpace(k, w, &e) || !PortalSpace(e, w, nullptr))
+		{
+			++portalWhy[3];
+			continue;
+		}
+		Placed& A = rooms[size_t(room)];
+		for (size_t c = 0; c < A.conns.size(); ++c)
+			if (A.conns[c].group == group && A.used[c] == 4) A.used[c] = 0;
+		A.used[size_t(x.c)] = 3;
+		rooms[size_t(x.q)].used[size_t(x.d)] = 3;
+		const bool aligned = std::fabs(k.floor - e.floor) > 0.01;
+		portals.push_back({room, x.c, x.q, x.d, aligned});
+		AddPortalToGrid(k, w);
+		AddPortalToGrid(e, w);
+		++stats.portals;
+		if (aligned) ++stats.heightPortals;
+		if (x.q == room) ++stats.ownPortals;
+		return true;
+	}
+	return false;
+}
+
+// The groups are joined one by one: a group joined frees its other connectors, the pair of the next one. Tried
+// again while one more gets joined (a group may only find its pair once a later one is joined).
+bool Builder::LinkGroups(int room)
+{
+	for (bool more = true; more;)
+	{
+		std::set<int> cut;
+		for (size_t c = 0; c < rooms[size_t(room)].conns.size(); ++c)
+			if (rooms[size_t(room)].used[c] == 4) cut.insert(rooms[size_t(room)].conns[c].group);
+		if (cut.empty()) return true;
+		more = false;
+		for (int g : cut) more = TryPortal(room, g) || more;
+	}
+	return false;
 }
 
 bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& all, const std::string& zone, int tries)
@@ -525,6 +708,8 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& al
 			for (int ci : order)
 			{
 				const Connector& cb = p->conns[size_t(ci)];
+				// an exit room is entered by a connector the exit is reached from (its group)
+				if (p->hasExit && !cb.exit) continue;
 				Xform xf;
 				xf.rot = r;
 				const Vec2 nb = xf.Turn(cb.n);
@@ -558,7 +743,16 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& al
 					const Vec2 c0 = Add(Sub(midA, Mul(dir, w / 2)), Mul(ca.n, Gap / 2)), c1 = Add(Add(midA, Mul(dir, w / 2)), Mul(ca.n, Gap / 2));
 					if (grid.Near(c0, c1, Gap / 2 - 0.5)) { ++why[4]; continue; }
 				}
+				const char before = rooms[size_t(room)].used[size_t(conn)];
 				Place(p, xf, zone, room, conn, ci);
+				// every other group of connectors joined to its own piece, or the piece does not go there
+				if (!LinkGroups(int(rooms.size()) - 1))
+				{
+					Unplace();
+					rooms[size_t(room)].used[size_t(conn)] = before;
+					++groupWhy;
+					continue;
+				}
 				return true;
 			}
 	}
@@ -623,6 +817,97 @@ int Builder::SplitLine(int line, Vec2 p1, Vec2 p2, int& v1, int& v2)
 	return line;
 }
 
+// The opening p1-p2 on a connector of one or several pieces in a row: each piece it covers is cut to it; first and
+// last give the corners of the opening (v1, v2). The rest of each piece stays a wall.
+std::vector<int> Builder::OpenConnector(const Placed& R, const Connector& k, Vec2 p1, Vec2 p2, int& v1, int& v2)
+{
+	std::vector<int> opened;
+	const Vec2 d = Mul(Sub(k.b, k.a), 1.0 / k.len);
+	const double s0 = Dot(Sub(p1, k.a), d), s1 = Dot(Sub(p2, k.a), d);
+	v1 = v2 = -1;
+	for (int piece : k.lines.empty() ? std::vector<int>{k.line} : k.lines)
+	{
+		const int line = int(R.inst.line) + piece;
+		const Block& L = out.lines[size_t(line)];
+		const Vec2 A0{out.vertices[size_t(L.Int("v1"))].Num("x"), out.vertices[size_t(L.Int("v1"))].Num("y")};
+		const Vec2 B0{out.vertices[size_t(L.Int("v2"))].Num("x"), out.vertices[size_t(L.Int("v2"))].Num("y")};
+		const double t0 = std::max(s0, Dot(Sub(A0, k.a), d)), t1 = std::min(s1, Dot(Sub(B0, k.a), d));
+		if (t1 - t0 < 0.5) continue;
+		int u1, u2;
+		const size_t before = out.lines.size();
+		SplitLine(line, Add(k.a, Mul(d, t0)), Add(k.a, Mul(d, t1)), u1, u2);
+		for (size_t x = before; x < out.lines.size(); ++x) sealLines.push_back(int(x));
+		if (v1 < 0) v1 = u1;
+		v2 = u2;
+		opened.push_back(line);
+	}
+	return opened;
+}
+
+// A portal: at each end the middle of the connector, as wide as the narrower one, becomes a two-sided line with a
+// sector PortalDepth deep behind it (the heights of the place the player stands at the connector) and an interactive
+// line portal (Line_SetPortal: arg0 the line id of the other end, arg1 its own, type 2, no height alignment) to the
+// other end. Each end leads to the other, so both ways are seamless (portal.cpp: a 2-way interactive portal).
+// With floors at different heights (link.aligned): type 1 (teleport) and arg3 1 (aligned to the floors).
+void Builder::BuildPortal(const PortalLink& link)
+{
+	const Connector& ka = rooms[size_t(link.a)].conns[size_t(link.ca)];
+	const Connector& kb = rooms[size_t(link.b)].conns[size_t(link.cb)];
+	const double w = std::min(ka.len, kb.len);
+	const int id[2] = {ids.line++, ids.line++};
+	for (int end = 0; end < 2; ++end)
+	{
+		const Placed& R = rooms[size_t(end ? link.b : link.a)];
+		const Connector& k = end ? kb : ka;
+		const Vec2 dir = Mul(Sub(k.b, k.a), 1.0 / k.len), mid = Mul(Add(k.a, k.b), 0.5);
+		int v1, v2;
+		const std::vector<int> opened = OpenConnector(R, k, Sub(mid, Mul(dir, w / 2)), Add(mid, Mul(dir, w / 2)), v1, v2);
+		if (opened.size() != 1) continue; // one line by PortalConnector; the check of the map finds a portal left out
+		const int line = opened[0];
+		const Block& S = out.sectors[R.inst.sector + size_t(k.sector)];
+		Block H;
+		H.SetNum("heightfloor", k.floor);
+		H.SetNum("heightceiling", k.ceil);
+		H.SetStr("texturefloor", S.Str("texturefloor", "-"));
+		H.SetStr("textureceiling", S.Str("textureceiling", "-"));
+		H.SetInt("lightlevel", S.Int("lightlevel", 160));
+		out.sectors.push_back(std::move(H));
+		const int hs = int(out.sectors.size() - 1);
+		const std::string wall = k.wall.empty() ? "-" : k.wall;
+		const Vec2 u1{out.vertices[size_t(v1)].Num("x"), out.vertices[size_t(v1)].Num("y")};
+		const Vec2 u2{out.vertices[size_t(v2)].Num("x"), out.vertices[size_t(v2)].Num("y")};
+		const int q1 = NewVertex(Add(u1, Mul(k.n, PortalDepth))), q2 = NewVertex(Add(u2, Mul(k.n, PortalDepth)));
+		// the sector behind, on the right of its walls: v1 -> q1 -> q2 -> v2 and the portal line back to v1
+		for (auto [from, to] : {std::pair{v1, q1}, std::pair{q1, q2}, std::pair{q2, v2}})
+		{
+			Block L;
+			L.SetInt("v1", from);
+			L.SetInt("v2", to);
+			L.SetInt("sidefront", NewSide(hs, wall));
+			L.SetFlag("blocking", true);
+			out.lines.push_back(std::move(L));
+			lineRoom.push_back(-1);
+		}
+		Block& F = out.sides[size_t(out.lines[size_t(line)].Int("sidefront"))];
+		F.SetStr("texturemiddle", "-");
+		F.SetStr("texturetop", wall);
+		F.SetStr("texturebottom", wall);
+		out.lines[size_t(line)].SetInt("sideback", NewSide(hs, "-", wall, wall));
+		Block& L = out.lines[size_t(line)];
+		for (const char* key : {"special", "arg0", "arg1", "arg2", "arg3", "arg4", "arg0str", "blocking", "blockeverything", "blockplayers"}) L.Erase(key);
+		L.SetFlag("twosided", true);
+		L.SetInt("special", 156);
+		L.SetInt("arg0", id[1 - end]);
+		L.SetInt("arg1", id[end]);
+		L.SetInt("arg2", link.aligned ? 1 : 2);
+		if (link.aligned) L.SetInt("arg3", 1);
+		// its own line id (a line id the piece gave it stays, the new one goes in moreids)
+		if (!L.Int("id", 0)) L.SetInt("id", id[end]);
+		else L.SetStr("moreids", (L.Str("moreids").empty() ? "" : L.Str("moreids") + " ") + std::to_string(id[end]));
+		lineRoom[size_t(line)] = -1;
+	}
+}
+
 void Builder::BuildJoint(const Joint& j)
 {
 	const Placed& A = rooms[size_t(j.a)];
@@ -634,31 +919,7 @@ void Builder::BuildJoint(const Joint& j)
 	const Vec2 mid = Mul(Add(ca.a, ca.b), 0.5);
 	const Vec2 a1 = Sub(mid, Mul(dir, w / 2)), a2 = Add(mid, Mul(dir, w / 2));
 	const Vec2 b1 = Add(a2, Mul(ca.n, Gap)), b2 = Add(a1, Mul(ca.n, Gap));
-	// the opening p1-p2 on a connector of one or several pieces in a row: each
-	// piece it covers is cut to it; first and last give the corners of the joint
-	auto cut = [&](const Placed& R, const Connector& k, Vec2 p1, Vec2 p2, int& v1, int& v2) {
-		std::vector<int> opened;
-		const Vec2 d = Mul(Sub(k.b, k.a), 1.0 / k.len);
-		const double s0 = Dot(Sub(p1, k.a), d), s1 = Dot(Sub(p2, k.a), d);
-		v1 = v2 = -1;
-		for (int piece : k.lines.empty() ? std::vector<int>{k.line} : k.lines)
-		{
-			const int line = int(R.inst.line) + piece;
-			const Block& L = out.lines[size_t(line)];
-			const Vec2 A0{out.vertices[size_t(L.Int("v1"))].Num("x"), out.vertices[size_t(L.Int("v1"))].Num("y")};
-			const Vec2 B0{out.vertices[size_t(L.Int("v2"))].Num("x"), out.vertices[size_t(L.Int("v2"))].Num("y")};
-			const double t0 = std::max(s0, Dot(Sub(A0, k.a), d)), t1 = std::min(s1, Dot(Sub(B0, k.a), d));
-			if (t1 - t0 < 0.5) continue;
-			int u1, u2;
-			const size_t before = out.lines.size();
-			SplitLine(line, Add(k.a, Mul(d, t0)), Add(k.a, Mul(d, t1)), u1, u2);
-			for (size_t x = before; x < out.lines.size(); ++x) sealLines.push_back(int(x)); // the rest of the piece stays a wall
-			if (v1 < 0) v1 = u1;
-			v2 = u2;
-			opened.push_back(line);
-		}
-		return opened;
-	};
+	auto cut = [&](const Placed& R, const Connector& k, Vec2 p1, Vec2 p2, int& v1, int& v2) { return OpenConnector(R, k, p1, p2, v1, v2); };
 	int va1, va2, vb1, vb2;
 	const std::vector<int> openA = cut(A, ca, a1, a2, va1, va2);
 	const std::vector<int> openB = cut(B, cb, b1, b2, vb1, vb2);
@@ -799,8 +1060,11 @@ void Builder::BuildGeometry()
 		}
 	}
 	for (const auto& j : joints) BuildJoint(j);
+	for (const auto& link : portals) BuildPortal(link);
 	// the walls connectors leave (unused, or the rest beside a joint) take the texture of the wall next to them:
-	// a cut edge of Prefab Forge carries a stand-in texture
+	// a cut edge of Prefab Forge carries a stand-in texture. Since 2026-12-05 an unused connector with a middle
+	// texture of its own keeps it (the author chooses what is seen where the map does not go on); only one without
+	// it (or a cut edge) takes the texture of its neighbour
 	for (const auto& R : rooms)
 	{
 		if (R.p->source == "uzbloom") continue;
@@ -808,12 +1072,43 @@ void Builder::BuildGeometry()
 			for (int piece : k.lines.empty() ? std::vector<int>{k.line} : k.lines)
 			{
 				const size_t l = R.inst.line + size_t(piece);
-				if (l < out.lines.size() && out.lines[l].Int("sideback", -1) < 0) sealLines.push_back(int(l));
+				if (l >= out.lines.size() || out.lines[l].Int("sideback", -1) >= 0) continue;
+				const long f = out.lines[l].Int("sidefront", -1);
+				const std::string mid = f >= 0 && size_t(f) < out.sides.size() ? out.sides[size_t(f)].Str("texturemiddle", "-") : "-";
+				if (!(mid.empty() || mid == "-") && !out.lines[l].Flag("user_cut")) continue;
+				sealLines.push_back(int(l));
 			}
 	}
 	// and so do the cut edges Prefab Forge marks (user_cut: a wall where the source map was open)
 	for (size_t l = 0; l < out.lines.size(); ++l)
 		if (out.lines[l].Flag("user_cut") && out.lines[l].Int("sideback", -1) < 0) sealLines.push_back(int(l));
+	// A one-sided wall with no texture of its own (a cut edge, a connector left over, or a wall the author left
+	// bare) in a sector whose ceiling or floor is sky shows the sky, as it did where the source map went on: it
+	// gets Line_Horizon (9), which draws the floor and the ceiling of the sector out to the horizon (all sky when
+	// both are sky) instead of a wall. Only walls without a special of their own; the others keep a texture.
+	{
+		const std::set<int> sealed(sealLines.begin(), sealLines.end());
+		auto isSky = [](const std::string& t) { return Upper(t) == "F_SKY1"; };
+		std::vector<int> keep;
+		for (size_t l = 0; l < out.lines.size(); ++l)
+		{
+			Block& L = out.lines[l];
+			const long f = L.Int("sidefront", -1);
+			if (L.Int("sideback", -1) >= 0 || f < 0 || size_t(f) >= out.sides.size() || L.Int("special", 0) != 0) continue;
+			const std::string mid = out.sides[size_t(f)].Str("texturemiddle", "-");
+			if (!sealed.count(int(l)) && !(mid.empty() || mid == "-")) continue;
+			const long s = out.sides[size_t(f)].Int("sector", -1);
+			if (s < 0 || size_t(s) >= out.sectors.size()) continue;
+			const Block& S = out.sectors[size_t(s)];
+			if (!isSky(S.Str("textureceiling")) && !isSky(S.Str("texturefloor"))) continue;
+			L.SetInt("special", 9);
+			out.sides[size_t(f)].Erase("texturemiddle");
+			++stats.horizons;
+		}
+		for (int l : sealLines)
+			if (out.lines[size_t(l)].Int("special", 0) != 9) keep.push_back(l);
+		sealLines.swap(keep);
+	}
 	MatchWalls(out, sealLines);
 	for (auto& l : out.lines) l.Erase("user_cut");
 }
@@ -1005,6 +1300,8 @@ void Builder::PlaceDecor(const MapGeom& g, const ProgressResult& open)
 		const auto& k = rooms[size_t(j.a)].conns[size_t(j.ca)];
 		openings.push_back(Mul(Add(k.a, k.b), 0.5));
 	}
+	for (const auto& L : portals)
+		for (const Connector* k : {&rooms[size_t(L.a)].conns[size_t(L.ca)], &rooms[size_t(L.b)].conns[size_t(L.cb)]}) openings.push_back(Mul(Add(k->a, k->b), 0.5));
 	for (size_t r = 0; r < rooms.size(); ++r)
 	{
 		const Placed& R = rooms[r];
@@ -1367,6 +1664,23 @@ bool Builder::Verify(std::string& failure)
 		failure = "progression: a key is not reachable";
 		return false;
 	}
+	// no trap (recipe 9, asked by the user): a closed group of connectors the player gets into (a pit to drop into)
+	// must lead to the exit; the attempt fails otherwise and another map is made
+	for (const auto& R : rooms)
+		for (size_t c = 0; c < R.conns.size(); ++c)
+		{
+			if (R.used[c] != 4) continue;
+			const int s = int(R.inst.sector) + R.conns[c].sector;
+			if (getenv("UZB_PREFAB_DEBUG"))
+				fprintf(stderr, "verify: closed group %d of %s (entry %d), sector %d (floor %.0f) reached %d\n", R.conns[c].group, R.p->id.c_str(), R.entry, s,
+					R.conns[c].floor, s >= 0 && size_t(s) < r.reached.size() ? int(r.reached[size_t(s)]) : -1);
+			if (s < 0 || size_t(s) >= r.reached.size() || !r.reached[size_t(s)]) continue;
+			if (!ExploreFrom(g, s, keyLocks, true).exit)
+			{
+				failure = "progression: the player drops into a closed part of " + R.p->id + " and does not get out";
+				return false;
+			}
+		}
 	int reached = 0;
 	for (size_t i = 0; i < roomSectors.size(); ++i)
 		for (int s : roomSectors[i])
@@ -1424,10 +1738,28 @@ bool Builder::Run(std::string& failure)
 		std::vector<const Prefab*> open2;
 		for (auto* p : list)
 			if (p->AxisConnectors() >= 2) open2.push_back(p);
-		const Prefab* p = Pick(open2.empty() ? list : open2);
-		Xform xf;
-		xf.rot = p->noRotate ? 0 : rng.Below(4);
-		Place(p, xf, zone.empty() ? p->zone : zone, -1, -1, -1);
+		// its groups of connectors joined to its own piece (recipe 10); another room or turn when they are not, and
+		// in the end only rooms with one group
+		for (int t = 0;; ++t)
+		{
+			if (t == 32)
+			{
+				for (auto* v : {&open2, &list})
+					v->erase(std::remove_if(v->begin(), v->end(), [](const Prefab* q) { return q->groups > 1; }), v->end());
+				if (list.empty())
+				{
+					failure = "no room for the start whose groups of connectors can be joined";
+					return false;
+				}
+			}
+			const Prefab* p = Pick(open2.empty() ? list : open2);
+			Xform xf;
+			xf.rot = p->noRotate ? 0 : rng.Below(4);
+			Place(p, xf, zone.empty() ? p->zone : zone, -1, -1, -1);
+			if (LinkGroups(0)) break;
+			Unplace();
+			++groupWhy;
+		}
 	}
 	int target = opt.roomsMin > 0 ? opt.roomsMin + rng.Below(std::max(1, opt.roomsMax - opt.roomsMin + 1)) : 4 + opt.level + rng.Below(4);
 	// without repeating, the map has at most as many rooms as there are different rooms (and the exit room)
@@ -1492,18 +1824,20 @@ bool Builder::Run(std::string& failure)
 		}
 	}
 	if (getenv("UZB_PREFAB_DEBUG"))
-		fprintf(stderr, "growth: %d rooms of %d; refusals direction %ld length %ld headroom %ld overlap %ld gap %ld\n", roomCount, target, why[0], why[1], why[2],
-			why[3], why[4]);
+		fprintf(stderr, "growth: %d rooms of %d; refusals direction %ld length %ld headroom %ld overlap %ld gap %ld groups %ld\n", roomCount, target, why[0], why[1],
+			why[2], why[3], why[4], groupWhy);
 	// the exit, as far as possible from the start; when every free connector
 	// is blocked, the last rooms are taken away until the exit fits
 	{
 		bool placed = false;
 		for (int backtrack = 0; !placed; ++backtrack)
 		{
+			// free connectors, and those where nothing fitted (the exit closet may); not the joined, the portals and
+			// the cut-off groups
 			std::vector<std::pair<int, int>> open;
 			for (size_t r = 0; r < rooms.size(); ++r)
 				for (size_t c = 0; c < rooms[r].conns.size(); ++c)
-					if (rooms[r].used[c] != 1) open.push_back({int(r), int(c)});
+					if (rooms[r].used[c] == 0 || rooms[r].used[c] == 2) open.push_back({int(r), int(c)});
 			std::stable_sort(open.begin(), open.end(), [&](const auto& a, const auto& b) { return rooms[size_t(a.first)].depth > rooms[size_t(b.first)].depth; });
 			for (size_t i = 0; i < open.size() && !placed; ++i)
 			{
@@ -1526,6 +1860,18 @@ bool Builder::Run(std::string& failure)
 		}
 		rooms.back().exitRoom = true;
 	}
+	// since recipe 10 every placed piece has its groups joined; a group left cut off would be closed (its connectors
+	// walls, that part of the piece not reached) and counted, and the check of the map rejects it if it is a trap
+	for (const auto& R : rooms)
+	{
+		std::set<int> cut;
+		for (size_t c = 0; c < R.conns.size(); ++c)
+			if (R.used[c] == 4) cut.insert(R.conns[c].group);
+		stats.closedGroups += int(cut.size());
+	}
+	if (getenv("UZB_PREFAB_DEBUG"))
+		fprintf(stderr, "portals: %d, groups closed %d; refusals connector %ld too narrow %ld headroom %ld room behind %ld\n", stats.portals, stats.closedGroups,
+			portalWhy[0], portalWhy[1], portalWhy[2], portalWhy[3]);
 
 	// a map with too few rooms is a poor map: another attempt
 	{
@@ -1624,13 +1970,17 @@ bool Builder::Run(std::string& failure)
 		if (!found)
 		{
 			// in the sector in front of a used connector of the start room
-			size_t ci = 0;
+			// (a joint; else a connector of the group the player starts in)
+			size_t ci = S.used.size();
 			for (size_t c = 0; c < S.used.size(); ++c)
 				if (S.used[c] == 1)
 				{
 					ci = c;
 					break;
 				}
+			for (size_t c = 0; c < S.used.size() && ci == S.used.size(); ++c)
+				if (S.conns[c].group == S.entry) ci = c;
+			if (ci == S.used.size()) ci = 0;
 			const Connector& k = S.conns[ci];
 			const int s = int(S.inst.sector) + k.sector;
 			// the biggest sector of the room that leads to it and back, without
@@ -1888,6 +2238,9 @@ AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
 			if (s.corridors) r << "; " << s.corridors << " generated hallways";
 			if (s.unlocked) r << "; " << s.unlocked << " locks dropped (no place for the key)";
 			if (!s.skybox.empty()) r << "; skybox " << s.skybox;
+			if (s.horizons) r << "; " << s.horizons << " sky walls";
+			if (s.portals) r << "; " << s.portals << " portals (" << s.ownPortals << " in the same piece, " << s.heightPortals << " between heights)";
+			if (s.closedGroups) r << "; " << s.closedGroups << " connector groups closed";
 			if (!s.events.empty())
 			{
 				r << "; events";

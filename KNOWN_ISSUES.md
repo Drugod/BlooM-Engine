@@ -40,6 +40,47 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
   - **Ayuda:** la pista de argumentos solo da cuántos admite cada especial o función interna. Sus nombres solo salen si la función está definida en el propio texto.
   - **Mapa de origen exportado:** se escribe siempre en UDMF; un mapa de formato Doom o Hexen sale convertido.
   - **Sin prueba manual:** el responsable no lo ha probado y el motor no ha cargado ningún mapa exportado con «Exportar mapa».
+- Prefab Forge 1.0, texturas en el mapa 2D (2026-12-04):
+  - **Solo suelos y techos:** como en Ultimate Doom Builder, el mapa 2D no muestra texturas de pared.
+  - **Luz simplificada:** el oscurecimiento por la luz es propio (factor 0,35 + 0,65 · luz / 255, el mismo que el color de reserva de la vista 3D); no imita la curva de luz del juego.
+  - **Sin teclas:** la vista se cambia con la lista; Ultimate Doom Builder tampoco les da tecla por defecto.
+  - **Sin prueba manual:** el responsable no lo ha probado.
+- Prefab Forge 1.0, rejilla como TrenchBroom (2026-12-04):
+  - **Aspecto aproximado:** se imita el aspecto de la rejilla 2D de TrenchBroom (líneas más marcadas cada 64 unidades, eje X rojo, eje Y verde, menos líneas al alejarse) sin haber consultado su código; colores e intensidades son propios.
+  - **Teclas solo en el mapa 2D:** en la vista 3D, `1`–`4` y `0` conservan su uso y la rejilla no se dibuja sobre las superficies, a diferencia de TrenchBroom.
+  - **Pegado con la rejilla oculta:** `0` solo la oculta; los puntos se siguen pegando a ella, como en TrenchBroom. No hay tecla para desactivar el pegado de forma permanente (`Mayús` lo quita mientras se arrastra o se dibuja).
+  - **Sin prueba manual:** el responsable no lo ha probado.
+- Prefab Forge 1.0, copiar y pegar propiedades y «Crear sector» (2026-12-04):
+  - **Diferencias con Ultimate Doom Builder:** `Mayús+C`/`Mayús+V` en suelos y techos copian y pegan el desplazamiento y el giro (UDB no hace nada en ellos). El indicador de dos caras y las marcas `user_conn`/`user_cut` de las líneas no se copian (UDB copia todos los indicadores y campos propios). La ventana de `Ctrl+Mayús+V` agrupa los campos de otra manera.
+  - **Relleno de paredes** (`Mayús`+botón central): cambia toda parte de pared con esa textura unida por vértices, aunque no se vea (UDB mira solo las partes visibles).
+  - **«Crear sector»:** las áreas se calculan con las líneas tal como están; líneas que se cruzan sin vértice común dan áreas equivocadas. El exterior del dibujo no es un área.
+  - **Sin prueba manual:** el responsable no lo ha probado. El botón central en la vista 3D necesita el ratón capturado; la prueba automática llama a la función que usa, y no pulsa el botón de verdad.
+- Prefab Forge 1.0, cielo y «Guardar en el PK3» (2026-12-04):
+  - **Cielo en la vista 3D:** es una aproximación. La textura (`RSKY1` o `SKY1` de los recursos) da cuatro vueltas y el horizonte se coloca fijo; no lee el cielo del `MAPINFO` ni del `PROCINFO`. Las superficies de cielo no se tiñen al elegirlas.
+  - **Paredes con `Line_Horizon` en la vista 3D:** con techo y suelo de cielo se ven como cielo. Con uno solo, la otra mitad se pinta con un color sacado del nombre de la textura, no con la textura.
+  - **«Guardar en el PK3»:** sustituye un solo WAD de piezas. No admite PK3 con ZIP64 (más de 4 GB o de 65535 entradas). La copia del original se hace la primera vez en cada apertura del PK3. En navegadores sin acceso a carpetas descarga el PK3 entero (370 MB en el caso de `bloom.pk3`).
+  - **Sin prueba manual:** el responsable no lo ha probado. No se ha probado el selector de carpetas real de Chrome; la prueba usa el sistema de archivos privado del navegador en su lugar.
+- Prefab Forge 1.0, alturas con la rueda y menú del navegador (2026-12-04):
+  - **Rueda:** cada movimiento de la rueda es un paso de 8 (o de 1), sea cual sea su tamaño; un panel táctil, que manda muchos movimientos pequeños, sube o baja muy deprisa. Las cosas no se suben ni se bajan con la rueda (UDB sí lo hace).
+  - **Menú del navegador:** solo sale en los campos de texto; en el resto de la página no hay forma de abrirlo con el botón derecho.
+  - **Sin prueba manual:** el responsable no lo ha probado; la prueba manda los movimientos de la rueda por el protocolo de depuración de Chrome.
+- Grupos de conectores y portales (2026-12-04, receta 7 del ensamblador):
+  - **Condiciones:** solo hay portal entre conectores abiertos de una sola línea. Los conectores de puerta y los de varios trozos nunca son portal. Desde la receta 9 (2026-12-05) se admiten otro ancho (el menor, 48 como mínimo) y otro suelo.
+  - **Siempre dentro de la pieza** (receta 10, 2026-12-05): los grupos de una pieza solo se unen entre sí. Una pieza cuyos grupos no se pueden unir (por ejemplo, un grupo con solo conectores de puerta, o sin un conector libre en el grupo por el que se entra) no se coloca nunca, y el ensamblador no avisa de ello. El validador no lo comprueba todavía.
+  - **Portales entre alturas** (receta 9): son de teletransporte alineados a los suelos (`Line_SetPortal` tipo 1, ancla 1), no interactivos. El paso se ve sin corte. El responsable probó en el juego (2026-12-05) monstruos, disparos y sonido a través de ellos y funcionan bien; no hay prueba automática.
+  - **Rechazos:** con las piezas del responsable, el 0,4 % de los intentos se rechaza por trampa y se repite; el tiempo máximo de un mapa subió a 1,1 s en una de 896 semillas.
+  - **Llaves:** un portal puede llevar a una zona que estaba detrás de una puerta con llave, saltándose esa puerta. El mapa sigue siendo completable (la comprobación final lo demuestra), pero la llave puede perder su papel.
+  - **Sin probar:** monstruos, proyectiles y sonido a través de los portales, y el mapa automático, que muestra por separado las dos zonas unidas por un portal. El sector de detrás tiene 48 unidades de fondo; no se ha probado si un monstruo grande que llega al borde se queda atascado.
+  - **Receta 7:** la misma semilla da otro mapa que con la receta 6, como en cada cambio de receta.
+  - **Sin prueba manual:** el responsable no lo ha probado. Los cruces se han hecho con `warp` y avanzando, no jugando.
+- Carpetas de referencia de Obsidian borradas (2026-12-05, a petición del responsable): sin `build-phase127-reference`, `build-phase128-reference` y `build-phase129-reference`, la paridad con el Obsidian original no se puede volver a comprobar sin clonar otra vez la etiqueta `Obsidian-v20-20250522` y bajar el portable. Los guiones y `obsidian_v20_tests` siguen apuntando a esas rutas.
+- Prefab Forge 1.0, propiedades en el panel y papeles automáticos (2026-12-05):
+  - **Papel automático:** solo lo pone Prefab Forge, y nunca lo quita. Si se borra la línea de salida o el inicio de jugador, el papel se queda y hay que cambiarlo en la ficha. Al cargar una colección se cambian las piezas que lo necesitan y el proyecto queda sin guardar.
+  - **`BlockedExit`:** usa un cuadrado de 32 × 32 y las líneas que bloquean; no tiene en cuenta cosas sólidas, alturas ni 3D floors, que también pueden impedir el paso. Las piezas que antes eran válidas con una salida así quedan fuera del catálogo hasta arreglarlas (MAP12 del responsable).
+  - **Receta 8:** la misma semilla da otro mapa que con la receta 7.
+  - **Alineado automático (`Ctrl+A`):** con alturas planas (no sigue las rampas) y sin los lados de los 3D floors; en una parte media de dos caras sin `wrapmidtex` no ajusta el vertical al alto de la textura (UDB busca la posición más cercana). Las teclas no son las de UDB (`A`), que aquí mueve la cámara.
+  - **Panel:** la ventana del pegado selectivo de propiedades sigue siendo una ventana. Con el panel abierto, cambiar la selección cambia lo que muestra; un cambio a medio escribir se aplica al salir del campo.
+  - **Sin prueba manual:** el responsable no lo ha probado.
 - Las métricas de calidad son indicadores automáticos con su evidencia; no sustituyen la evaluación visual y jugable del responsable. No se han hecho partidas completas sin trucos por un jugador humano en esta fase: la herramienta comprueba la progresión con el modelo y la carga en el motor, y las partidas completas quedan para la evaluación del responsable.
 - Los bucles con escalones usan el `edge_steps` de `render.lua`, que v20 nunca ejecuta; su aspecto (peldaños estrechos de hasta 64 unidades de fondo, sin marco) está pendiente de evaluación visual.
 - `-procprofile` cambia el digest: una partida guardada con un perfil no se carga con el otro.

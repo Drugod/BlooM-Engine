@@ -8,7 +8,7 @@ if not exist "wads\Doom2.wad" (
   pause
   exit /b 1
 )
-set "BLOOM_RUNTIME=build-runtime-phase1.3-uzbloom"
+set "BLOOM_RUNTIME=build-runtime-phase1.5"
 if not exist "%BLOOM_RUNTIME%\uzbloom.exe" (
   echo Falta el runtime %BLOOM_RUNTIME%.
   pause

@@ -227,6 +227,10 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		if (info.effect == Effect::Exit) p.hasExit = true;
 	};
 	for (size_t i = 0; i < p.doc.lines.size(); ++i) checkSpecial(p.doc.lines[i], "line " + std::to_string(i));
+	// a player start the author left (since 2026-12-05) is where the player begins, as a start spot, when the piece
+	// has no start spot of its own: the first one of player 1, else the first of any player; it is removed all the same
+	const bool ownStart = std::any_of(p.spots.begin(), p.spots.end(), [](const Spot& s) { return s.kind == "start"; });
+	int startThing = -1;
 	for (size_t i = 0; i < p.doc.things.size(); ++i)
 	{
 		const auto& t = p.doc.things[i];
@@ -235,12 +239,82 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		if ((type >= 9300 && type <= 9303) || (type >= 9070 && type <= 9075))
 			c.Add("UnsupportedThing", true, "thing " + std::to_string(i) + ": type " + std::to_string(type) + " (polyobject or camera path)");
 		const int cls = env.classify ? env.classify(type) : Decoration;
-		if (cls & PlayerStart) c.Add("RemovedThing", false, "thing " + std::to_string(i) + ": player start removed (use a start spot)");
+		if (cls & PlayerStart)
+		{
+			if (!ownStart && (startThing < 0 || (type == 1 && p.doc.things[size_t(startThing)].Int("type") != 1))) startThing = int(i);
+			c.Add("RemovedThing", false, "thing " + std::to_string(i) + ": player start removed" + std::string(ownStart ? " (the start spot is used)" : " (its place is the start)"));
+		}
 		else if (cls & Key) c.Add("RemovedThing", false, "thing " + std::to_string(i) + ": key removed (the assembler places keys)");
+	}
+	if (startThing >= 0)
+	{
+		const auto& t = p.doc.things[size_t(startThing)];
+		Spot s;
+		s.p = {t.Num("x"), t.Num("y")};
+		s.angle = t.Int("angle");
+		s.kind = "start";
+		p.spots.push_back(s);
+	}
+	// An exit the player only triggers by walking over it (since 2026-12-05): the centre of the player (a square of
+	// 32 x 32) has to get onto the line somewhere, so a wall closer than 16 units all along it (a line squeezed between
+	// a ledge and a pillar) makes it an exit that never fires. Walls here: one-sided lines and lines that block players.
+	for (size_t i = 0; i < p.doc.lines.size(); ++i)
+	{
+		const Block& L = p.doc.lines[i];
+		const int special = L.Int("special");
+		if (!special || FindSpecial(special).effect != Effect::Exit) continue;
+		if (!L.Flag("playercross") || L.Flag("playeruse") || L.Flag("playerpush") || L.Flag("impact")) continue;
+		auto at = [&](long v) { return Vec2{p.doc.vertices[size_t(v)].Num("x"), p.doc.vertices[size_t(v)].Num("y")}; };
+		const long v1 = L.Int("v1", -1), v2 = L.Int("v2", -1);
+		if (v1 < 0 || v2 < 0 || size_t(v1) >= p.doc.vertices.size() || size_t(v2) >= p.doc.vertices.size()) continue;
+		const Vec2 a = at(v1), b = at(v2);
+		const double len = std::hypot(b.x - a.x, b.y - a.y);
+		// a segment through the open square around q (half side r)
+		auto hits = [](Vec2 q, double r, Vec2 s0, Vec2 s1) {
+			double t0 = 0, t1 = 1;
+			const double dx = s1.x - s0.x, dy = s1.y - s0.y;
+			const double P[4] = {-dx, dx, -dy, dy}, Q[4] = {s0.x - (q.x - r), (q.x + r) - s0.x, s0.y - (q.y - r), (q.y + r) - s0.y};
+			for (int k = 0; k < 4; ++k)
+			{
+				if (std::fabs(P[k]) < 1e-12)
+				{
+					if (Q[k] <= 0) return false;
+					continue;
+				}
+				const double t = Q[k] / P[k];
+				if (P[k] < 0) t0 = std::max(t0, t);
+				else t1 = std::min(t1, t);
+				if (t0 >= t1) return false;
+			}
+			return true;
+		};
+		bool free = false;
+		const int steps = std::max(1, int(std::ceil(len)));
+		for (int k = 0; k <= steps && !free; ++k)
+		{
+			const double u = double(k) / steps;
+			const Vec2 q{a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u};
+			bool blocked = false;
+			for (size_t j = 0; j < p.doc.lines.size() && !blocked; ++j)
+			{
+				if (j == i) continue;
+				const Block& W = p.doc.lines[j];
+				const bool wall = W.Int("sideback", -1) < 0 || W.Flag("blocking") || W.Flag("blockplayers") || W.Flag("blockeverything");
+				if (!wall) continue;
+				const long w1 = W.Int("v1", -1), w2 = W.Int("v2", -1);
+				if (w1 < 0 || w2 < 0 || size_t(w1) >= p.doc.vertices.size() || size_t(w2) >= p.doc.vertices.size()) continue;
+				blocked = hits(q, 16 - 0.01, at(w1), at(w2));
+			}
+			free = !blocked;
+		}
+		if (!free)
+			c.Add("BlockedExit", true, "line " + std::to_string(i) + ": an exit the player walks over, but a wall closer than 16 units all along it keeps the player off it (make it a use line, or move it)");
 	}
 
 	// connectors: the marked walls; marked walls one after another in a straight
-	// row (a wall cut in pieces by the sectors behind it) are one connector
+	// row (a wall cut in pieces by the sectors behind it, a step) are one connector,
+	// when their floors are at most 24 apart, a step the player climbs (since
+	// 2026-12-05: a ledge and the pit below it on one wall are two connectors)
 	std::vector<int> marked;
 	std::set<int> doors;
 	for (size_t i = 0; i < p.doc.lines.size(); ++i)
@@ -284,6 +358,7 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			{
 				const Vec2 w = unit(j);
 				if (j == i || hasPrev.count(j) || std::fabs(u.x * w.y - u.y * w.x) > 1e-3 || u.x * w.x + u.y * w.y <= 0) continue;
+				if (std::fabs(g.lines[size_t(i)].floorF - g.lines[size_t(j)].floorF) > 24) continue;
 				next[i] = j;
 				hasPrev.insert(j);
 				break;
@@ -462,66 +537,121 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 	for (const auto& [a, b] : g.Crossings(4))
 		c.Add("BadGeometry", true, "lines " + std::to_string(a) + " and " + std::to_string(b) + " cross");
 
-	// every connector reachable from every other one (the player may enter
-	// by any of them), and every spot and exit from the first one
+	// Connector groups (2026-12-04; before, every connector had to reach every other one): connectors that reach one
+	// another both ways are one group. The player gets in by a connector and can use the connectors of its group; the
+	// assembler joins the other groups to the map by a portal or closes them (a warning, ConnectorGroups). Every spot
+	// and the exit must be reachable from some connector.
 	if ((p.IsRoom() || p.IsLink()) && !p.conns.empty())
 	{
-		// the sector in front of each connector
-		for (size_t from = 1; from < p.conns.size(); ++from)
+		const size_t n = p.conns.size();
+		std::vector<ProgressResult> from;
+		for (const auto& k : p.conns) from.push_back(ExploreFrom(g, k.sector, {}));
+		auto reaches = [&](size_t a, size_t b) { return from[a].startSector >= 0 && from[a].reached[size_t(p.conns[b].sector)]; };
+		std::vector<int> group(n, -1);
+		int groups = 0;
+		for (size_t i = 0; i < n; ++i)
 		{
-			const auto r = ExploreFrom(g, p.conns[from].sector, {});
-			for (size_t k = 0; k < p.conns.size() && r.startSector >= 0; ++k)
-				if (!r.reached[size_t(p.conns[k].sector)])
-				{
-					c.Add("Unreachable", true, "connector line " + std::to_string(p.conns[k].line) + " is not reachable from connector line " + std::to_string(p.conns[from].line));
-					break;
-				}
+			if (group[i] >= 0) continue;
+			group[i] = groups;
+			for (size_t j = i + 1; j < n; ++j)
+				if (group[j] < 0 && reaches(i, j) && reaches(j, i)) group[j] = groups;
+			++groups;
 		}
-		const auto r = ExploreFrom(g, p.conns[0].sector, {});
-		if (r.startSector < 0) c.Add("Unreachable", true, "no sector in front of the first connector");
-		else
+		p.groups = groups;
+		for (size_t k = 0; k < n; ++k)
 		{
-			for (size_t k = 0; k < p.conns.size(); ++k)
-				if (!r.reached[size_t(p.conns[k].sector)])
-					c.Add("Unreachable", true, "connector line " + std::to_string(p.conns[k].line) + " is not reachable from connector line " + std::to_string(p.conns[0].line));
-			for (size_t k = 0; k < p.spots.size(); ++k)
+			p.conns[k].group = group[k];
+			p.conns[k].exit = from[k].exit;
+		}
+		if (groups > 1)
+		{
+			std::string list;
+			for (int x = 0; x < groups; ++x)
 			{
-				const int s = g.SectorAt(p.spots[k].p.x, p.spots[k].p.y);
-				if (s < 0 || !r.reached[size_t(s)]) c.Add("Unreachable", true, p.spots[k].kind + " spot " + std::to_string(k) + " is not reachable");
+				list += x ? " | " : "";
+				bool first = true;
+				for (size_t k = 0; k < n; ++k)
+					if (group[k] == x) list += (first ? "" : ", ") + std::to_string(p.conns[k].line), first = false;
 			}
-			if (p.hasExit && !r.exit) c.Add("Unreachable", true, "the exit is not reachable");
-			// a room most of which the player never enters is a poor room
-			double total = 0, reached = 0;
+			c.Add("ConnectorGroups", false, std::to_string(groups) + " groups of connectors that do not reach one another (lines " + list +
+				"): the player gets in by one group; the assembler joins the others to the map by a portal or closes them");
+		}
+		// reached from some connector
+		std::vector<char> any(g.sectors.size(), 0);
+		bool exit = false;
+		for (const auto& r : from)
+		{
+			if (r.startSector < 0) continue;
+			for (size_t s = 0; s < any.size(); ++s) any[s] |= r.reached[s];
+			exit = exit || r.exit;
+		}
+		for (size_t k = 0; k < n; ++k)
+			if (from[k].startSector < 0) c.Add("Unreachable", true, "no sector in front of connector line " + std::to_string(p.conns[k].line));
+		for (size_t k = 0; k < p.spots.size(); ++k)
+		{
+			const int s = g.SectorAt(p.spots[k].p.x, p.spots[k].p.y);
+			if (s < 0 || !any[size_t(s)]) c.Add("Unreachable", true, p.spots[k].kind + " spot " + std::to_string(k) + " is not reachable");
+		}
+		if (p.hasExit && !exit) c.Add("Unreachable", true, "the exit is not reachable");
+		// a room most of which the player never enters is a poor room
+		double total = 0, reached = 0;
+		for (size_t s = 0; s < g.sectors.size(); ++s)
+		{
+			total += g.sectors[s].area;
+			if (any[s]) reached += g.sectors[s].area;
+		}
+		// where the player may start: the biggest reachable sector with room, from which every connector of a group
+		// is reachable (no drop it cannot leave) and which that group reaches; the group with most connectors
+		{
+			std::vector<int> list;
 			for (size_t s = 0; s < g.sectors.size(); ++s)
+				if (any[s] && !g.sectors[s].hazard && g.sectors[s].ceil - g.sectors[s].floor >= 56) list.push_back(int(s));
+			std::stable_sort(list.begin(), list.end(), [&](int a, int b) { return g.sectors[size_t(a)].area > g.sectors[size_t(b)].area; });
+			int tried = 0;
+			for (int s : list)
 			{
-				total += g.sectors[s].area;
-				if (r.reached[s]) reached += g.sectors[s].area;
-			}
-			// where the player may start: the biggest reachable sector with room
-			{
-				std::vector<int> list;
-				for (size_t s = 0; s < g.sectors.size(); ++s)
-					if (r.reached[s] && !g.sectors[s].hazard && g.sectors[s].ceil - g.sectors[s].floor >= 56) list.push_back(int(s));
-				std::stable_sort(list.begin(), list.end(), [&](int a, int b) { return g.sectors[size_t(a)].area > g.sectors[size_t(b)].area; });
-				int tried = 0;
-				for (int s : list)
+				Vec2 q;
+				if (!g.InteriorPoint(s, 24, q)) continue;
+				if (++tried > 12) break;
+				const auto back = ExploreFrom(g, s, {});
+				int best = -1, bestSize = 0;
+				for (int x = 0; x < groups; ++x)
 				{
-					Vec2 q;
-					if (!g.InteriorPoint(s, 24, q)) continue;
-					// from there every connector is reachable (no drop it cannot leave)
-					if (++tried > 12) break;
-					const auto back = ExploreFrom(g, s, {});
-					bool all = true;
-					for (const auto& k : p.conns) all = all && back.reached[size_t(k.sector)];
-					if (!all) continue;
-					p.startPoint = q;
-					p.startable = true;
-					break;
+					bool all = true, in = false;
+					int size = 0;
+					for (size_t k = 0; k < n; ++k)
+						if (group[k] == x)
+						{
+							++size;
+							all = all && back.reached[size_t(p.conns[k].sector)];
+							in = in || (from[k].startSector >= 0 && from[k].reached[size_t(s)]);
+						}
+					if (all && in && size > bestSize) best = x, bestSize = size;
 				}
+				if (best < 0) continue;
+				p.startPoint = q;
+				p.startable = true;
+				p.startGroup = best;
+				break;
 			}
-			if (total > 0 && reached < 0.5 * total)
-				c.Add("UnreachableArea", false, "only " + std::to_string(int(100 * reached / total)) + " % of the floor area is reachable from the connectors");
+			// the start spot the author placed (the assembler puts the player there): its group
+			for (const auto& sp : p.spots)
+			{
+				if (sp.kind != "start") continue;
+				const int s = g.SectorAt(sp.p.x, sp.p.y);
+				if (s < 0) break;
+				const auto back = ExploreFrom(g, s, {});
+				for (size_t k = 0; k < n; ++k)
+					if (back.reached[size_t(p.conns[k].sector)] && from[k].startSector >= 0 && from[k].reached[size_t(s)])
+					{
+						p.startGroup = group[k];
+						break;
+					}
+				break;
+			}
 		}
+		if (total > 0 && reached < 0.5 * total)
+			c.Add("UnreachableArea", false, "only " + std::to_string(int(100 * reached / total)) + " % of the floor area is reachable from the connectors");
 	}
 
 	p.valid = std::none_of(p.diags.begin(), p.diags.end(), [](const Diagnostic& d) { return d.error; });

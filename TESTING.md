@@ -1715,4 +1715,267 @@ Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda
   - Con `"doom"` sale el botón, que pone `"zdoom"`, y `Ctrl+Z` lo devuelve.
   - Sin errores de consola.
 - **Regresión:** `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59 y `cdp40` 11 correctas: 198, ninguna fallida.
-- **Límite:** no se ha comprobado en la partida; el `prefabs.wad` de `bloom.pk3` no se ha modificado.
+- **`bloom.pk3` corregido** (script `fixpk3ns.py` en `scratchpad/forge`):
+  - copia en `wads/bloom.pk3.antes-namespace`;
+  - el WAD dentro del PK3 es idéntico al generado;
+  - `uzb_prefab json --jump 48` antes y después: MAP01 de RECHAZADA (`BadNamespace`) a válida, y MAP02–MAP13 iguales.
+- **Límite:** no se ha comprobado en la partida.
+
+### Prefab Forge 1.0: longitud de las líneas (2026-12-04)
+
+- **Comando:** `node cdp42.js chrome.exe q42 prefabforge/index.html wads/bloom.pk3`, sobre la pieza MAP02 de la colección: 11 correctas.
+  - Una línea elegida: el resumen y el panel dicen «longitud 96»; dos: «longitud total 160»; en inglés, «length 96».
+  - El ratón resalta la línea y la etiqueta sale en el mapa (capturas revisadas).
+  - Arrastrando un vértice con el botón derecho salen las longitudes de sus dos líneas, sin el aviso de conector del modo prefab; `Esc` devuelve el vértice y la longitud.
+  - Sin errores de consola.
+- **Regresión**, con perfiles nuevos: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59 y `cdp40` 11 correctas. En total, con `cdp42`, 209 correctas y ninguna fallida.
+  - `cdp40` se pasa ahora sobre `wads/bloom.pk3.antes-namespace` (copiado aparte): con el `bloom.pk3` ya corregido, MAP01 no tiene nada que convertir y su comprobación del aviso falla, como es de esperar.
+- **Límite:** no lo ha probado aún el responsable.
+
+### Cielo en las paredes sin textura y «Guardar en el PK3» (2026-12-04)
+
+- **`prefab_tests.exe`** (Release, `build-phase15-tests`): pasa, con la nueva `TestSkyWalls`.
+  - Catálogo con una sala de techo `F_SKY1` con un borde de corte y una pared sin textura, y otra igual de techo normal; 60 semillas.
+  - 60/60 mapas verificados, 55 con la sala de cielo y 48 con la normal.
+  - `Line_Horizon` solo en paredes de una cara sin textura de sectores de cielo, y el número coincide con el informe. Bajo techo normal, el borde de corte recibe textura.
+- **`uzb_prefab`** con el `prefabs.wad` de `bloom.pk3` y `build-phase15/bloom-procinfo/procinfo.txt`:
+  - `assemble`, semillas 1–8: entre 29 y 70 «sky walls» por mapa, todos verificados;
+  - `mass --seeds 128 --maps 7`: 896/896 verificados, 96,2 % al primer intento, deterministas (896 iguales).
+- **En el juego:** `uzbloom.exe` nuevo, `Doom2.wad` + `bloom.pk3`, `-procgame -seed 1`.
+  - El informe dice «31 sky walls» y el mapa queda verificado.
+  - Con `warp 3300 -500 200` dentro del sector de cielo 685 (suelo y techo `F_SKY1`, rodeado de bordes de corte), la captura muestra solo cielo en la dirección de sus paredes exteriores.
+  - Guion y capturas en el directorio temporal de la sesión (`scratchpad/sky`).
+- **Prefab Forge, cielo:** `node cdp43.js chrome.exe q43 prefabforge/index.html wads/bloom.pk3 DOOM2.WAD`: 11 correctas.
+  - MAP01 de la colección: 27 sectores de cielo y 29 paredes que muestran cielo.
+  - El cielo va en un lote propio (4698 vértices) y no quedan suelos ni techos con la textura `F_SKY1`.
+  - `RSKY1` se carga de `DOOM2.WAD` y el programa del cielo compila; la captura desde la ventana de MAP01 muestra el cielo.
+  - Una pieza sin cielo no tiene lote de cielo. Sin errores de consola.
+- **Prefab Forge, «Guardar en el PK3»:** `node cdp44.js chrome.exe q44 http://127.0.0.1:8799/index.html synth.pk3 wads/bloom.pk3`, con la página servida por `uzb_prefab serve`: 14 correctas.
+  - PK3 de prueba con 4 entradas, todas con descriptor de datos. El selector de carpetas se sustituye por el sistema de archivos privado del navegador.
+  - Primera vez: guarda y copia el original (copia idéntica byte a byte). Segunda vez: guarda sin otra copia. Si el archivo cambió en el disco, no escribe.
+  - Python: `testzip` correcto, mismas entradas en el mismo orden, y las demás con el mismo CRC, tamaños, compresión, fecha e indicadores. El WAD nuevo lleva los cambios de cada guardado.
+  - `bloom.pk3` real (370 MB), sin acceso a carpetas: se descarga completo. Abrir, 1,8 s; preparar y descargar, 11,0 s.
+  - Las 25607 entradas restantes son iguales. `uzb_prefab json --jump 48` da los mismos veredictos a las 13 piezas del `prefabs.wad` escrito que a las del original.
+- **Regresión**, con perfiles nuevos: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11 y `cdp43` 11 correctas. Con `cdp44`, 234 correctas y ninguna fallida.
+- **Límites:**
+  - no se ha probado el selector de carpetas real de Chrome ni sobrescribir el `bloom.pk3` de `wads/`;
+  - la partida se comprobó con una captura, no jugando;
+  - no lo ha probado aún el responsable.
+
+### Prefab Forge: copiar y pegar propiedades y «Crear sector» (2026-12-04)
+
+- **Comando:** `node cdp45.js chrome.exe r_q45 prefabforge/index.html wads/bloom.pk3`, sobre la pieza MAP01 de la colección, con eventos reales de teclado y ratón: 41 correctas.
+- **2D:**
+  - `Ctrl+Mayús+C` y `Ctrl+Alt+V` en sectores (todos los campos iguales), y se deshacen con `Ctrl+Z`;
+  - `Ctrl+Mayús+V` con solo «Textura del suelo» marcada: cambia la textura y no la altura ni la luz, y la elección se recuerda;
+  - líneas: acción, argumento, indicador, comentario y texturas del lado pegados; vértices, lados, sector del lado y `user_conn` intactos;
+  - cosas: tipo y ángulo pegados, posición intacta, y la cosa `32740` no cambia;
+  - vértices: `zfloor` pegado, posición intacta.
+- **3D:**
+  - con la cámara colocada ante dos paredes y sobre dos suelos, `surfPick` da la superficie esperada;
+  - `Ctrl+C`/`Ctrl+V` de textura;
+  - `Mayús+C`/`Mayús+V`: la pared de destino queda en el mismo desplazamiento total, 8 y −4, aunque tenga su propio `offsetx`; en suelos, desplazamiento 16, 8 y giro 45;
+  - propiedades de suelo (sector entero) y de pared (indicador de la línea y luz del lado; el sector del lado no cambia);
+  - el relleno de suelos coincide con un recorrido hecho aparte (23 sectores);
+  - el botón central está enganchado; no se pulsa de verdad, porque sin ventana no se captura el ratón.
+- **«Crear sector»:**
+  - un cuadrado cerrado cuyos lados daban al sector 0 pasa a ser un sector nuevo con 4 lados;
+  - un cuadrado con una isla: el anillo es un sector con 8 lados y el sector viejo desaparece; `Ctrl+Z` y `Ctrl+Y` lo deshacen y rehacen;
+  - el botón derecho abre las propiedades; `Esc` no crea el sector e `Intro` lo deja;
+  - fuera de toda área no se crea nada, y `Esc` sale del modo;
+  - la geometría queda coherente. Sin errores de consola.
+- **Regresión**, con perfiles nuevos: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11 y `cdp43` 11 correctas, y `cdp44` 11 en el navegador (las comprobaciones con Python del PK3 escrito no se repitieron). Con `cdp45`, 272 correctas y ninguna fallida. `cdp37` se repitió tras ampliar el manual: 69 correctas.
+- **Límites:**
+  - el botón central de la vista 3D y el selector de grupos se probaron sin captura real del ratón;
+  - no lo ha probado aún el responsable.
+
+### Prefab Forge: la colección al abrir un PK3 (2026-12-04)
+
+- **Comando:** `node cdp47.js chrome.exe r_r47 prefabforge/index.html wads/bloom.pk3`: 7 correctas.
+  - tras abrir, el panel 2 está abierto, sin pieza activa, y su lista muestra «—»;
+  - elegir MAP13 (la que antes se mostraba sin estar abierta) la abre, y también MAP01;
+  - al volver a un mapa de origen, la lista vuelve a «—»; sin errores de consola.
+- **Comprobación previa** con clics reales: en una pieza, un clic en una pared exterior la marca como conector abierto; en el mapa de origen, el mismo clic elige el sector, como está previsto.
+- **Regresión**, con perfiles nuevos: `cdp33` 29, `cdp34` 24 (con el paso del acordeón ajustado; sin ajustar fallaba ese paso, como se esperaba), `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11 y `cdp45` 41 correctas. Con `cdp47`, 279 correctas y ninguna fallida.
+
+### Prefab Forge: rejilla como TrenchBroom (2026-12-04)
+
+- **Comando:** `node cdp48.js chrome.exe r_g48 prefabforge/index.html wads/bloom.pk3`, sobre la pieza MAP01, con pulsaciones reales: 21 correctas.
+- **Teclas:**
+  - `1` a `9` dan 1, 2, 4 … 256, la lista del visor lo sigue y el tamaño se guarda; `6` del teclado numérico da 32;
+  - `0` oculta la rejilla (lista tachada, aviso, se guarda) y otra vez la muestra; con ella oculta, `5` la muestra y elige 16;
+  - con la rejilla oculta, la etiqueta del mapa dice «rejilla 32 (oculta)», y sigue a las teclas sin mover el ratón;
+  - `Ctrl+3`, escribir `2` en un campo de texto y `1`/`0` en la vista 3D no cambian la rejilla;
+  - tras recargar la página sigue oculta y con 16.
+- **Dibujo:**
+  - con 32: una pasada de líneas cada 32 (sin las de 64) y otra cada 64;
+  - en píxeles: eje X rojo, eje Y verde, la línea de 64 más opaca que la de 32 y nada entre líneas;
+  - oculta: ninguna línea de rejilla y los ejes sí; los puntos se siguen pegando (37 → 32);
+  - de lejos (zoom 5 %), ninguna línea a menos de 4 píxeles.
+- **Regresión**, con perfiles nuevos: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp44` 11 (en el navegador), `cdp45` 41, `cdp47` 7 y `cdp48` 21 correctas.
+- **`cdp43`:**
+  - con el `bloom.pk3` actual, 10 correctas y 1 fallida («cámara en la ventana»), también con la página anterior a este cambio;
+  - con la copia del PK3 anterior al guardado del responsable, 11 correctas.
+
+  La prueba depende de la geometría antigua de MAP01; la regresión usa ahora esa copia. En total, 300 correctas y ninguna fallida.
+- **Límites:** no lo ha probado aún el responsable.
+
+### Prefab Forge: texturas en el mapa 2D (2026-12-04)
+
+- **Comando:** `node cdp49.js chrome.exe r_t49 prefabforge/index.html wads/bloom.pk3 wads/Doom2.wad`, sobre las piezas de `bloom.pk3`: 15 correctas.
+- **Comprobaciones píxel a píxel** (60 puntos al azar dentro de sectores, sin líneas ni cosas cerca):
+  - «Luz»: el gris de cada punto corresponde a la luz de su sector;
+  - «Suelos» y «Techos»: cada punto tiene el texel que da la fórmula de la vista 3D, oscurecido por la luz, con una diferencia de 3 como máximo (48 de 48 puntos);
+  - un sector con giro 37, escala 1,5 × 0,75, desplazamiento 13, −7 y luz del suelo −40: 255 puntos iguales a la fórmula;
+  - una textura que no existe toma el color de reserva de la vista 3D;
+  - «Líneas»: los 60 puntos vuelven a quedar vacíos.
+- **Otras comprobaciones:**
+  - las áreas no se rehacen entre dos dibujos y sí al mover un vértice;
+  - la pieza más grande (MAP06, 1580 sectores) se dibuja en «Suelos» en 14–33 ms;
+  - en inglés las opciones se traducen y, tras recargar, se conserva la vista;
+  - sin errores de consola.
+- **Recursos:** el propio `bloom.pk3` ya da las texturas; `Doom2.wad` se añade además.
+- **Regresión**, con perfiles nuevos: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11 (con la copia del PK3 anterior), `cdp44` 11, `cdp45` 41, `cdp47` 7, `cdp48` 21 y `cdp49` 15: 315 correctas y ninguna fallida.
+- **Límites:** no lo ha probado aún el responsable.
+
+### Grupos de conectores y portales entre ellos (2026-12-04)
+
+- **`prefab_tests.exe`** (Release, `build-phase15-tests`): pasa («prefab tests passed»).
+  - Pruebas antiguas ajustadas al aviso nuevo: la cornisa de 64 es válida con 2 grupos y `ConnectorGroups`; el ascensor da 1 grupo y el foso 2; en `TestJump` «se sube» significa válido y con un solo grupo.
+  - `TestPortalNavigation` (nueva): dos salas unidas por una pareja de portales. El interactivo se cruza en los dos sentidos. No se cruzan el que no tiene sector detrás ni el visual. Se respetan la altura y el teletransporte alineado al suelo.
+  - `TestPortals` (nueva), con una pieza partida en dos grupos (1 y 3 conectores):
+    - 80 semillas: 80/80 mapas verificados, 75 con esa pieza, 160 portales y 29 grupos cerrados;
+    - en todos, cada pareja apunta a la otra, los dos extremos se alcanzan y los sectores de detrás nunca; los números coinciden con el informe y el resultado es determinista;
+    - el grupo con conector de puerta se cierra siempre (40/40, 54 cerrados);
+    - el grupo 64 unidades más alto se cierra siempre (40/40, 0 portales, 106 cerrados).
+  - Ensamblador general: 450/450.
+- **`uzb_prefab mass`** con `build-phase15/bloom-procinfo/procinfo.txt`:
+  - `prefabs.wad` actual de `bloom.pk3`, `--seeds 128 --maps 7`: 896/896 verificados, 94,98 % al primer intento, 896 iguales al repetirlos. 0 portales y 0 grupos cerrados: ninguna pieza tiene dos grupos. Media de 43,5 ms por mapa.
+  - La misma colección con la línea 52 de MAP02 marcada (grupos 30, 31 | 52), `--seeds 64 --maps 7`: 448/448 verificados, 448 iguales, 0 portales y 0,69 grupos cerrados por mapa. Con `UZB_PREFAB_DEBUG` se ve que el motivo es el ancho: el conector 52 no tiene pareja del mismo ancho.
+  - Mod de prueba `portaltest.pk3` (cuatro piezas con texturas de Doom II, una partida en dos grupos), `--seeds 64 --maps 7`: 448/448 verificados, 448 iguales, 2,34 portales y 0,43 grupos cerrados por mapa.
+- **Paridad del validador WebAssembly** con `uzb_prefab json --jump 48` (`parity.js`): 43 piezas iguales y 0 distintas.
+- **En el juego:** `uzbloom.exe` nuevo, `Doom2.wad` + `portaltest.pk3`, `-procgame -seed 1` (2 portales). En el registro no hay avisos de portales del motor.
+  - Con `warp` delante de cada extremo y avanzando, el jugador cruza los cuatro: línea 4 del sector 1 al 2, línea 9 del 2 al 1, línea 16 del 4 al 5 y línea 23 del 5 al 4.
+  - El ángulo gira como corresponde. Las capturas de antes y después de cada cruce no muestran fallos de dibujo.
+  - Guiones y capturas en el directorio temporal de la sesión (`scratchpad/portal`).
+- **Prefab Forge:** `node cdp50.js chrome.exe r_c50 prefabforge/index.html prefabs-groups.wad`: 10 correctas.
+  - MAP02 es válida, con `connGroups` [0,0,1] y el aviso, sin errores.
+  - No hay conectores en rojo ni el botón «Desmarcar conectores aislados». La raya morada coincide con el borde del alcance.
+  - El aviso sale en castellano y en inglés con su explicación. Los discos tienen el color de su grupo, dos colores distintos.
+  - Una pieza de un solo grupo no lleva números. Sin errores de consola.
+- **Regresión de Prefab Forge:** `regress.sh`, con perfiles nuevos y la página reconstruida con el manual nuevo: `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11 (con la copia del PK3 anterior), `cdp44` 11, `cdp45` 41, `cdp47` 7, `cdp48` 21, `cdp49` 15 y `cdp50` 10: 325 correctas y ninguna fallida.
+  - `regress.sh` arranca ahora el validador de `uzb_prefab serve` en el puerto 8799, que necesita `cdp44`, y lo cierra al acabar.
+  - En una pasada anterior con la página sin el manual nuevo, con 15 navegadores a la vez, `cdp45` se quedó en 7 correctas sin ningún fallo y `cdp49` falló en 1 de 48 píxeles de suelo. Repetidas, `cdp49` dio 15 correctas dos veces seguidas y `cdp45` 41 en la pasada final. Se toman como fallos ocasionales por la carga, sin causa confirmada.
+- **Límites:**
+  - con el `bloom.pk3` actual no sale ningún portal (ninguna pieza tiene dos grupos);
+  - los portales solo se han cruzado con el jugador, con `warp` y avanzando; no se han probado monstruos, sonido, proyectiles ni el mapa automático a través de ellos;
+  - no lo ha probado aún el responsable.
+
+### Prefab Forge: alturas con la rueda en la vista 3D y sin menú del navegador (2026-12-04)
+
+- **`node cdp51.js chrome.exe r_w51 prefabforge/index.html bloom.pk3`** (copia fija de 13 piezas): 20 correctas. La rueda se manda con `Input.dispatchMouseEvent` (`mouseWheel`) sobre el centro de la vista 3D.
+  - Sin nada elegido y con un suelo en la cruz, la rueda arriba sube 8 y el estado dice la altura. Dos veces abajo deja el suelo 8 por debajo.
+  - `Mayús`+rueda cambia de 1 en 1, también como rueda lateral, que es como la manda Chrome. El techo no cambia.
+  - Mirando al techo, sube el techo. `Ctrl+Z` deja suelo y techo como al principio.
+  - Con dos suelos elegidos suben esos dos y no el de la cruz. `RePág` sin nada elegido sube el de la cruz.
+  - Con una pared en la cruz no cambia ningún sector y el estado lo dice.
+  - En un suelo inclinado (`floorplane_c` 1), el plano se mueve 8 (`floorplane_d` − 8) y `heightfloor` no cambia.
+  - En el mapa 2D la rueda sigue acercando.
+  - Con la ventana de propiedades abierta, el menú del navegador queda bloqueado sobre la ventana, el mapa y la página, y no en los campos de texto. Se comprueba con eventos `contextmenu`; el menú real de Chrome no se puede ver sin ventana.
+  - Sin errores de consola.
+- **Regresión de Prefab Forge** (`regress.sh`, con una copia fija de `bloom.pk3` de las 22:44 en lugar del `wads/bloom.pk3` que está editando el responsable): `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 69, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11, `cdp45` 41, `cdp47` 7, `cdp48` 21, `cdp49` 15, `cdp50` 10 y `cdp51` 20: 345 correctas y ninguna fallida.
+- **Límites:** no lo ha probado aún el responsable, ni con un ratón ni con un panel táctil reales.
+
+### Prefab Forge: propiedades en el panel, papeles automáticos y `BlockedExit` (2026-12-05)
+
+- **`prefab_tests.exe`** (Release, `build-phase15-tests`, receta 8): pasa («prefab tests passed»).
+  - `TestAuthorChoices` (nueva):
+    - un conector sin usar con `CONNTEX` la conserva, y uno sin textura la toma de la pared vecina;
+    - el inicio del jugador 1 es el punto de inicio (60, 70, ángulo 180), y un punto `start` del autor gana a un inicio de jugador;
+    - una salida `playercross` encajonada es `BlockedExit`, y la misma con `playeruse`, o en el sitio libre (x = 60), es válida;
+    - 60/60 mapas verificados, 8 conectores sin usar con su textura.
+  - Portales con la receta 8: 80/80 verificados, 145 portales y 35 grupos cerrados (con la receta 7 eran 160 y 29). Con puertas, 40/40; 64 más alto, 40/40 y 0 portales.
+- **`uzb_prefab check --jump 48`** sobre el `prefabs.wad` de `wads/bloom.pk3` (01:01, 11 piezas): 10 válidas; el único error es `MAP12 [BlockedExit] line 36`. Con la copia fija de 13 piezas, 12 válidas y el mismo error.
+- **`uzb_prefab mass --procinfo build-phase15/bloom-procinfo/procinfo.txt --seeds 128 --maps 7`**:
+  - con las 11 piezas del responsable: 896/896 verificados, 99,2 % al primer intento, 896 iguales al repetirlos;
+  - con la copia fija de 13 piezas: 896/896, 96,0 % al primer intento, 896 iguales.
+  - Informes en el directorio temporal de la sesión (`scratchpad/chk1205`).
+- **`node cdp52.js chrome.exe r_x52 prefabforge/index.html synth52.wad`** (WAD de prueba de `mk52.py`): 44 correctas.
+  - Probado: `Ctrl+D` en 3D, flechas sobre la cruz y sobre un 3D floor, botón derecho y vértices solo sobre líneas.
+  - Probado: el apartado de propiedades aparece y desaparece según el modo y la selección, y los cambios se aplican y se deshacen.
+  - Probado: el papel automático (salida e inicio), el error `BlockedExit` en castellano con su botón, y que el botón añade `playeruse` y deja la pieza válida.
+  - Sin errores de consola.
+- **Regresión de Prefab Forge** (`regress.sh`, copia fija de `bloom.pk3`): `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 68, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11, `cdp45` 40, `cdp47` 7, `cdp48` 21, `cdp49` 15, `cdp50` 10, `cdp51` 20 y `cdp52` 44: 387 correctas y ninguna fallida.
+- **Límites:** no se ha probado en el juego la salida de MAP12 arreglada ni el inicio sobre el inicio de jugador; no lo ha probado aún el responsable.
+
+### Comprobación tras la limpieza (2026-12-05)
+
+- **`regress.sh`** con los archivos de prueba que quedan: 386 correctas y 1 fallida (`cdp51`, «el estado dice la altura», con 17 navegadores a la vez); `cdp51` solo, 20 correctas. Se toma como fallo ocasional por la carga, como los anteriores de `cdp45` y `cdp49`.
+- **`uzbloom.exe` de `build-runtime-phase1.5`** con la orden de `Jugar-Procedural.bat` (`-procedural -seed 12345 -procdirector`) y `-norun`: termina con 1337, el código previsto.
+- **Límite:** las comprobaciones de paridad con Obsidian v20 que usaban `build-phase127-reference`, `build-phase128-reference` y `build-phase129-reference` ya no se pueden repetir sin regenerar esas carpetas (véase [DEVLOG.md](DEVLOG.md)).
+
+### Prefab Forge: altura libre del sector (2026-12-05)
+
+- **`node cdp53.js chrome.exe r_x53 prefabforge/index.html synth52.wad`**: 15 correctas.
+  - Sector de suelo 0 y techo 256: «Altura libre» 256, en el mismo grupo que las dos alturas.
+  - Suelo 64 escrito: se ve 192 antes de aplicar. Con 100 en la altura libre, el techo muestra 164 y con `Intro` queda en 164 sin tocar el suelo; `Ctrl+Z` lo devuelve a 256.
+  - Dos sectores de distinta altura: «varios». Con 40, cada techo queda 40 sobre su suelo, y `Ctrl+Z` deshace los dos.
+  - En inglés, «Height». Sin errores de consola.
+- **Regresión de Prefab Forge** (`regress.sh`, ahora con `cdp53`): con 18 navegadores a la vez, `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 68, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11, `cdp45` 40, `cdp47` 7, `cdp48` 21, `cdp49` 15, `cdp50` 10 y `cdp51` 20 correctas. En esa pasada `cdp52` falló en «Ctrl+Z lo deshace» y se quedó colgado, y la primera versión de `cdp53` escribía antes de que el panel se redibujara. `cdp53` espera ahora a que el cambio se aplique. Repetidas una tras otra, `cdp52` 44 y `cdp53` 15: 402 correctas y ninguna fallida. Se toma lo de `cdp52` como fallo ocasional por la carga, sin causa confirmada.
+- **Límites:** en un sector inclinado (`floorplane_*`/`ceilingplane_*`) el campo usa las alturas `heightfloor` y `heightceiling`, no los planos. No lo ha probado aún el responsable.
+
+### Prefab Forge: alineado automático de paredes (2026-12-05)
+
+- **`node cdp54.js chrome.exe r_x54 prefabforge/index.html synth52.wad`**: 16 correctas. Usa el contorno de MAP01, seis paredes con `WALL`, que no es una textura cargada, así que no hay ajuste al ancho.
+  - `Ctrl+A` desde la pared 0: desplazamientos horizontales 512, 1024, 1536, 1728 y 1856. En vertical, 5 en las ancladas al techo y 261 en la anclada al suelo (`dontpegbottom`: 256 + 5 − 0).
+  - El estado lo dice y la cámara no se mueve. El pilar, con la misma textura pero sin unir, no cambia. `Ctrl+Z` lo deshace.
+  - `Ctrl+Mayús+A`: solo en vertical (9, y 265).
+  - Con dos paredes elegidas (la 1 y la 3), solo cambia la 1 (7 + 512 = 519), porque la 3 no está unida por paredes elegidas.
+  - Con la cruz en un suelo lo explica. En el mapa 2D, `Ctrl+A` sigue eligiendo todo. Sin errores de consola.
+- **`node cdp55.js chrome.exe r_x55 prefabforge/index.html bloom.pk3`** (copia fija, texturas del PK3): 7 correctas.
+  - Con `XTEX0108` en BLM01 y los desplazamientos desordenados, `Ctrl+A` cambia 2 partes de pared.
+  - En cada unión la textura continúa (desplazamiento anterior + largo, módulo 128) y los valores quedan dentro del ancho.
+  - Capturas de antes y después en `r_x55`.
+- **Regresión de Prefab Forge** (`regress.sh`, ahora con `cdp54` y `cdp55`, en tres tandas en lugar de dos para no cargar tanto el equipo): las dos primeras tandas en paralelo, `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 68, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11, `cdp45` 40, `cdp47` 7, `cdp48` 21 y `cdp49` 15. La tercera tanda (`cdp50` a `cdp55`) falló en paralelo: `cdp51` no llegó a abrir la vista 3D, que llevó a 12 fallos, y `cdp52` y `cdp54` se quedaron colgados durante horas, mientras el equipo estuvo en reposo. Una a una pasan: `cdp50` 10, `cdp51` 20, `cdp52` 44, `cdp53` 15, `cdp54` 16 y `cdp55` 7. En total, 425 correctas y ninguna fallida. Desde entonces `regress.sh` ejecuta esa tanda una prueba detrás de otra.
+- **Límites:** no se ha comparado con el resultado de UDB sobre el mismo mapa; no lo ha probado aún el responsable.
+
+### Fosos sin salida (receta 9) y una sola tecla para alinear (2026-12-05)
+
+- **`prefab_tests`** (`build-phase15-tests`, Release): todas pasan.
+  - Pieza nueva `LedgePit`: una sala de 512 × 256 con una repisa (suelo 0, conectores oeste y norte) sobre un foso (suelo −128, conectores norte, este y sur). Es válida con dos grupos y cinco conectores.
+  - 80 semillas: 80/80 verificados, 79 con la pieza, 203 portales (147 a la misma pieza, 193 entre alturas). Quedan 26 grupos cerrados, todos la repisa cuando se entra por el foso, a la que no se llega. 0 trampas: desde cada sector al que llega el jugador se alcanza la salida (`ExploreFrom` con todas las llaves, comprobación independiente del ensamblador).
+  - La misma comprobación de trampas en las piezas partidas de antes: 0.
+  - Un grupo 64 unidades más alto ya no se cierra: 40/40, 84 portales (82 entre alturas).
+  - Paredes marcadas en fila: con suelos a 24 de distancia, un conector; a 64, dos.
+- **`uzb_prefab check`** con el `prefabs/prefabs.wad` actual del `bloom.pk3` del responsable (copia de solo lectura `scratchpad/chk1205/user1505.wad`): 15 prefabs válidos. MAP02 tiene 4 conectores en 2 grupos (líneas 23, 148 | 29, 30).
+- **`uzb_prefab mass --procinfo build-phase15/bloom-procinfo/procinfo.txt --seeds 128 --maps 7`** con esa copia:
+  - 896/896 verificados, 94,5 % al primer intento, máximo 3 intentos;
+  - rechazos: 49 «too few rooms» y 4 «the player drops into a closed part», que son las trampas evitadas;
+  - 0 grupos cerrados en los mapas finales, 0,48 portales por mapa (0,48 entre alturas, 0,27 a la misma pieza);
+  - 896 iguales al repetirlos.
+- **Paridad del validador** (`node parity.js uzb-validator.js uzb_prefab.exe user1505.wad fix.wad`): 28 prefabs, 28 veredictos idénticos.
+- **Prefab Forge:**
+  - `cdp52` ahora con `Ctrl+A` sobre un suelo: alinea los suelos y techos elegidos igual que `Ctrl+D` ([5, 7, 45, 2] en los dos), no mueve la cámara y, sin nada elegido, pide elegirlos. 47 correctas.
+  - `cdp54`: con la cruz en un suelo y nada elegido, `Ctrl+A` pide elegir suelos o techos (antes pedía una pared). 16 correctas.
+  - **Regresión** (`regress.sh`): `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 68, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11, `cdp45` 40, `cdp47` 7, `cdp48` 21, `cdp49` 15, `cdp50` 10, `cdp51` 20, `cdp52` 47, `cdp53` 15, `cdp54` 15 + 1 fallo (la expectativa antigua, corregida y repetida: 16) y `cdp55` 7. En total, 428 correctas y ninguna fallida.
+- **Motor:** `zdoom` recompilado (`build-bloom-phase124a`, RelWithDebInfo) e instalado en `build-runtime-phase1.5`.
+- **Prueba del responsable** (2026-12-05): con su prefab del foso en el juego, «ahora sí funciona genial».
+- **También probado por el responsable** (2026-12-05): monstruos, proyectiles y sonido a través de los portales entre alturas; «funciona genial».
+- **Límites:** sin prueba automática de monstruos, proyectiles ni sonido a través de los portales (solo la del responsable en el juego).
+
+### Grupos siempre unidos dentro de su pieza (receta 10, 2026-12-05)
+
+- **`prefab_tests`** (`build-phase15-tests`, Release): todas pasan.
+  - Pieza partida (1 + 3 conectores): 80/80 verificados, 80 con la pieza, 207 portales, todos dentro de la pieza, y 0 grupos cerrados.
+  - Pieza cuyo otro grupo solo tiene una puerta: no se coloca nunca (0 de 40), y los 40 mapas se verifican.
+  - Grupo 64 más alto: 40/40, 96 portales, todos entre alturas, y 0 cerrados.
+  - Repisa sobre foso (`LedgePit`): 80/80, 78 con la pieza, 194 portales, todos dentro de la pieza y entre alturas. 0 cerrados y 0 trampas.
+- **`uzb_prefab mass --procinfo build-phase15/bloom-procinfo/procinfo.txt --seeds 128 --maps 7`**:
+  - Prefabs actuales del responsable (copia `user1505.wad`, 15 prefabs):
+    - 896/896 verificados, 94,6 % al primer intento y máximo 3 intentos;
+    - rechazos: solo «too few rooms» (53); ninguno por trampa;
+    - 0 grupos cerrados y 0,43 portales por mapa, todos dentro de la pieza y entre alturas;
+    - tiempo máximo 144 ms; 896 iguales al repetirlos.
+  - Copia fija (`fix.wad`): 896/896, 95,8 % al primer intento.
+- **Motor:** `zdoom` recompilado e instalado en `build-runtime-phase1.5`. `uzbloom.exe -iwad wads/Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto.
+- **Límites:** no lo ha probado aún el responsable con la receta 10.

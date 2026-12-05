@@ -44,6 +44,11 @@ struct Connector
 	int sector = -1;
 	double floor = 0, ceil = 0;
 	std::string wall; // the wall texture of the line
+	// connector groups (2026-12-04): connectors that reach one another (both ways) are one group. A piece may have
+	// several; the player gets in by one group, and the assembler joins the others to the map by a portal or closes
+	// them.
+	int group = 0;
+	bool exit = false; // the exit special is reached from this connector
 };
 
 struct Slot
@@ -79,6 +84,8 @@ struct Prefab
 	bool hasExit = false, geometry = false;
 	bool startable = false; // a place for the player start next to the connectors
 	Vec2 startPoint;
+	int groups = 1;		// connector groups (Connector::group)
+	int startGroup = 0; // the group the player start reaches and is reached from
 	bool valid = false;	 // no errors
 	bool usable = false; // valid and of a kind the assembler of this version uses
 	double minX = 0, minY = 0, maxX = 0, maxY = 0;

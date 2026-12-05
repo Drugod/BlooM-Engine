@@ -27,6 +27,7 @@ struct GLine
 	int special = 0;
 	int args[5] = {0, 0, 0, 0, 0};
 	int lock = 0;
+	std::vector<int> ids; // line ids (id, moreids)
 	bool blocking = false, use = false, cross = false, impact = false, repeat = false;
 	// floor and ceiling heights at the line on each side (slopes, vertex
 	// heights and Plane_Align taken into account)
