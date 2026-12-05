@@ -1023,6 +1023,11 @@ void TestPortals()
 	int w2 = 0, p2 = 0, c2 = 0, ok2 = 0;
 	const Prefab doors = MakePrefab("t", "PD", Split("W", "n"), {});
 	Expect(doors.valid && doors.groups == 2, "groups: a piece whose other group is a door");
+	// the validator says so (UnjoinableGroups, a warning); a piece whose groups can be joined has no such warning
+	Expect(HasCode(doors, "UnjoinableGroups") && doors.usable, "groups: a door group cannot be joined: UnjoinableGroups (a warning)");
+	Expect(!HasCode(split, "UnjoinableGroups") && !HasCode(MakePrefab("t", "PIT", LedgePit(), {}), "UnjoinableGroups"), "groups: joinable pieces have no UnjoinableGroups");
+	// one connector on each side: the way in takes the only connector of its group, nothing is left for the portal
+	Expect(HasCode(MakePrefab("t", "P11", Split("W", "E"), {}), "UnjoinableGroups"), "groups: one connector in each group is never joined");
 	run(doors, 40, false, w2, p2, c2, ok2);
 	Expect(ok2 == 40 && w2 == 0 && c2 == 0, "portals: a piece whose groups cannot be joined is not placed; the maps verified");
 	// the other group 64 units higher: until recipe 8 it was closed (no free connector at its height); since recipe 9

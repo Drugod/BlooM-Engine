@@ -964,3 +964,31 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
   - la comprobación final de trampas de la receta 9 se mantiene como red de seguridad.
 - **Instalado:** motor recompilado en `build-runtime-phase1.5` (copia del anterior en `build-phase16/copias/runtime-antes-estricto`; fuentes anteriores en `build-phase16/copias/motor-antes-estricto`). El validador no cambia, así que Prefab Forge sigue igual.
 - **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Aviso de grupos que no se pueden unir (2026-12-05)
+
+- **Pedido por el responsable:** que el validador avise de una pieza cuyos grupos de conectores no se pueden unir, porque con la receta 10 el ensamblador no la coloca nunca.
+- **Validador**, aviso nuevo `UnjoinableGroups`, que no es un error:
+  - simula lo que hace el ensamblador desde cada entrada posible: cada conector de 32 o más (en una sala de salida, solo los que llegan a la salida) y, si la pieza puede ser la inicial, su grupo de inicio dejando un conector libre;
+  - une los grupos uno a uno con las mismas reglas que `TryPortal`, salvo el sitio de detrás, que depende de dónde se coloque;
+  - avisa cuando ninguna entrada une todos los grupos.
+- El mensaje de `ConnectorGroups` dice ahora que los demás grupos se unen a la pieza con portales; antes decía que se unían al mapa o se cerraban.
+- **Prefab Forge:**
+  - traducción al castellano de los dos mensajes y explicación del aviso nuevo;
+  - el apartado 7 del manual («Grupos de conectores y portales») describe ya las reglas de la receta 10; aún describía las de la receta 7;
+  - validador WebAssembly recompilado.
+- **Instalado:** motor recompilado en `build-runtime-phase1.5`, con copia del anterior en `build-phase16/copias/runtime-antes-aviso`. Fuentes anteriores en `build-phase16/copias/motor-antes-aviso` y `forge-fuentes-antes-aviso`; página anterior en `index.antes-aviso.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Sin colores de banderas en el lanzador ni logotipo «UZDoom Pride» (2026-12-05)
+
+- **Pedido por el responsable**, tras una revisión de contenido en el código: quitar los colores de banderas del lanzador y el logotipo «UZDoom Pride», heredados de UZDoom (añadidos allí el 2026-04-22, commit `7605cd089f`).
+- **Quitado:**
+  - la opción de arranque `-pride` y las variables de configuración `ui_colors` y `ui_color_mix` (`src/common/engine/i_interface.cpp` e `i_interface.h`);
+  - la tabla de 23 banderas y las franjas de colores del lanzador (`src/widgets/launcherbanner.cpp` y `.h`, `launcherwindow.cpp`). El lanzador muestra solo el logotipo sobre el fondo del tema;
+  - `branding/UZDoom Pride.svg` y `branding/source/UZDOOM LOGO - Icon Fancy (Pride).ai`, y sus dos entradas en `branding/BRANDING-LICENSE.md`. No los usaba la compilación;
+  - la línea de `-pride` en las notas de versión de `src/posix/freedesktop/org.zdoom.UZDoom.metainfo.xml`.
+- **Sin cambios:** la opción «Género» del jugador (pronombres de los mensajes de muerte), que es de ZDoom de siempre.
+- **Efecto:** `-pride` se ignora como cualquier opción desconocida, y una configuración antigua con `ui_colors` no da error.
+- **Riesgo:** al traer actualizaciones de UZDoom, estos archivos pueden dar conflictos.
+- **Instalado:** motor recompilado en `build-runtime-phase1.5`, con copia del anterior en `build-phase16/copias/runtime-antes-quitar-banderas`. Los archivos quitados o cambiados, tal como estaban, están en `build-phase16/copias/antes-quitar-banderas`. No se realizaron commits.

@@ -1979,3 +1979,26 @@ Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda
   - Copia fija (`fix.wad`): 896/896, 95,8 % al primer intento.
 - **Motor:** `zdoom` recompilado e instalado en `build-runtime-phase1.5`. `uzbloom.exe -iwad wads/Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto.
 - **Límites:** no lo ha probado aún el responsable con la receta 10.
+
+### Aviso de grupos que no se pueden unir (2026-12-05)
+
+- **`prefab_tests`**: todas pasan.
+  - Aviso `UnjoinableGroups` en una pieza cuyo otro grupo solo tiene una puerta y en una con un conector en cada grupo; la pieza sigue siendo válida y utilizable.
+  - Sin el aviso en la pieza partida (1 + 3) ni en la repisa sobre foso.
+- **`uzb_prefab check`** con un WAD de prueba de cuatro piezas (`scratchpad/unjoin-test.wad`): con un conector y una puerta, el aviso sale; con un conector en cada grupo, también. Con 1 + 3 y con 2 + 2 conectores, no sale.
+  - Con los prefabs actuales del responsable (`user1505.wad`), la copia fija y `prefabs-groups.wad` no sale en ninguna pieza; su MAP02 se puede unir.
+- **Paridad del validador** (`node parity.js uzb-validator-r10.js uzb_prefab.exe unjoin-test.wad user1505.wad fix.wad`): 32 prefabs, 32 veredictos idénticos.
+- **Prefab Forge:**
+  - `cdp50` comprueba el mensaje nuevo de `ConnectorGroups` en castellano («el motor une los demás a la pieza con portales»), que MAP02 no lleva `UnjoinableGroups`, y que este aviso y su explicación salen en castellano: 11 correctas.
+  - **Regresión** (`regress.sh`): `cdp33` 29, `cdp34` 24, `cdp36` 3, `cdp37` 68, `cdp38` 3, `cdp39` 59, `cdp40` 11, `cdp42` 11, `cdp43` 11, `cdp44` 11, `cdp45` 40, `cdp47` 7, `cdp48` 21, `cdp49` 15, `cdp50` 11, `cdp51` 20, `cdp52` 47, `cdp53` 15, `cdp54` 16 y `cdp55` 7. En total, 429 correctas y ninguna fallida.
+- **Motor:** recompilado e instalado en `build-runtime-phase1.5`. `uzbloom.exe -iwad wads/Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto.
+- **Límites:** el aviso no tiene en cuenta el sitio de detrás de cada conector. No lo ha probado aún el responsable.
+
+### Sin colores de banderas en el lanzador (2026-12-05)
+
+- **Compilación:** `zdoom` (`build-bloom-phase124a`, RelWithDebInfo), sin errores.
+- **Arranque:**
+  - `uzbloom.exe -iwad wads/Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto;
+  - con `-pride rainbow -norun`, también 1337: la opción ya no existe y se ignora.
+- **Búsqueda:** `git grep -i "pride|ui_colors|ui_color_mix|prideColors"` solo encuentra palabras de otros idiomas en las traducciones y el comentario del cambio.
+- **Límites:** el lanzador no se ha abierto para verlo; no lo ha probado aún el responsable.

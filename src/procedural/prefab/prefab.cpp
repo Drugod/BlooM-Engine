@@ -539,8 +539,9 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 
 	// Connector groups (2026-12-04; before, every connector had to reach every other one): connectors that reach one
 	// another both ways are one group. The player gets in by a connector and can use the connectors of its group; the
-	// assembler joins the other groups to the map by a portal or closes them (a warning, ConnectorGroups). Every spot
-	// and the exit must be reachable from some connector.
+	// assembler joins the other groups to a connector of the piece by a portal (a warning, ConnectorGroups; since
+	// recipe 10 of the assembler always within the piece). Every spot and the exit must be reachable from some
+	// connector.
 	if ((p.IsRoom() || p.IsLink()) && !p.conns.empty())
 	{
 		const size_t n = p.conns.size();
@@ -574,7 +575,7 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 					if (group[k] == x) list += (first ? "" : ", ") + std::to_string(p.conns[k].line), first = false;
 			}
 			c.Add("ConnectorGroups", false, std::to_string(groups) + " groups of connectors that do not reach one another (lines " + list +
-				"): the player gets in by one group; the assembler joins the others to the map by a portal or closes them");
+				"): the player gets in by one group; the assembler joins the others to the piece by portals");
 		}
 		// reached from some connector
 		std::vector<char> any(g.sectors.size(), 0);
@@ -649,6 +650,60 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 					}
 				break;
 			}
+		}
+		// groups that can never be joined (2026-12-05, asked by the user): since recipe 10 the assembler places a piece
+		// with several groups only where every other group gets joined by a portal to a free connector of the piece.
+		// The same rules as Builder::TryPortal (without the room behind, which depends on the place): a portal
+		// connector is open, of one line and 32 wide; the pair has 72 of headroom (the common one on one floor, each its
+		// own on two floors) and 48 of width when the widths differ. Tried from every way in (each connector 32 wide
+		// as the joint, and the start group with none taken and one left free to grow); groups joined one by one, each freeing its other
+		// connectors. No way in joins them all: the piece is never placed (UnjoinableGroups, a warning).
+		if (groups > 1)
+		{
+			auto portal = [&](const Connector& k) { return !k.door && k.lines.size() <= 1 && k.len >= 32; };
+			auto pair = [&](const Connector& k, const Connector& e) {
+				if (!portal(k) || !portal(e)) return false;
+				const bool sameFloor = std::fabs(k.floor - e.floor) <= 0.01, sameWidth = std::fabs(k.len - e.len) <= 2;
+				if (sameFloor ? std::min(k.ceil, e.ceil) - k.floor < 72 : std::min(k.ceil - k.floor, e.ceil - e.floor) < 72) return false;
+				return sameWidth || std::min(k.len, e.len) >= 48;
+			};
+			auto joins = [&](int entry, int taken, bool grow) {
+				std::vector<char> open(n, 0), linked(size_t(groups), 0);
+				linked[size_t(entry)] = 1;
+				for (size_t k = 0; k < n; ++k) open[k] = group[k] == entry && int(k) != taken;
+				for (bool more = true; more;)
+				{
+					more = false;
+					for (int x = 0; x < groups; ++x)
+					{
+						if (linked[size_t(x)]) continue;
+						for (size_t k = 0; k < n && !linked[size_t(x)]; ++k)
+						{
+							if (group[k] != x) continue;
+							for (size_t e = 0; e < n; ++e)
+								if (open[e] && pair(p.conns[k], p.conns[e]))
+								{
+									linked[size_t(x)] = 1;
+									open[e] = 0;
+									for (size_t k2 = 0; k2 < n; ++k2)
+										if (group[k2] == x && k2 != k) open[k2] = 1;
+									more = true;
+									break;
+								}
+						}
+					}
+				}
+				// as the start room, a connector left free for the map to grow
+				return std::all_of(linked.begin(), linked.end(), [](char v) { return v != 0; }) && (!grow || std::count(open.begin(), open.end(), 1) > 0);
+			};
+			bool any = p.startable && joins(p.startGroup, -1, true);
+			for (size_t k = 0; k < n && !any; ++k)
+				if (p.conns[k].len >= 32 && (!p.hasExit || p.conns[k].exit)) any = joins(group[k], int(k), false);
+			if (!any)
+				c.Add("UnjoinableGroups", false,
+					"the groups of connectors cannot be joined to one another by portals, whichever connector the player comes in by: the assembler never "
+					"places this piece (each group needs an open connector of one line, and the group the player comes in by one free besides the joint; "
+					"72 of headroom, 48 wide when the widths differ)");
 		}
 		if (total > 0 && reached < 0.5 * total)
 			c.Add("UnreachableArea", false, "only " + std::to_string(int(100 * reached / total)) + " % of the floor area is reachable from the connectors");
