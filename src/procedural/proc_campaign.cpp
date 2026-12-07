@@ -24,6 +24,7 @@
 #include "v_video.h"
 #include "obsidian/v20_generate.h"
 #include "prefab/prefab_assembler.h"
+#include "proc_acs_pieces.h"
 #include "v_text.h"
 #include "version.h"
 #include "widgets/themedata.h"
@@ -65,6 +66,8 @@ struct GeneratedMap
 {
 	WadHandle bytes;
 	MapDescriptor descriptor;
+	// the copies of prefabs with ACS scripts (FASE 1.6, part 2), loaded as modules of their own
+	std::vector<std::shared_ptr<const Prefab::AcsCopy>> acs = {};
 };
 
 struct Campaign
@@ -625,7 +628,7 @@ void GeneratePrefabs(int e, int m)
 	if (Args->CheckParm(FArg_procexport)) ExportCampaignMap(name, *bytes);
 	Printf("UZBloom: %s \"%s\" (episode %d, map %d of %d): %zu sectors, %zu linedefs, %.0f ms.\n", name.c_str(), descriptor.title.c_str(), e, m, ep.maps,
 		result.doc.sectors.size(), result.doc.lines.size(), ms);
-	C.maps[Upper(name)] = {bytes, std::move(descriptor)};
+	C.maps[Upper(name)] = {bytes, std::move(descriptor), std::move(result.acs)};
 }
 
 void Generate(int e, int m)
@@ -963,6 +966,13 @@ bool CampaignTransition(const char* from, const char* to)
 }
 
 bool CampaignActive() { return C.active; }
+
+std::vector<std::shared_ptr<const Prefab::AcsCopy>> CampaignAcsCopies(const char* mapname)
+{
+	if (!C.active || !mapname) return {};
+	auto it = C.maps.find(Upper(mapname));
+	return it == C.maps.end() ? std::vector<std::shared_ptr<const Prefab::AcsCopy>>{} : it->second.acs;
+}
 
 WadHandle FindCampaignMap(const char* name)
 {

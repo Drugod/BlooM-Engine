@@ -28,6 +28,7 @@
 #include "dthinker.h"
 #include "engineerrors.h"
 #include "files.h"
+#include <memory>
 
 #define LOCAL_SIZE				20
 #define NUM_MAPVARS				128
@@ -336,6 +337,8 @@ enum
 enum ACSFormat { ACS_Old, ACS_Enhanced, ACS_LittleEnhanced, ACS_Unknown };
 
 
+namespace BloomProc { struct AcsPieceIds; }
+
 class FBehavior
 {
 public:
@@ -373,6 +376,11 @@ public:
 
 	BoundsCheckingArray<int32_t *, NUM_MAPVARS> MapVars;
 
+	// UZBloom (FASE 1.6, part 2): a copy of a prefab with scripts. Its scripts take the numbers and names of the
+	// copy, none starts by itself, and while its code runs the numbers of the piece are those of the copy.
+	void MakePieceCopy(std::shared_ptr<const BloomProc::AcsPieceIds> ids, const char *name);
+	const BloomProc::AcsPieceIds *GetPieceIds() const { return PieceIds.get(); }
+
 
 private:
 	struct ArrayInfo;
@@ -401,6 +409,7 @@ private:
 	TArray<FBehavior *> Imports;
 	char ModuleName[9];
 	TArray<int> JumpPoints;
+	std::shared_ptr<const BloomProc::AcsPieceIds> PieceIds;
 
 	void LoadScriptsDirectory ();
 
@@ -426,6 +435,7 @@ struct FBehaviorContainer
 	FBehaviorContainer(FLevelLocals *l) : Level(l) {}
 
 	FBehavior *LoadModule(int lumpnum, FileReader *fr = nullptr, int len = 0, int reallumpnum = -1);
+	void LoadPrefabCopies(const char *mapname); // UZBloom (FASE 1.6, part 2)
 	void LoadDefaultModules();
 	void UnloadModules();
 	bool CheckAllGood();

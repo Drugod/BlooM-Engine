@@ -70,6 +70,8 @@
 #include "version.h"
 #include "dobjgc.h"
 #include "m_round.h"
+#include "procedural/proc_acs_pieces.h"
+#include "procedural/prefab/prefab_acs.h"
 
 	// P-codes for ACS scripts
 	enum
@@ -1987,6 +1989,57 @@ FBehavior *FBehaviorContainer::LoadModule (int lumpnum, FileReader *fr, int len,
 		delete behavior;
 		Printf(TEXTCOLOR_RED "%s: invalid ACS module\n", fileSystem.GetFileFullName(lumpnum));
 		return NULL;
+	}
+}
+
+//============================================================================
+//
+// UZBloom (FASE 1.6, part 2): the copies of prefab pieces with ACS scripts in a generated map, each a module of
+// its own (its own map variables), after the BEHAVIOR of the map and before the libraries (LOADACS). The same seed
+// builds the same copies, so a savegame finds the same modules.
+//
+//============================================================================
+
+void FBehaviorContainer::LoadPrefabCopies (const char *mapname)
+{
+	for (const auto &copy : BloomProc::CampaignAcsCopies(mapname))
+	{
+		if (!copy->behavior || copy->behavior->empty()) continue;
+		FileReader reader;
+		reader.OpenMemory(copy->behavior->data(), copy->behavior->size());
+		FBehavior *behavior = new FBehavior ();
+		if (!behavior->Init(Level, -1, &reader, int(copy->behavior->size()), -1))
+		{
+			delete behavior;
+			Printf(TEXTCOLOR_RED "UZBloom: the ACS scripts of %s (copy %d) are not a valid ACS module\n", copy->piece.c_str(), copy->copy);
+			continue;
+		}
+		char name[16];
+		mysnprintf(name, sizeof(name), "UZBP%04d", copy->copy % 10000);
+		behavior->MakePieceCopy(BloomProc::MakeAcsPieceIds(*copy), name);
+	}
+}
+
+void FBehavior::MakePieceCopy (std::shared_ptr<const BloomProc::AcsPieceIds> ids, const char *name)
+{
+	PieceIds = std::move(ids);
+	strncpy(ModuleName, name, 8);
+	ModuleName[8] = 0;
+	for (int i = 0; i < NumScripts; ++i)
+	{
+		bool found;
+		const int number = BloomProc::AcsPieceScript(*PieceIds, Scripts[i].Number, found);
+		if (!found)
+		{
+			Printf(TEXTCOLOR_RED "UZBloom: %s of the ACS module %s has no number in the map\n", ScriptPresentation(Scripts[i].Number).GetChars(), ModuleName);
+		}
+		Scripts[i].Number = number;
+		// the scripts of a piece start from its lines (OPEN, ENTER... do not start: the validator says so)
+		Scripts[i].Type = SCRIPT_Closed;
+	}
+	if (NumScripts > 1)
+	{
+		qsort (Scripts, NumScripts, sizeof(ScriptPtr), SortScripts);
 	}
 }
 
@@ -6952,6 +7005,15 @@ int DLevelScript::RunScript()
 	int resultValue = 1;
 	int transi = -1;
 
+	// UZBloom (FASE 1.6, part 2): while the code of a prefab copy runs, the numbers of the piece are those of the
+	// copy (proc_acs_pieces.h); restored when this returns, also from a script run inside another
+	struct PieceScope
+	{
+		const BloomProc::AcsPieceIds *saved = BloomProc::ActiveAcsPiece;
+		~PieceScope() { BloomProc::ActiveAcsPiece = saved; }
+	} pieceScope;
+	BloomProc::ActiveAcsPiece = activeBehavior->GetPieceIds();
+
 	if (InModuleScriptNumber >= 0)
 	{
 		ptr = activeBehavior->GetScriptPtr(InModuleScriptNumber);
@@ -7060,6 +7122,7 @@ int DLevelScript::RunScript()
 		default:
 			Printf ("Unknown P-Code %d in %s\n", pcd, ScriptPresentation(script).GetChars());
 			activeBehavior = savedActiveBehavior;
+			BloomProc::ActiveAcsPiece = activeBehavior->GetPieceIds();
 			// fall through
 		case PCD_TERMINATE:
 			DPrintf (DMSG_NOTIFY, "%s finished\n", ScriptPresentation(script).GetChars());
@@ -7363,6 +7426,7 @@ int DLevelScript::RunScript()
 				localarrays = &func->LocalArrays;
 				activeFunction = func;
 				activeBehavior = module;
+				BloomProc::ActiveAcsPiece = activeBehavior->GetPieceIds();
 				fmt = module->GetFormat();
 			}
 			break;
@@ -7392,6 +7456,7 @@ int DLevelScript::RunScript()
 				pc = ret->ReturnModule->Ofs2PC(ret->ReturnAddress);
 				activeFunction = ret->ReturnFunction;
 				activeBehavior = ret->ReturnModule;
+				BloomProc::ActiveAcsPiece = activeBehavior->GetPieceIds();
 				fmt = activeBehavior->GetFormat();
 				locals = ret->ReturnLocals;
 				localarrays = ret->ReturnArrays;
@@ -8483,6 +8548,7 @@ int DLevelScript::RunScript()
 			statedata = STACK(1);
 			sp--;
 scriptwait:
+			statedata = BloomProc::PieceAcsId(BloomProc::AcsId::Script, statedata);
 			if (controller->RunningScripts.CheckKey(statedata) != NULL)
 				state = SCRIPT_ScriptWait;
 			else
@@ -8501,7 +8567,7 @@ scriptwait:
 			{
 				// Old implementation for compatibility with Daedalus MAP19
 				state = SCRIPT_ScriptWait;
-				statedata = uallong(pc[0]);
+				statedata = BloomProc::PieceAcsId(BloomProc::AcsId::Script, uallong(pc[0]));
 				pc++;
 				PutLast();
 				break;
@@ -10609,6 +10675,7 @@ int P_StartScript (FLevelLocals *Level, AActor *who, line_t *where, int script, 
 	{
 		FBehavior *module = NULL;
 		const ScriptPtr *scriptdata;
+		script = BloomProc::PieceAcsId(BloomProc::AcsId::Script, script); // UZBloom (FASE 1.6, part 2)
 
 		if ((scriptdata = Level->Behaviors.FindScript (script, module)) != NULL)
 		{
@@ -10670,7 +10737,7 @@ void P_SuspendScript (FLevelLocals *Level, int script, const char *map)
 	if (strnicmp (Level->MapName.GetChars(), map, 8))
 		addDefered (FindLevelInfo (map), acsdefered_t::defsuspend, script, NULL, 0, NULL);
 	else
-		SetScriptState (*Level, script, DLevelScript::SCRIPT_Suspended);
+		SetScriptState (*Level, BloomProc::PieceAcsId(BloomProc::AcsId::Script, script), DLevelScript::SCRIPT_Suspended);
 }
 
 void P_TerminateScript (FLevelLocals *Level, int script, const char *map)
@@ -10678,7 +10745,7 @@ void P_TerminateScript (FLevelLocals *Level, int script, const char *map)
 	if (strnicmp (Level->MapName.GetChars(), map, 8))
 		addDefered (FindLevelInfo (map), acsdefered_t::defterminate, script, NULL, 0, NULL);
 	else
-		SetScriptState (*Level, script, DLevelScript::SCRIPT_PleaseRemove);
+		SetScriptState (*Level, BloomProc::PieceAcsId(BloomProc::AcsId::Script, script), DLevelScript::SCRIPT_PleaseRemove);
 }
 
 FSerializer &Serialize(FSerializer &arc, const char *key, acsdefered_t &defer, acsdefered_t *def)

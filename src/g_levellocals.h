@@ -46,6 +46,7 @@
 #include "doom_aabbtree.h"
 #include "doom_levelmesh.h"
 #include "p_visualthinker.h"
+#include "procedural/proc_acs_pieces.h"
 #include <memory>
 
 EXTERN_CVAR(Bool, sv_autocompat)
@@ -278,17 +279,19 @@ private:
 
 public:
 
+	// UZBloom (FASE 1.6, part 2): while the ACS code of a prefab copy runs, the tags, line ids, thing ids and
+	// polyobjects of the piece are those of the copy (procedural/proc_acs_pieces.h)
 	FSectorTagIterator GetSectorTagIterator(int tag)
 	{
-		return FSectorTagIterator(tagManager, tag);
+		return FSectorTagIterator(tagManager, BloomProc::PieceAcsId(BloomProc::AcsId::Tag, tag));
 	}
 	FSectorTagIterator GetSectorTagIterator(int tag, line_t *line)
 	{
-		return FSectorTagIterator(tagManager, tag, line);
+		return FSectorTagIterator(tagManager, BloomProc::PieceAcsId(BloomProc::AcsId::Tag, tag), line);
 	}
 	FLineIdIterator GetLineIdIterator(int tag)
 	{
-		return FLineIdIterator(tagManager, tag);
+		return FLineIdIterator(tagManager, BloomProc::PieceAcsId(BloomProc::AcsId::Line, tag));
 	}
 	template<class T> TThinkerIterator<T> GetThinkerIterator(FName subtype = NAME_None, int statnum = MAX_STATNUM+1)
 	{
@@ -310,27 +313,27 @@ public:
 	}
 	FActorIterator GetActorIterator(int tid)
 	{
-		return FActorIterator(TIDHash, tid);
+		return FActorIterator(TIDHash, BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid));
 	}
 	FActorIterator GetActorIterator(int tid, AActor *start)
 	{
-		return FActorIterator(TIDHash, tid, start);
+		return FActorIterator(TIDHash, BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid), start);
 	}
 	NActorIterator GetActorIterator(FName type, int tid)
 	{
-		return NActorIterator(TIDHash, type, tid);
+		return NActorIterator(TIDHash, type, BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid));
 	}
 	FActorIterator GetClientSideActorIterator(int tid)
 	{
-		return FActorIterator(ClientSideTIDHash, tid);
+		return FActorIterator(ClientSideTIDHash, BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid));
 	}
 	FActorIterator GetClientSideActorIterator(int tid, AActor* start)
 	{
-		return FActorIterator(ClientSideTIDHash, tid, start);
+		return FActorIterator(ClientSideTIDHash, BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid), start);
 	}
 	NActorIterator GetClientSideActorIterator(FName type, int tid)
 	{
-		return NActorIterator(ClientSideTIDHash, type, tid);
+		return NActorIterator(ClientSideTIDHash, type, BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid));
 	}
 	AActor *SingleActorFromTID(int tid, bool clientSide, AActor *defactor)
 	{
@@ -343,11 +346,11 @@ public:
 	}
 	bool SectorHasTag(sector_t *sector, int tag)
 	{
-		return tagManager.SectorHasTag(sector, tag);
+		return tagManager.SectorHasTag(sector, BloomProc::PieceAcsId(BloomProc::AcsId::Tag, tag));
 	}
 	bool SectorHasTag(int sector, int tag)
 	{
-		return tagManager.SectorHasTag(sector, tag);
+		return tagManager.SectorHasTag(sector, BloomProc::PieceAcsId(BloomProc::AcsId::Tag, tag));
 	}
 	int GetFirstSectorTag(const sector_t *sect) const
 	{
@@ -364,11 +367,11 @@ public:
 
 	bool LineHasId(int line, int tag)
 	{
-		return tagManager.LineHasID(line, tag);
+		return tagManager.LineHasID(line, BloomProc::PieceAcsId(BloomProc::AcsId::Line, tag));
 	}
 	bool LineHasId(line_t *line, int tag)
 	{
-		return tagManager.LineHasID(line, tag);
+		return tagManager.LineHasID(line, BloomProc::PieceAcsId(BloomProc::AcsId::Line, tag));
 	}
 
 	int FindFirstSectorFromTag(int tag)
@@ -421,6 +424,7 @@ public:
 
 	FPolyObj *GetPolyobj (int polyNum)
 	{
+		polyNum = BloomProc::PieceAcsId(BloomProc::AcsId::Poly, polyNum); // UZBloom (FASE 1.6, part 2)
 		auto index = Polyobjects.FindEx([=](const auto &poly) { return poly.tag == polyNum; });
 		return index == Polyobjects.Size()? nullptr : &Polyobjects[index];
 	}

@@ -9,7 +9,7 @@ namespace BloomProc::Prefab
 {
 namespace
 {
-constexpr Ref N = Ref::None, S = Ref::Tag, L = Ref::Line, T = Ref::Tid;
+constexpr Ref N = Ref::None, S = Ref::Tag, L = Ref::Line, T = Ref::Tid, A = Ref::Script, P = Ref::Poly;
 
 struct Table
 {
@@ -98,8 +98,19 @@ struct Table
 		// exits
 		Add(Effect::Exit, N, N, N, N, N, {74, 75, 243, 244});
 
-		Refuse(Support::Polyobject, {1, 2, 3, 4, 5, 6, 7, 8, 59, 86, 87, 88, 89, 90, 91, 92, 93, 283});
-		Refuse(Support::Acs, {80, 81, 82, 83, 84, 85, 158, 226});
+		// polyobjects (FASE 1.6, part 2): their numbers are renumbered in each copy like tags
+		Add(Effect::None, P, P, N, L, N, {1});				 // Polyobj_StartLine(po, mirror, sound, lineid)
+		Add(Effect::None, P, N, P, N, L, {5});				 // Polyobj_ExplicitLine(po, order, mirror, sound, lineid)
+		Add(Effect::None, P, N, N, N, N, {2, 3, 4, 6, 7, 8, 87, 90, 91, 92, 93, 283});
+		Add(Effect::None, P, N, T, N, N, {59, 86});			 // Polyobj_(OR_)MoveToSpot(po, speed, tid)
+		Add(Effect::None, P, N, N, N, N, {88, 89});			 // Polyobj_(OR_)MoveTo(po, speed, x, y)
+		info[88].pointArg = 2, info[89].pointArg = 2;
+		// ACS scripts of the piece (FASE 1.6, part 2): the script number (or the name in arg0str) and the map
+		Add(Effect::None, A, N, N, N, N, {80, 81, 82, 83, 84, 85, 226});
+		for (int n : {80, 81, 82, 83, 85, 226}) info[size_t(n)].mapArg = 1;
+		for (int n : {80, 83, 84, 85, 226}) info[size_t(n)].effect = Effect::Script;
+		info[83].lockArg = 4, info[85].lockArg = 4;
+		Refuse(Support::Acs, {158}); // FS_Execute (FraggleScript)
 		Refuse(Support::Portal, {51, 57, 301});
 	}
 };

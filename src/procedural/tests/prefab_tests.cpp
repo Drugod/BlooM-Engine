@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <sstream>
 #include <string>
+#include <tuple>
+#include <vector>
 
 using namespace BloomProc::Prefab;
 
@@ -114,10 +116,12 @@ void TestValidator()
 	Expect(HasCode(low20, "LowConnector") && low20.conns.empty(), "validator: a connector of 20 stays marked but is not used");
 	std::string poly = Room("room", "doom", 256, 256, "N");
 	poly.replace(poly.find("blocking = true; }"), 18, "blocking = true; special = 1; arg0 = 1; }");
-	Expect(HasCode(MakePrefab("t", "E", poly, {}), "UnsupportedSpecial"), "validator: polyobject refused");
+	// since FASE 1.6 part 2 polyobjects are supported: lines without their anchor and start spot are an error
+	Expect(HasCode(MakePrefab("t", "E", poly, {}), "BadPolyobject"), "validator: polyobject lines without anchor and spot");
 	std::string acs = Room("room", "doom", 256, 256, "N");
 	acs.replace(acs.find("blocking = true; }"), 18, "blocking = true; special = 80; arg0 = 1; }");
-	Expect(HasCode(MakePrefab("t", "F", acs, {}), "UnsupportedSpecial"), "validator: ACS refused");
+	// since FASE 1.6 part 2 a piece runs its own scripts: without a BEHAVIOR the script is missing
+	Expect(HasCode(MakePrefab("t", "F", acs, {}), "ScriptMissing"), "validator: ACS without BEHAVIOR");
 	std::string dangling = Room("room", "doom", 256, 256, "N");
 	dangling.replace(dangling.find("blocking = true; }"), 18, "blocking = true; special = 62; arg0 = 7; playeruse = true; }");
 	Expect(HasCode(MakePrefab("t", "G", dangling, {}), "DanglingReference"), "validator: tag without sector");
@@ -421,6 +425,38 @@ void TestRowConnector()
 	}
 	Expect(ok == 20, "row: every map through the row connector verified");
 	Expect(opened == 20, "row: the joint opens both pieces of the row (and the piece of the other room)");
+}
+
+// A connector under 72 (LowConnector, a warning) is used like any other: the only one of the start room, 71 high
+// (as line 202 of the owner's MAP01 on 2026-12-07), and 40 high (crouching)
+void TestLowConnector()
+{
+	for (int ceil : {71, 40})
+	{
+		std::vector<Prefab> list;
+		list.push_back(MakePrefab("t", "S", Room("room", "doom", 256, 256, "N", 0, ceil, "", "start"), {}));
+		list.push_back(MakePrefab("t", "R", Room("room", "doom", 256, 256, "NESW"), {}));
+		list.push_back(MakePrefab("t", "Q", Room("room", "doom", 384, 256, "NS", 0, ceil), {}));
+		const Catalog c = MakeCatalog(std::move(list));
+		for (int corridors : {0, 1})
+		{
+			AssembleOptions o = ParseAssembleOptions({{"corridors", corridors ? "1" : "0"}, {"exitwall", "STARTAN2"}, {"exitswitch", "SW1EXIT"}});
+			int ok = 0, grown = 0, halls = 0;
+			for (uint64_t seed = 1; seed <= 30; ++seed)
+			{
+				o.seed = seed;
+				const auto a = Assemble(c, o);
+				ok += a.ok;
+				grown += a.ok && a.stats.pieces.size() >= 3;
+				halls += a.stats.corridors;
+				if (!a.ok) std::printf("  low %d seed %llu: %s\n", ceil, static_cast<unsigned long long>(seed), a.report.c_str());
+			}
+			const std::string what = "low connector " + std::to_string(ceil) + (corridors ? " with hallways" : "") + ": ";
+			Expect(ok == 30, what + "every map verified");
+			Expect(grown == 30, what + "the map grows from the start room");
+			if (corridors) std::printf("  %shallways %d\n", what.c_str(), halls);
+		}
+	}
 }
 
 // Doors only where the author marks them: a catalog of open connectors gives maps without any door (nor keys); in
@@ -1108,9 +1144,210 @@ void TestPortals()
 		height, c4, traps);
 }
 
+// A compiled ACS object made by hand (FASE 1.6, part 2), in the ACSE format: one PCD_TERMINATE and the script
+// directory. scripts: number (0 for a named one), name, type.
+std::vector<uint8_t> MakeAcs(const std::vector<std::tuple<int, std::string, int>>& scripts)
+{
+	std::vector<uint8_t> b = {'A', 'C', 'S', 'E', 12, 0, 0, 0, 1, 0, 0, 0};
+	auto u32 = [&](uint32_t v) {
+		for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i)));
+	};
+	auto u16 = [&](uint16_t v) {
+		b.push_back(uint8_t(v));
+		b.push_back(uint8_t(v >> 8));
+	};
+	std::vector<std::string> names;
+	b.insert(b.end(), {'S', 'P', 'T', 'R'});
+	u32(uint32_t(12 * scripts.size()));
+	for (const auto& [number, name, type] : scripts)
+	{
+		if (name.empty()) u16(uint16_t(number));
+		else
+		{
+			names.push_back(name);
+			u16(uint16_t(-int(names.size())));
+		}
+		u16(uint16_t(type));
+		u32(8); // the PCD_TERMINATE
+		u32(0);
+	}
+	if (!names.empty())
+	{
+		std::vector<uint8_t> data;
+		size_t at = 4 + 4 * names.size();
+		std::vector<uint32_t> offsets;
+		std::string text;
+		for (const auto& n : names)
+		{
+			offsets.push_back(uint32_t(at + text.size()));
+			text += n + '\0';
+		}
+		b.insert(b.end(), {'S', 'N', 'A', 'M'});
+		u32(uint32_t(at + text.size()));
+		u32(uint32_t(names.size()));
+		for (uint32_t o : offsets) u32(o);
+		b.insert(b.end(), text.begin(), text.end());
+	}
+	return b;
+}
+
+// A room (0..256) that reaches an exit room (272..528) through a closed door sector (256..272, tag 5) that no line
+// opens; a switch on the north wall of the first room runs script `script` (0: no special). Connector: west.
+std::string ScriptDoorPiece(int script, int tag = 5)
+{
+	std::ostringstream t;
+	t << "namespace = \"zdoom\";\nthing { x = 128; y = 128; type = 32740; user_kind = \"room\"; user_zone = \"doom\"; user_role = \"exit\"; }\n";
+	for (auto [x, y] : {std::pair{0, 0}, {0, 256}, {256, 256}, {256, 160}, {256, 96}, {256, 0}, {272, 96}, {272, 160}, {272, 256}, {528, 256}, {528, 0}, {272, 0}})
+		t << "vertex { x = " << x << ".0; y = " << y << ".0; }\n";
+	int side = 0;
+	auto line = [&](int v1, int v2, int front, int back, const std::string& more) {
+		t << "linedef { v1 = " << v1 << "; v2 = " << v2 << "; sidefront = " << side++ << ";";
+		if (back >= 0) t << " sideback = " << side++ << "; twosided = true;";
+		else t << " blocking = true;";
+		t << more << " }\n";
+		t << "sidedef { sector = " << front << "; texturemiddle = \"" << (back >= 0 ? "-" : "WALL") << "\"; texturetop = \"WALL\"; texturebottom = \"WALL\"; }\n";
+		if (back >= 0) t << "sidedef { sector = " << back << "; texturetop = \"WALL\"; texturebottom = \"WALL\"; }\n";
+	};
+	line(0, 1, 0, -1, " user_conn = \"open\";");
+	line(1, 2, 0, -1, script ? " special = 80; arg0 = " + std::to_string(script) + "; playeruse = true;" : std::string());
+	line(2, 3, 0, -1, "");
+	line(3, 4, 0, 1, "");
+	line(4, 5, 0, -1, "");
+	line(5, 0, 0, -1, "");
+	line(3, 7, 1, -1, "");
+	line(7, 6, 1, 2, "");
+	line(6, 4, 1, -1, "");
+	line(11, 6, 2, -1, "");
+	line(7, 8, 2, -1, "");
+	line(8, 9, 2, -1, "");
+	line(9, 10, 2, -1, " special = 243; playeruse = true;");
+	line(10, 11, 2, -1, "");
+	t << "sector { heightfloor = 0; heightceiling = 128; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n";
+	t << "sector { heightfloor = 0; heightceiling = 0; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; id = " << tag << "; }\n";
+	t << "sector { heightfloor = 0; heightceiling = 128; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n";
+	return t.str();
+}
+
+// The scripts of the pieces (FASE 1.6, part 2): the script directory, the rules of the validator, the copies with
+// their own numbers, polyobjects and the progression check through a door only a script opens.
+void TestPieceScripts()
+{
+	const auto beh = MakeAcs({{1, "", 0}, {5, "", 0}, {0, "OpenGate", 0}, {7, "", 1}});
+	const AcsObject o = ReadAcsObject(beh);
+	Expect(o.ok && o.scripts.size() == 4 && o.Find(5) && o.Find("opengate") && o.Find(7) && o.Find(7)->type == 1 && !o.Find(2), "acs: the script directory");
+	Expect(!ReadAcsObject(std::vector<uint8_t>(40, 0)).ok, "acs: not an ACS object");
+
+	// rules of the validator
+	auto withSpecial = [](const std::string& more) {
+		std::string r = Room("room", "doom", 256, 256, "N");
+		r.replace(r.find("blocking = true; }"), 18, "blocking = true;" + more + " }");
+		return r;
+	};
+	const Prefab ok = MakePrefab("t", "S1", withSpecial(" special = 80; arg0 = 5; playeruse = true;"), {}, &beh);
+	Expect(ok.valid && ok.HasScripts() && !HasCode(ok, "ScriptMissing") && HasCode(ok, "ScriptNotStarted"), "acs: a line runs script 5 of the piece; the OPEN script is a warning");
+	Expect(HasCode(MakePrefab("t", "S2", withSpecial(" special = 80; arg0 = 9;"), {}, &beh), "ScriptMissing"), "acs: script 9 is not in the piece");
+	Expect(HasCode(MakePrefab("t", "S3", withSpecial(" special = 80; arg0 = 5; arg1 = 3;"), {}, &beh), "ScriptOtherMap"), "acs: a script of another map");
+	Expect(MakePrefab("t", "S4", withSpecial(" special = 80; arg0str = \"OPENGATE\";"), {}, &beh).valid, "acs: a named script, in any case");
+	Expect(HasCode(MakePrefab("t", "S5", withSpecial(" special = 80; arg0str = \"nope\";"), {}, &beh), "ScriptMissing"), "acs: a name that is not in the piece");
+	Expect(HasCode(MakePrefab("t", "S6", withSpecial(" special = 158; arg0 = 1;"), {}, &beh), "UnsupportedSpecial"), "acs: FraggleScript is still refused");
+	std::string high = Room("room", "doom", 256, 256, "N");
+	high.replace(high.find("lightlevel = 160;"), 17, "lightlevel = 160; id = 10000;");
+	Expect(HasCode(MakePrefab("t", "S7", high, {}, &beh), "IdTooHigh") && !HasCode(MakePrefab("t", "S8", high, {}), "IdTooHigh"), "acs: a tag of 10000 only in a piece with scripts");
+	const auto reserved = MakeAcs({{20001, "", 0}});
+	Expect(HasCode(MakePrefab("t", "S10", withSpecial(""), {}, &reserved), "ScriptNumber"), "acs: script numbers from 20000 are reserved");
+
+	// polyobjects: anchor, start spot and lines with the same number
+	std::string polyRoom = Room("room", "doom", 256, 256, "N", 0, 128,
+		"vertex { x = 300.0; y = 0.0; }\nvertex { x = 300.0; y = 32.0; }\nvertex { x = 332.0; y = 32.0; }\nvertex { x = 332.0; y = 0.0; }\n"
+		"linedef { v1 = 4; v2 = 5; sidefront = 4; blocking = true; special = 1; arg0 = 3; }\nlinedef { v1 = 5; v2 = 6; sidefront = 5; blocking = true; }\n"
+		"linedef { v1 = 6; v2 = 7; sidefront = 6; blocking = true; }\nlinedef { v1 = 7; v2 = 4; sidefront = 7; blocking = true; }\n"
+		"sidedef { sector = 1; texturemiddle = \"POLY\"; }\nsidedef { sector = 1; texturemiddle = \"POLY\"; }\nsidedef { sector = 1; texturemiddle = \"POLY\"; }\n"
+		"sidedef { sector = 1; texturemiddle = \"POLY\"; }\n"
+		"sector { heightfloor = 0; heightceiling = 128; texturefloor = \"FLOOR\"; textureceiling = \"CEIL\"; lightlevel = 160; }\n"
+		"thing { x = 316.0; y = 16.0; type = 9300; angle = 3; }\nthing { x = 128.0; y = 200.0; type = 9301; angle = 3; }\n"
+		"thing { x = 64.0; y = 64.0; type = 9081; arg0 = 4; }\nthing { x = 32.0; y = 32.0; type = 9080; id = 4; }\n");
+	const Prefab poly = MakePrefab("t", "PO", polyRoom, {});
+	Expect(poly.valid && !HasCode(poly, "BadPolyobject") && !HasCode(poly, "UnsupportedThing"), "polyobject: anchor, spot and lines");
+	std::string noSpot = polyRoom;
+	noSpot.replace(noSpot.find("type = 9301; angle = 3;"), 23, "type = 9301; angle = 4;");
+	Expect(HasCode(MakePrefab("t", "PO2", noSpot, {}), "BadPolyobject"), "polyobject: a spot with another number");
+
+	// copies: each copy its own script numbers (in the order of the directory: 1, 5, 7), names and polyobjects, the
+	// piece's numbers kept as keys. The special is on the first line (west).
+	std::string scripted = withSpecial(" special = 80; arg0 = 5; playeruse = true;");
+	scripted.replace(scripted.find("lightlevel = 160;"), 17, "lightlevel = 160; id = 7;");
+	scripted += "linedef { v1 = 0; v2 = 2; sidefront = 0; special = 80; arg0str = \"opengate\"; }\n";
+	const Prefab sp = MakePrefab("t", "SC", scripted, {}, &beh);
+	IdAllocator ids;
+	UdmfDoc out;
+	Xform xf;
+	xf.rot = 1;
+	const InstanceInfo a = Instance(sp, xf, ids, out), b = Instance(sp, Xform{}, ids, out);
+	Expect(a.acs && b.acs && a.acs->copy == 1 && b.acs->copy == 2, "copies: one per placement");
+	if (a.acs && b.acs)
+	{
+		Expect(a.acs->scripts.at(5) == AcsScriptBase + 1 && b.acs->scripts.at(5) == AcsScriptBase + 4 && a.acs->scripts.at(1) == AcsScriptBase, "copies: scripts renumbered from 20000");
+		Expect(a.acs->names.at("OPENGATE") == "OpenGate@1" && b.acs->names.at("OPENGATE") == "OpenGate@2", "copies: named scripts renamed");
+		Expect(a.acs->tags.at(7) >= AssembledIdBase && a.acs->tags.at(7) != b.acs->tags.at(7), "copies: tags from 10000, different in each copy");
+		Expect(out.lines[a.line].Int("arg0") == AcsScriptBase + 1 && out.lines[b.line].Int("arg0") == AcsScriptBase + 4, "copies: the lines run the scripts of their copy");
+		Expect(out.lines[a.line + 4].Str("arg0str") == "OpenGate@1" && out.lines[b.line + 4].Str("arg0str") == "OpenGate@2", "copies: the lines name the scripts of their copy");
+		Expect(out.lines[a.line].Int("user_uzbacs") == 1 && out.sectors[a.sector].Int("user_uzbacs") == 1 && out.sectors[b.sector].Int("user_uzbacs") == 2, "copies: lines and tagged sectors marked with their copy");
+	}
+	UdmfDoc pout;
+	IdAllocator pids;
+	const InstanceInfo pa = Instance(poly, xf, pids, pout), pb = Instance(poly, xf, pids, pout);
+	auto thingOf = [&](const InstanceInfo& in, int type) -> const Block* {
+		for (size_t i = in.thing; i < pout.things.size(); ++i)
+			if (pout.things[i].Int("type") == type) return &pout.things[i];
+		return nullptr;
+	};
+	const Block *anchorA = thingOf(pa, 9300), *anchorB = thingOf(pb, 9300), *spotA = thingOf(pa, 9301), *picker = thingOf(pa, 9081), *view = thingOf(pa, 9080);
+	Expect(anchorA && anchorB && spotA && anchorA->Int("angle") == AssembledPolyBase && spotA->Int("angle") == AssembledPolyBase && anchorB->Int("angle") == AssembledPolyBase + 1,
+		"polyobject: renumbered in each copy, and not turned with the piece");
+	Expect(pout.lines[pa.line + 4].Int("arg0") == AssembledPolyBase && pout.lines[pb.line + 4].Int("arg0") == AssembledPolyBase + 1, "polyobject: its lines follow");
+	Expect(picker && view && picker->Int("arg0") == view->Int("id") && view->Int("id") >= AssembledIdBase, "SkyPicker: its SkyViewpoint renumbered with it");
+	{
+		// Polyobj_MoveTo: the point moves with the piece
+		std::string moveTo = polyRoom;
+		moveTo.replace(moveTo.find("blocking = true; }"), 18, "blocking = true; special = 88; arg0 = 3; arg1 = 8; arg2 = 100; arg3 = 20; }");
+		UdmfDoc mout;
+		IdAllocator mids;
+		Xform mx;
+		mx.rot = 1;
+		mx.dx = 1000;
+		const InstanceInfo m = Instance(MakePrefab("t", "PM", moveTo, {}), mx, mids, mout);
+		const Vec2 q = mx.Apply({100, 20});
+		Expect(mout.lines[m.line].Int("arg2") == std::lround(q.x) && mout.lines[m.line].Int("arg3") == std::lround(q.y), "polyobject: Polyobj_MoveTo point moved with the piece");
+	}
+
+	// progression: an exit behind a door only a script opens
+	const auto door = MakeAcs({{1, "", 0}});
+	const Prefab opened = MakePrefab("t", "SD", ScriptDoorPiece(1), {}, &door), closed = MakePrefab("t", "SD0", ScriptDoorPiece(0), {});
+	Expect(opened.valid && opened.hasExit && !opened.conns.empty() && opened.conns[0].exit, "progression: a script of the piece may open the door to the exit");
+	Expect(closed.conns.empty() || !closed.conns[0].exit, "progression: without the script the exit is not reached");
+	// assembled: every copy of the piece gets a module, and the map is verified through the scripted door
+	const Catalog cat = MakeCatalog({MakePrefab("t", "R1", Room("room", "doom", 256, 256, "ES"), {}), MakePrefab("t", "SD", ScriptDoorPiece(1), {}, &door)});
+	AssembleOptions ao = ParseAssembleOptions({{"rooms", "2-2"}, {"hallways", "0"}, {"corridors", "0"}});
+	int verified = 0, modules = 0;
+	for (uint64_t seed = 1; seed <= 12; ++seed)
+	{
+		ao.seed = seed;
+		const auto r = Assemble(cat, ao);
+		verified += r.ok;
+		int copies = 0;
+		for (const auto& piece : r.stats.pieces) copies += piece == "SD";
+		modules += int(r.acs.size());
+		Expect(int(r.acs.size()) == copies, "assembled: one module per copy of the piece with scripts");
+		for (const auto& c : r.acs) Expect(c->behavior && !c->scripts.empty() && c->scripts.begin()->second >= AcsScriptBase, "assembled: the copy carries its BEHAVIOR and numbers");
+	}
+	Expect(verified == 12 && modules >= 12, "assembled: maps verified through the door a script opens");
+	std::printf("  piece scripts: %d of 12 maps verified, %d copies with scripts\n", verified, modules);
+}
+
 int main()
 {
 	TestUdmf();
+	TestPieceScripts();
 	TestValidator();
 	TestTransform();
 	TestAssembler();
@@ -1119,6 +1356,7 @@ int main()
 	TestRowConnector();
 	TestVertexHeightThings();
 	TestDoorsAsMarked();
+	TestLowConnector();
 	TestRepeat();
 	TestEvents();
 	TestWidthsAndWalls();

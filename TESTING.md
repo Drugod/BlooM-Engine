@@ -2025,3 +2025,55 @@ Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda
 - **Límites:**
   - el validador no puede saber qué dejan libre las demás piezas; eso solo lo mide la prueba masiva con un catálogo concreto;
   - el responsable aún no lo ha probado.
+
+### FASE 1.6, parte 2: scripts ACS de cada pieza (receta 11, 2026-12-07)
+
+- **`prefab_tests`** (`build-phase15-tests`, Release): todas pasan («prefab tests passed»). Comprueban la lectura del directorio de scripts de un `BEHAVIOR`, los códigos nuevos del validador (`ScriptMissing`, `ScriptOtherMap`, `ScriptNumber`, `IdTooHigh`, `BadPolyobject`, `BadBehavior`, `ScriptNotStarted`) y la renumeración por copia en el ensamblador.
+- **Muestra con scripts:** `python src/procedural/tests/make_acs_piece_sample.py build-phase16 --acc build-phase16/acc/acc.exe` (ACC 1.60, fuera de Git) escribe `build-phase16/acs-piece-sample.pk3`. Son los prefabs de la muestra genérica más dos piezas con los mismos scripts: `T_START` y `T_ACS`. `T_ACS` tiene además el polyobject 1.
+  - `uzb_prefab check`: `T_START` y `T_ACS` son válidas, con el único aviso `ScriptNotStarted` (su script 2 es `OPEN`).
+  - `uzb_prefab mass` con la muestra, 8 semillas: 56/56 mapas verificados; `T_ACS` se coloca 51 veces.
+- **Prueba en el motor** (`.\src\procedural\tests\smoke_acs_pieces.ps1`, semilla 777, `build-runtime-phase1.5`): las tres partes pasan.
+  - **play:** el mapa sale con «2 copies of pieces with ACS scripts».
+    - `puke 20000` dos veces da «run 1 … floor 0», «done 1 floor 32», «run 2 … floor 32» y «done 2 floor 64». Cada vez, el sector con etiqueta 1 de la copia sube 32, `TagWait` espera, el script con nombre `Show` arranca y `NamedScriptWait` lo espera.
+    - `puke 20002` (copia 2) da «run 1 … floor 0»: tiene su propia variable y su propio sector.
+    - `ThingCount(T_NONE, 3)` da 1 en cada copia: el barril de la copia, no los de las dos.
+    - «UZBACS open» sale una sola vez, al lanzar `puke 20001` a mano; antes no había arrancado.
+    - `pukename POLY@1` da «poly 32767 32767»: la copia de `T_START` no tiene polyobject. `POLY@2` da «poly -496 -464»: el polyobject de la copia de `T_ACS` se mueve 32 unidades y `PolyWait` lo espera.
+    - `pukename SHOW@1 9` da «show 9 things 1». `puke 1` da «Unknown script 1»: el número de la pieza no existe en el mapa.
+    - La partida se guarda.
+  - **load:** otro proceso carga esa partida y lanza `puke 20000`. Da «run 3 … floor 64» y «done 3 floor 96»: la variable y el sector siguen donde estaban.
+  - **classic:** MAP01 de Doom II con la muestra cargada y sin partida procedural. `puke 20000` da «Unknown script 20000»: no hay módulos de copias.
+  - En una primera versión de la prueba, un Imp mataba al jugador antes de guardar. Se añadió `god; notarget` tras cargar el mapa.
+- **Pruebas generales:** `smoke_prefab_assembler.ps1` y `smoke_uzbloom_campaign.ps1` pasan. `uzbloom.exe -iwad wads\Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto.
+- **Paridad del validador** (`node parity.js uzb-validator-r12.js uzb_prefab.exe ../acs-rooms.wad ../sitio-test.wad ../unjoin-test.wad ../chk1205/user1505.wad ../chk1205/fix.wad`): 52 prefabs, 2 con `BEHAVIOR`, y 52 veredictos idénticos. La versión WebAssembly recibe el `BEHAVIOR` con `uzb_check_scripts`.
+- **Prefab Forge:**
+  - `cdp56` (scripts de la pieza en el validador, compilación automática antes de validar, textos en castellano): 17 correctas.
+  - `cdp39` esperaba que, al reabrir un proyecto, una pieza no tuviera scripts compilados. Ahora se compilan solos; se cambió la expectativa y, repetida a solas, da 59/59.
+  - **Regresión** (`regress.sh`, 21 pruebas con `cdp56`): 446 correctas y ninguna fallida.
+- **`uzb_prefab mass --procinfo build-phase15/bloom-procinfo/procinfo.txt --seeds 128 --maps 7`, ejecutada sola:**
+  - Prefabs del responsable (`user1505.wad`):
+    - 896/896 verificados, 848 al primer intento (94,6 %) y máximo 3 intentos;
+    - rechazos: solo «too few rooms» (50 de 946);
+    - tiempo medio 68 ms y máximo 156 ms; 896 iguales al repetirlos.
+  - Copia fija (`fix.wad`): 896/896 verificados, 860 al primer intento (96,0 %), 38 rechazos «too few rooms» de 934, máximo 94 ms y 896 iguales.
+  - El número de receta entra en la semilla del ensamblador, así que con la receta 11 los mapas son otros. Las medias quedan dentro de la variación entre semillas. Con los prefabs del responsable hay 9,04 salas por mapa (antes 8,93) y la retirada de MAP02 es del 78 % (antes 80 %). Con la copia fija, 6,25 salas (antes 6,27).
+  - Una primera pasada, mientras corría la regresión de Prefab Forge, dio un máximo de 3.619 ms por la carga del equipo.
+- **Límites:**
+  - el polyobject solo se probó en la muestra genérica, no en una pieza del responsable;
+  - no hay prueba que reproduzca un polyobject entero dentro de otra sala sin cruzar ninguna de sus líneas;
+  - las partidas guardadas con la receta 10 no corresponden a los mapas de la receta 11;
+  - el responsable aún no lo ha probado en una partida.
+
+### Conectores bajos: la línea 202 de MAP01 (receta 12, 2026-12-07)
+
+- **Problema del responsable:** en su pieza MAP01, el conector de la línea 202 no se usaba nunca. `uzb_prefab explain` con su `prefabs.wad` actual (sacado de `wads/bloom.pk3` a una copia temporal) da para esa línea 71 de altura libre: solo el aviso `LowConnector`. El ensamblador, en cambio, pedía 72 en las juntas, los pasillos y los cuartos de salida, en contra de [PREFAB_SPEC.md](PREFAB_SPEC.md).
+- **`prefab_tests`** (`build-phase15-tests`, Release): todas pasan, con la prueba nueva `TestLowConnector`. Una sala inicial cuyo único conector tiene 71 o 40 de alto, con pasillos y sin ellos, da 30/30 mapas verificados que crecen desde ella.
+  - Con el límite anterior de 72 puesto otra vez a propósito, la prueba falla: ningún mapa con alto 71 (0 salas tras 15 intentos). Después se restauró el cambio y se recompiló.
+- **`uzb_prefab mass --procinfo build-phase15/bloom-procinfo/procinfo.txt --seeds 128 --maps 7`:**
+  - con los prefabs actuales del responsable (19 prefabs): 896/896 verificados, 93,6 % al primer intento, máximo 3 intentos y 156 ms, y 896 iguales al repetirlos. MAP01 se coloca 751 veces y aparece en 731 mapas verificados;
+  - con una copia en la que MAP01 solo conserva el conector de la línea 202 (el de la 926, sin marcar), 32 semillas: 224/224 verificados. MAP01 se coloca 78 veces y llega a 77 mapas. Antes del cambio, ese conector no se unía nunca.
+- **Motor:** recompilado e instalado en `build-runtime-phase1.5`. `uzbloom.exe -iwad wads\Doom2.wad -procedural -seed 12345 -norun` termina con 1337. `smoke_prefab_assembler.ps1`, `smoke_uzbloom_campaign.ps1 -RuntimeDirectory build-runtime-phase1.5` y `smoke_acs_pieces.ps1` pasan en todas sus partes.
+- **Prefab Forge:** no cambia (no lleva el ensamblador, y el validador no cambia).
+- **Límites:**
+  - con la receta 12, los mapas de una misma semilla vuelven a ser otros y las partidas guardadas con la receta 11 no corresponden;
+  - el responsable aún no lo ha probado.

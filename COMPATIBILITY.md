@@ -24,7 +24,8 @@ Catalogar por herencia/flags es una ayuda, no autorización para insertar cualqu
 
 FASE 1.5 (existente):
 - Los mapas del ensamblador de prefabs son UDMF (`namespace = "zdoom"`) cargados por el cargador original; sus cosas pasan por el recorrido normal de aparición, así que los reemplazos del mod (por ejemplo, los selectores de monstruos de BlooM sobre los números de Doom) se aplican igual que en un mapa hecho a mano.
-- Las bibliotecas ACS globales del mod (`LOADACS`) se ejecutan en esos mapas; las salas no llevan ACS propio.
+- Las bibliotecas ACS globales del mod (`LOADACS`) se ejecutan en esos mapas. Desde la FASE 1.6, parte 2 (2026-12-07), una pieza puede llevar sus propios scripts: cada copia es un módulo ACS más del mapa, cargado tras el `BEHAVIOR` del mapa y antes de las bibliotecas, con nombre `UZBPnnnn` ([PREFAB_SPEC.md](PREFAB_SPEC.md) §6b). La partida guardada comprueba el número, el nombre y el tamaño de los módulos, y la misma semilla los reconstruye iguales.
+- La traducción de números de las copias solo actúa mientras corre código de una copia; con el modo procedural desactivado no hay copias y las búsquedas de etiquetas, ID de línea, TID y polyobjects del motor no cambian (comprobado: `puke 20000` en MAP01 de Doom II con la muestra cargada da «Unknown script 20000»).
 - `uzbloom.pk3` registra los números de editor 32740–32742 (`UZBPrefabInfo`, `UZBPrefabSlot`, `UZBPrefabSpot`) para Ultimate Doom Builder. En un mapa normal esas cosas desaparecen al aparecer. Un mod que use los mismos números para sus actores los sustituye con su propio MAPINFO, y entonces no debe usarlos como marcas de prefab.
 - Con `generator = "obsidian-v20"` (el `PROCINFO` del motor) nada cambia: el generador v20 y su paridad no se tocan.
 

@@ -12,7 +12,7 @@ parity test with Node: uzb_prefab json and the module must give the same verdict
 import argparse, os, pathlib, subprocess, sys, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-SOURCES = ['prefab_udmf.cpp', 'prefab_specials.cpp', 'prefab_geom.cpp', 'prefab.cpp', 'prefab_check.cpp', 'prefab_wasm.cpp']
+SOURCES = ['prefab_udmf.cpp', 'prefab_specials.cpp', 'prefab_acs.cpp', 'prefab_geom.cpp', 'prefab.cpp', 'prefab_check.cpp', 'prefab_wasm.cpp']
 BEGIN = '<script id="uzb-validator">'
 END = '</script>'
 
@@ -33,8 +33,8 @@ def main():
         out = pathlib.Path(tmp) / 'uzb_validator.js'
         cmd = [str(empp), '-O2', '-std=c++20', '-fexceptions'] + [str(ROOT / 'src/procedural/prefab' / s) for s in SOURCES] + [
             '-o', str(out), '-sMODULARIZE=1', '-sEXPORT_NAME=UZBValidator', '-sSINGLE_FILE=1', '-sENVIRONMENT=web,node',
-            '-sALLOW_MEMORY_GROWTH=1', '-sFILESYSTEM=0', '-sEXPORTED_FUNCTIONS=_uzb_check,_malloc,_free',
-            '-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,lengthBytesUTF8']
+            '-sALLOW_MEMORY_GROWTH=1', '-sFILESYSTEM=0', '-sEXPORTED_FUNCTIONS=_uzb_check,_uzb_check_scripts,_malloc,_free',
+            '-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8']
         subprocess.run(cmd, check=True, env=env, shell=empp.suffix == '.bat')
         js = out.read_text(encoding='utf-8')
     if '</script' in js.lower():

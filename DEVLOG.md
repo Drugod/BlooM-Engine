@@ -1026,3 +1026,33 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 
 - El responsable probó `Ctrl+A` y `Ctrl+D` en la vista 3D sobre paredes, suelos y techos y lo dio por correcto. Queda cerrado. Siguen sin prueba manual el panel de propiedades, los papeles automáticos y `BlockedExit`.
 - El responsable abrió también el lanzador sin banderas y se ve bien. Queda cerrado.
+
+### FASE 1.6, parte 2: scripts ACS de cada pieza (2026-12-07)
+
+Pedida por el responsable («completa la fase 1.6 parte 2 mientras yo sigo con las piezas»). Contrato en [PREFAB_SPEC.md](PREFAB_SPEC.md) §6b.
+
+- **Diseño elegido.** Ya no se reescriben los literales al compilar (el plan del 2026-12-03). Cada copia de una pieza con `BEHAVIOR` se carga como un módulo ACS propio y el motor traduce los números de la pieza mientras corre su código. Así el autor escribe sus scripts como si la pieza estuviera sola, sin funciones ni parámetros especiales, y cada copia tiene sus variables de mapa.
+- **Ensamblador y validador** (`src/procedural/prefab`):
+  - `prefab_acs.cpp`: lector del directorio de scripts de un `BEHAVIOR` (ACS0, ACSE, ACSe y la cabecera de ACC 1.60) y `AcsCopy`.
+  - Especiales de scripts (80–85 y 226, también con `arg0str`) y de polyobjects (1–8, 59, 86–93 y 283) en la tabla. 88 y 89 mueven su punto con la pieza.
+  - Cosas 9300–9303 (el ángulo es el número del polyobject: se renumera y no se gira) y `SkyPicker` 9081 (su `arg0` es un TID).
+  - Diagnósticos `ScriptMissing`, `ScriptOtherMap`, `ScriptNotStarted` (aviso), `ScriptNumber`, `IdTooHigh`, `BadPolyobject` y `BadBehavior`.
+  - Todas las etiquetas, ID de línea y TID del mapa montado empiezan en 10000, y los polyobjects en 1000. **Receta 11**: los mapas cambian de numeración, no de forma.
+  - Progresión: una línea que arranca un script de la pieza da por movidos los sectores con etiqueta de su copia (`user_uzbacs`).
+- **Motor:**
+  - `proc_campaign.cpp` guarda las copias de cada mapa;
+  - `FBehaviorContainer::LoadPrefabCopies` (antes de las bibliotecas) carga un módulo por copia desde memoria y `FBehavior::MakePieceCopy` renumera sus scripts y los deja cerrados;
+  - `proc_acs_pieces.cpp` traduce mientras corre el código de una copia, en las búsquedas de `g_levellocals.h`, `SetTID`, `IsTIDUsed`, `GetPolyobj`, `P_StartScript`, `P_SuspendScript`, `P_TerminateScript` y las esperas de scripts.
+- **Prefab Forge:** el validador WebAssembly r12 recibe los scripts compilados (`uzb_check_scripts`); una pieza con scripts se compila sola antes de validarla si ACC está a mano; los diagnósticos nuevos salen en castellano con su explicación; los polyobjects y las líneas de scripts de una pieza con scripts ya no se marcan como no admitidos; manual, apartado 17.
+- **Herramientas de prueba:** `make_acs_piece_sample.py` (la muestra genérica con dos piezas con scripts compilados con ACC, una con un polyobject) y `smoke_acs_pieces.ps1`. `uzb_prefab json` lee también el `BEHAVIOR` de cada mapa.
+- **Instalado:** motor en `build-runtime-phase1.5`.
+- **Copias de seguridad:** fuentes en `build-phase16/copias/motor-antes-acs-piezas`, documentos en `docs-antes-acs-piezas`, motor anterior en `runtime-antes-acs-piezas`, Forge en `forge-antes-acs-piezas`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Conectores bajos y receta 12 (2026-12-07)
+
+- **Problema del responsable:** en su pieza MAP01, el conector de la línea 202 no aparecía nunca. Tiene 71 de altura libre. El validador solo da el aviso `LowConnector`, como dice la especificación (entre la altura de paso y 72), pero el ensamblador exigía 72 en las juntas, los pasillos generados y los cuartos de salida.
+- **Cambio:** el ensamblador pide ahora la altura de paso: 28, o 56 con `crouch = 0` (`Builder::PassHeight`). Un pasillo que sale de un conector de menos de 72 tiene 128 de alto, para que no herede el techo bajo. Los portales entre grupos siguen pidiendo 72. Receta 12.
+- **Pruebas:** `TestLowConnector` en `prefab_tests`.
+- **Copias de seguridad:** `build-phase16/copias/antes-conector-bajo` (fuentes y documentos) y `runtime-antes-conector-bajo` (motor anterior).
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.

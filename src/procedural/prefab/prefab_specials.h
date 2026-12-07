@@ -8,7 +8,8 @@
 
 namespace BloomProc::Prefab
 {
-enum class Ref : uint8_t { None, Tag, Line, Tid };
+// Script: an ACS script number (the name in arg0str); Poly: a polyobject number (FASE 1.6, part 2)
+enum class Ref : uint8_t { None, Tag, Line, Tid, Script, Poly };
 
 enum class Effect : uint8_t
 {
@@ -17,6 +18,7 @@ enum class Effect : uint8_t
 	Move,	  // moves floors or ceilings of the tagged sectors (lifts, stairs...)
 	Teleport, // moves the player to a thing (TID) or a tagged sector
 	Exit,	  // ends the level
+	Script,	  // runs an ACS script of the piece: may move any tagged sector of the piece (FASE 1.6, part 2)
 };
 
 enum class Support : uint8_t { Yes, Polyobject, Acs, Portal, Unknown };
@@ -33,6 +35,8 @@ struct SpecialInfo
 	int heightArg = -1; // absolute height (adjusted when a prefab moves up or down)
 	int heightNeg = -1; // argument that makes heightArg negative
 	int heightScale = 1;
+	int mapArg = -1;	// ACS: the argument with the map of the script (0: this map)
+	int pointArg = -1;	// Polyobj_MoveTo: x in this argument and y in the next, in map units (moved with the piece)
 };
 
 // The information of a special; Support::Unknown for numbers not in the table

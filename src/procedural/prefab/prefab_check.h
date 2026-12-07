@@ -11,5 +11,7 @@
 namespace BloomProc::Prefab
 {
 std::string JsonString(const std::string& s);
-std::string CheckJson(const std::string& name, const std::string& textmap, const PrefabEnv& env = {});
+// behavior: the compiled scripts of the piece (BEHAVIOR), when it has them (FASE 1.6, part 2)
+std::string CheckJson(const std::string& name, const std::string& textmap, const PrefabEnv& env = {},
+	const std::vector<uint8_t>* behavior = nullptr);
 }

@@ -35,7 +35,15 @@ BlooM original y BlooM Eternal son mods PK3 que requieren un IWAD compatible. Es
   - `bloom_proc_tests` (objetivo antiguo de `src/procedural/tests`) no enlaza: incluye `proc_provider.cpp`, que depende de v20 desde la fase 1.2.9. El ejecutable más reciente es del 2026-11-30. No afecta a esta fase.
 - Prefab Forge 1.0, editor de scripts ACS:
   - **Licencia de ACC:** el código de ACC procede del de Raven Software, publicado en 1999 con una licencia restrictiva y nunca vuelto a publicar con licencia GPL. Por eso el compilador en WebAssembly (`uzb-acc.js`) no va dentro de `prefabforge/index.html` ni en Git. **Decisión del responsable (2026-12-06):** UZBloom no distribuye ACC; cada usuario consigue el suyo o usa el que ya tenga (por ejemplo, generándolo con `build_acc_wasm.py`).
-  - **Scripts de las piezas:** se editan, se compilan y van en `prefabs.wad`, pero el motor todavía no los carga y el validador sigue rechazando las especiales ACS de las piezas. Ejecutarlos es la parte 2 de la FASE 1.6, en pausa.
+  - **Scripts de las piezas** (FASE 1.6, parte 2, 2026-12-07): el motor los ejecuta, el validador los comprueba y Prefab Forge los compila antes de validar. Límites:
+    - no se traducen las coordenadas ni los ángulos que escribe el script, y la pieza puede estar girada;
+    - un TID que el script se invente y que no esté en la pieza es el mismo en todas las copias;
+    - no se traducen los valores que devuelven las funciones ni los números que el script pase a funciones de otra biblioteca (el contexto es el del código que corre: dentro de una función de otro módulo no hay traducción);
+    - el modelo de progresión supone que el script de una línea mueve los sectores con etiqueta de su copia; si el script abre algo distinto, o nada, el ensamblador puede dar por bueno un mapa que no se completa;
+    - las llaves que compruebe el script (`CheckInventory`) no las ve el modelo de progresión;
+    - las líneas de un polyobject en el vacío cuentan como parte de la pieza en las pruebas de solape por cruce de líneas, pero, según el código (sin prueba que lo reproduzca), un polyobject que quede entero dentro de otra sala sin cruzar ninguna línea no se detecta;
+    - en el validador de Prefab Forge solo cuentan los últimos scripts compilados; sin ACC a mano, una pieza con scripts da `ScriptMissing`;
+    - el responsable no lo ha probado todavía en una partida.
   - **Fuera de ACC:** no hay compiladores alternativos (BCC, GDCC) ni la configuración de otros lenguajes que tiene UDB (DECORATE, ZScript...).
   - **Ayuda:** la pista de argumentos solo da cuántos admite cada especial o función interna. Sus nombres solo salen si la función está definida en el propio texto.
   - **Mapa de origen exportado:** se escribe siempre en UDMF; un mapa de formato Doom o Hexen sale convertido.
@@ -128,7 +136,7 @@ La exportación requiere enlaces duros dentro del directorio de salida. En caso 
 | R02 | Geometría activa alterada con punteros/BSP/blockmap obsoletos | Alta: modelo intermedio por índices y cargador original |
 | R03 | Añadir recursos a mitad de partida no recompila ni revalida todos los registros | Alta: fijar contenido de la sesión; no confundir `AddFromBuffer` con hot reload completo |
 | R04 | Actores del catálogo no aptos para aparecer o sin DoomEdNum | Alta: perfiles explícitos, filtros originales y futura resolución acotada |
-| R05 | Prefabs con tags, TIDs, argumentos o ACS que no se pueden remapear genéricamente | Alta: subconjunto admitido y contratos por característica; rechazar lo no soportado. FASE 1.5: tabla de especiales con el significado de cada argumento; el validador rechaza polyobjects, ACS, portales y especiales desconocidos |
+| R05 | Prefabs con tags, TIDs, argumentos o ACS que no se pueden remapear genéricamente | Alta: subconjunto admitido y contratos por característica; rechazar lo no soportado. FASE 1.5: tabla de especiales con el significado de cada argumento; el validador rechaza polyobjects, ACS, portales y especiales desconocidos. FASE 1.6, parte 2: polyobjects y scripts de la propia pieza admitidos (renumerados y traducidos por copia) |
 | R06 | Semilla igual produce otro mapa tras cambiar contenido, orden o algoritmo | Alta: receta versionada, orden canónico y artefacto persistente |
 | R07 | Guardados/hubs referencian geometría distinta o descartada | Alta: conservar mapa exacto antes de restaurar; no omitir checksum original |
 | R08 | Clientes generan mapas/actores distintos; RNG procedural altera simulación | Alta: RNG separado, hash explícito y barrera de carga; pruebas de varios procesos |
@@ -150,7 +158,7 @@ No se ha encontrado una API de proveedor procedural terminada: `AddAdditionalFil
 | D05 | Actores sin número de editor | Limitar POC a números existentes; diseñar resolución por clase sin colisiones globales después | Antes del catálogo público |
 | D06 | Persistencia y campañas infinitas | Conservar receta y artefacto exacto; definir retención, compatibilidad y migraciones | Antes de campañas persistentes |
 | D07 | Cooperativo procedural | Anfitrión determina receta/artefacto; decidir generación verificada, transferencia o ambas; negociar capacidades | Antes de habilitar red procedural |
-| D08 | Subconjunto inicial de prefabs | Estáticos, conectores explícitos, rotaciones limitadas y especiales enumerados; excluir inicialmente ACS opaco y portales complejos | Resuelta en FASE 1.5 ([PREFAB_SPEC.md](PREFAB_SPEC.md)); el responsable decidió además salas sin ACS propio |
+| D08 | Subconjunto inicial de prefabs | Estáticos, conectores explícitos, rotaciones limitadas y especiales enumerados; excluir inicialmente ACS opaco y portales complejos | Resuelta en FASE 1.5 ([PREFAB_SPEC.md](PREFAB_SPEC.md)); el responsable decidió además salas sin ACS propio, regla que la FASE 1.6 (parte 2) sustituyó por scripts propios de cada pieza |
 | D09 | Ubicación del jefe de cada episodio de Eternal | Sin decisión: séptimo mapa o mapa adicional | Diseño de contenido; no bloquea habitación |
 | D10 | Distribución de contenido de Eternal | PK3 dependiente de IWAD; decidir cómo reutiliza los recursos de BlooM original sin convertirlos en dependencia del motor | Antes de distribuir contenido |
 

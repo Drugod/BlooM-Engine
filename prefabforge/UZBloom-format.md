@@ -239,8 +239,7 @@ Hay dos formas:
 
   Un especial desconocido con argumentos no nulos da el error `UnsupportedSpecial`. La lista exacta está en `src/procedural/prefab/prefab_specials.cpp`; ante la duda, el validador decide.
 - **No admitidos en la versión 1** (error `UnsupportedSpecial` o `UnsupportedThing`):
-  - **polyobjects:** especiales 1–8, 59, 86–93 y 283; cosas 9300–9303;
-  - **ACS por sala:** especiales 80–85, 158 y 226; `arg0str`; lumps `BEHAVIOR`/`SCRIPTS`. Las bibliotecas ACS globales del mod (`LOADACS`) sí funcionan en el mapa final;
+  - **FraggleScript** (158) y `arg0str` en un especial que no arranca scripts. Desde la FASE 1.6, parte 2 (2026-12-07), los polyobjects y los scripts ACS de la propia pieza sí se admiten (véase `PREFAB_SPEC.md`, §6 y §6b). Las bibliotecas ACS globales del mod (`LOADACS`) también funcionan en el mapa final;
   - **portales:** especiales 51, 57 y 301;
   - **cámaras:** cosas 9070–9075;
   - **puertas o especiales con cerradura** (`Door_LockedRaise` 13 con cerradura, `Generic_Door` 202 con cerradura, o `locknumber`): las cerraduras y las llaves las pone el motor en las juntas. Dentro de un prefab, las puertas van sin llave.
@@ -317,8 +316,15 @@ warning blm02.wad:BLM02009 [RemovedThing] thing 11: key removed (the assembler p
 | `BadSlot` | `user_place` no válido |
 | `BadSpot` | `user_spot` no válido |
 | `BadConnector` | conector de dos caras, fuera de 64–512, sin 72 de altura libre, delante de un sector mortal, con un especial, con una línea en la franja de 32, o `user_conn` distinto de `open`/`door` |
-| `UnsupportedSpecial` | polyobject, ACS, portal, especial desconocido, o puerta con cerradura |
-| `UnsupportedThing` | polyobject o cámara |
+| `UnsupportedSpecial` | FraggleScript (158), `arg0str` en un especial que no arranca scripts, portal, especial desconocido, o puerta con cerradura |
+| `UnsupportedThing` | cámara (9070–9075) |
+| `ScriptMissing` | una línea o cosa arranca un script que la pieza no tiene en su `BEHAVIOR` |
+| `ScriptOtherMap` | una línea arranca un script de otro mapa (la pieza solo arranca los suyos, mapa 0) |
+| `ScriptNumber` | un script con número de 20000 o más |
+| `IdTooHigh` | etiqueta, ID de línea o TID de 10000 o más en una pieza con scripts; polyobject de 1000 o más |
+| `BadPolyobject` | un polyobject sin su ancla, su punto de inicio o sus líneas |
+| `BadBehavior` | el `BEHAVIOR` no se puede leer |
+| `ScriptNotStarted` (aviso) | un script `OPEN`, `ENTER` u otro tipo que no arranca solo en el mapa procedural |
 | `DanglingReference` | tag, ID de línea o TID sin destino dentro del prefab |
 | `Unreachable` | un conector no alcanza a los demás, o un punto o la salida no se alcanzan |
 | `BadGeometry` | líneas que se cruzan |

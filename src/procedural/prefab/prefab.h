@@ -5,11 +5,13 @@
 // tags, line ids and thing ids.
 #pragma once
 
+#include "prefab_acs.h"
 #include "prefab_geom.h"
 #include "prefab_udmf.h"
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -97,6 +99,10 @@ struct Prefab
 	std::vector<int> controlVertices;
 	std::vector<Diagnostic> diags;
 	uint64_t hash = 0;
+	// its ACS scripts (FASE 1.6, part 2): the BEHAVIOR lump after its TEXTMAP and the scripts in it
+	std::shared_ptr<const std::vector<uint8_t>> behavior;
+	AcsObject acs;
+	bool HasScripts() const { return behavior && acs.ok; }
 
 	int AxisConnectors() const
 	{
@@ -121,7 +127,9 @@ struct PrefabEnv
 	double jump = 32;	// the highest ledge climbed by jumping (PROCINFO jump; 0: no jumping)
 };
 
-Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env);
+// behavior: the BEHAVIOR lump of the map, when it has one (FASE 1.6, part 2)
+Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env,
+	const std::vector<uint8_t>* behavior = nullptr);
 // every UDMF map of a WAD
 std::vector<Prefab> LoadPrefabWad(const std::vector<uint8_t>& wad, const std::string& source, const PrefabEnv& env);
 
@@ -135,15 +143,20 @@ struct Xform
 	Vec2 Turn(Vec2 v) const; // rotation only
 };
 
+// the new numbers of the assembled map (from AssembledIdBase since FASE 1.6, part 2: never one of a piece with
+// scripts), and the copies of pieces with scripts
 struct IdAllocator
 {
-	int tag = 1, line = 1, tid = 1;
+	int tag = AssembledIdBase, line = AssembledIdBase, tid = AssembledIdBase, poly = AssembledPolyBase, script = AcsScriptBase;
+	int acsCopy = 0;
 };
 
 struct InstanceInfo
 {
 	size_t vertex = 0, line = 0, side = 0, sector = 0, thing = 0; // first index in the map
 	size_t lines = 0, sectors = 0;
+	// a piece with scripts: its copy, with the numbers of the piece and those of the copy (FASE 1.6, part 2)
+	std::shared_ptr<AcsCopy> acs;
 };
 
 // Appends the prefab, transformed and with new ids, to out. Things that

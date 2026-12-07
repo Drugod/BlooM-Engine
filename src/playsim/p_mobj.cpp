@@ -3599,7 +3599,7 @@ void AActor::SetTID (int newTID)
 		return;
 	}
 
-	tid = newTID;
+	tid = BloomProc::PieceAcsId(BloomProc::AcsId::Tid, newTID); // UZBloom (FASE 1.6, part 2): a thing id of a prefab copy
 
 	AddToHash();
 }
@@ -3615,6 +3615,7 @@ void AActor::SetTID (int newTID)
 
 bool FLevelLocals::IsTIDUsed(int tid, bool clientside)
 {
+	tid = BloomProc::PieceAcsId(BloomProc::AcsId::Tid, tid); // UZBloom (FASE 1.6, part 2)
 	AActor *probe = clientside ? ClientSideTIDHash[tid & 127] : TIDHash[tid & 127];
 	while (probe != NULL)
 	{

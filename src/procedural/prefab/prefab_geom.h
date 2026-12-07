@@ -28,6 +28,7 @@ struct GLine
 	int args[5] = {0, 0, 0, 0, 0};
 	int lock = 0;
 	std::vector<int> ids; // line ids (id, moreids)
+	int acsCopy = 0;	  // the copy of a piece with scripts the line belongs to (user_uzbacs; 0: the piece itself)
 	bool blocking = false, use = false, cross = false, impact = false, repeat = false;
 	// floor and ceiling heights at the line on each side (slopes, vertex
 	// heights and Plane_Align taken into account)
@@ -51,6 +52,7 @@ struct GSector
 	double swimTop = -1e18; // top of the water (swimmable 3D floors)
 	int hazard = 0;			// 0 safe, 1 hurts (nukage, lava...), 2 kills at once (Damage_InstantDeath)
 	std::vector<int> ids;
+	int acsCopy = 0; // as GLine::acsCopy
 	std::vector<int> boundary; // lines with this sector on exactly one side
 	double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
 	double area = 0;

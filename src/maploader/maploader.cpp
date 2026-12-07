@@ -2988,6 +2988,8 @@ void MapLoader::LoadLevel(MapData *map, const char *lumpname, int position)
 		Level->flags2 |= LEVEL2_DUMMYSWITCHES;
 	}
 
+	// UZBloom (FASE 1.6, part 2): the copies of prefabs with ACS scripts of a generated map
+	Level->Behaviors.LoadPrefabCopies(lumpname);
 	Level->Behaviors.LoadDefaultModules();
 	LoadMapinfoACSLump();
 

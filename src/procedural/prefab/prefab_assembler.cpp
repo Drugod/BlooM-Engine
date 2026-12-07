@@ -232,9 +232,12 @@ public:
 	}
 
 	bool Run(std::string& failure);
+	// the least headroom of a joint, a hallway or an exit closet: under it nobody gets through (LowConnector)
+	double PassHeight() const { return opt.crouch ? 28 : 56; }
 	UdmfDoc out;
 	AssembleStats stats;
 	std::map<std::string, PieceTries> pieceTries; // how each prefab fared (AssembleResult::tries)
+	std::vector<std::shared_ptr<const AcsCopy>> acsCopies; // the copies of pieces with scripts (FASE 1.6, part 2)
 	std::string details;
 
 private:
@@ -254,6 +257,13 @@ private:
 	Vec2 start;
 	int startAngle = 90;
 	IdAllocator ids;
+	// a prefab into the map (Instance), keeping its copy when it has scripts
+	InstanceInfo Copy(const Prefab& p, const Xform& xf, const std::function<bool(const Block&)>& filter = {})
+	{
+		InstanceInfo info = Instance(p, xf, ids, out, filter);
+		if (info.acs) acsCopies.push_back(info.acs);
+		return info;
+	}
 
 	bool LevelOk(const Prefab& p) const { return opt.level >= p.minLevel && opt.level <= p.maxLevel; }
 	// repeat: a prefab already placed opt.maxRepeat times is not used again in this map (the pieces the assembler
@@ -362,7 +372,7 @@ bool Builder::TryCorridor(int room, int conn, const std::string& zone)
 {
 	const Connector ca = rooms[size_t(room)].conns[size_t(conn)];
 	const double w = std::min(ca.len, 192.0);
-	if (w < 64 || ca.ceil - ca.floor < 72) return false;
+	if (w < 64 || ca.ceil - ca.floor < PassHeight()) return false;
 	const Block& src = rooms[size_t(room)].p->doc.sectors[size_t(ca.sector)];
 	const Vec2 dir = Mul(Sub(ca.b, ca.a), 1.0 / ca.len), mid = Mul(Add(ca.a, ca.b), 0.5);
 	const double lengths[] = {128, 192, 256, 320, 384};
@@ -388,7 +398,7 @@ bool Builder::TryCorridor(int room, int conn, const std::string& zone)
 		  << "linedef { v1 = 4; v2 = 5; sidefront = 4; blocking = true; }\n"
 		  << "linedef { v1 = 5; v2 = 0; sidefront = 5; blocking = true; user_conn = \"open\"; }\n";
 		for (int i = 0; i < 6; ++i) t << "sidedef { sector = 0; texturemiddle = \"" << (ca.wall.empty() ? "-" : ca.wall) << "\"; }\n";
-		t << "sector { heightfloor = 0; heightceiling = " << std::min(ca.ceil - ca.floor, 160.0) << "; texturefloor = \"" << src.Str("texturefloor", "-")
+		t << "sector { heightfloor = 0; heightceiling = " << (ca.ceil - ca.floor < 72 ? 128.0 : std::min(ca.ceil - ca.floor, 160.0)) << "; texturefloor = \"" << src.Str("texturefloor", "-")
 		  << "\"; textureceiling = \"" << src.Str("textureceiling", "-") << "\"; lightlevel = " << src.Int("lightlevel", 160) << "; }\n";
 		closets.push_back(MakePrefab("uzbloom", "HALLWAY", t.str(), PrefabEnv{opt.classify}));
 		const Prefab& H = closets.back();
@@ -437,7 +447,7 @@ bool Builder::TryCloset(int room, int conn, const std::string& zone)
 	if (!P.usable || P.conns.size() != 1) return false;
 	Xform xf;
 	xf.dz = ca.floor;
-	if (std::min(ca.ceil, 128 + xf.dz) - ca.floor < 72 || Collides(P, xf)) return false;
+	if (std::min(ca.ceil, 128 + xf.dz) - ca.floor < PassHeight() || Collides(P, xf)) return false;
 	const Vec2 c0 = Add(Sub(mid, Mul(dir, w / 2)), Mul(ca.n, Gap / 2)), c1 = Add(Add(mid, Mul(dir, w / 2)), Mul(ca.n, Gap / 2));
 	if (grid.Near(c0, c1, Gap / 2 - 0.5)) return false;
 	Place(&P, xf, zone, room, conn, 0);
@@ -752,7 +762,7 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& al
 				xf.dx = target.x - midB.x;
 				xf.dy = target.y - midB.y;
 				xf.dz = ca.floor - cb.floor;
-				if (std::min(ca.ceil, cb.ceil + xf.dz) - ca.floor < 72) { ++why[2]; continue; }
+				if (std::min(ca.ceil, cb.ceil + xf.dz) - ca.floor < PassHeight()) { ++why[2]; continue; }
 				if (Collides(*p, xf)) { ++why[3]; continue; }
 				{
 					// nothing else in the gap of the joint
@@ -1025,7 +1035,7 @@ void Builder::BuildGeometry()
 		auto& R = rooms[r];
 		const bool keep = R.p->keepThings;
 		const auto& cls = opt.classify;
-		R.inst = Instance(*R.p, R.xf, ids, out, [&](const Block& t) {
+		R.inst = Copy(*R.p, R.xf, [&](const Block& t) {
 			const int c = cls ? cls(t.Int("type")) : Decoration;
 			if (c & (PlayerStart | Key)) return false;
 			if (c & (Monster | Pickup)) return keep;
@@ -1405,7 +1415,7 @@ void Builder::PlaceDecor(const MapGeom& g, const ProgressResult& open)
 					if (!ok) break;
 				}
 				if (!ok) continue;
-				const InstanceInfo inst = Instance(*d, xf, ids, out);
+				const InstanceInfo inst = Copy(*d, xf);
 				lineRoom.resize(out.lines.size(), -1);
 				const Block& H = out.sectors[size_t(host)];
 				for (size_t s2 = inst.sector; s2 < inst.sector + inst.sectors; ++s2)
@@ -1428,7 +1438,7 @@ void Builder::PlaceDecor(const MapGeom& g, const ProgressResult& open)
 			}
 			else
 			{
-				Instance(*d, xf, ids, out);
+				Copy(*d, xf);
 				lineRoom.resize(out.lines.size(), -1);
 				++stats.decorActors;
 			}
@@ -1606,7 +1616,7 @@ void Builder::PlaceSkybox()
 	xf.dy = minY - p->minY;
 	bool camera = false;
 	const size_t first = out.things.size();
-	Instance(*p, xf, ids, out, [&](const Block& t) {
+	Copy(*p, xf, [&](const Block& t) {
 		if (t.Int("type") == SkyViewpointThing)
 		{
 			if (camera) return false;
@@ -2235,7 +2245,15 @@ AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
 	{
 		Builder b(catalog, options, attempt, attempt + 1 == std::max(1, options.attempts));
 		std::string failure;
-		const bool ok = b.Run(failure);
+		bool ok = false;
+		try
+		{
+			ok = b.Run(failure);
+		}
+		catch (const std::exception& e)
+		{
+			failure = e.what();
+		}
 		for (const auto& [name, t] : b.pieceTries)
 		{
 			PieceTries& all = result.tries[name];
@@ -2248,6 +2266,7 @@ AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
 		{
 			result.doc = std::move(b.out);
 			result.stats = b.stats;
+			result.acs = b.acsCopies;
 			result.ok = ok;
 			result.attempt = attempt;
 			if (!ok) result.failures.push_back("attempt " + std::to_string(attempt) + ": " + failure);
@@ -2264,6 +2283,7 @@ AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
 			if (s.horizons) r << "; " << s.horizons << " sky walls";
 			if (s.portals) r << "; " << s.portals << " portals (" << s.ownPortals << " in the same piece, " << s.heightPortals << " between heights)";
 			if (s.closedGroups) r << "; " << s.closedGroups << " connector groups closed";
+			if (!result.acs.empty()) r << "; " << result.acs.size() << " copies of pieces with ACS scripts";
 			if (!s.events.empty())
 			{
 				r << "; events";

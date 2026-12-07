@@ -31,7 +31,10 @@ namespace BloomProc::Prefab
 //   marked walls in a row are one connector only when their floors are at most 24 apart
 // 10 (2026-12-05): a piece with several groups of connectors goes only where every group is joined by a portal to
 //   its own piece (no portals to other rooms; asked by the user, safer); the start room too
-constexpr int AssemblerRecipe = 10;
+// 11 (2026-12-07): ids of the assembled map from 10000 (polyobjects from 1000); copies of pieces with ACS scripts
+// 12 (2026-12-07): a joint, a hallway or an exit closet needs the passage height (28, or 56 without crouching), not 72,
+//   as PREFAB_SPEC says (LowConnector is a warning); a hallway from a connector under 72 is 128 high
+constexpr int AssemblerRecipe = 12;
 
 struct Catalog
 {
@@ -142,6 +145,9 @@ struct AssembleResult
 	std::vector<std::string> failures; // one per rejected attempt
 	AssembleStats stats;
 	std::map<std::string, PieceTries> tries; // by the map name of the prefab, over every attempt
+	// the copies of pieces with scripts, in the order of the map (FASE 1.6, part 2): the engine loads each BEHAVIOR
+	// as a module of its own and translates the numbers of the piece into those of the copy while its scripts run
+	std::vector<std::shared_ptr<const AcsCopy>> acs;
 	std::string report;
 	double ms = 0;
 };

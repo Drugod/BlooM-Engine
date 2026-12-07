@@ -57,6 +57,7 @@ MapGeom::MapGeom(const UdmfDoc& doc, double pass, double jump) : passHeight(pass
 		sectors[i].floor = s.Num("heightfloor");
 		sectors[i].ceil = s.Num("heightceiling");
 		sectors[i].ids = ParseIds(s);
+		sectors[i].acsCopy = s.Int("user_uzbacs", 0);
 		// sector specials of the zdoom UDMF namespace (src/playsim/p_lnspec.h)
 		const int special = s.Int("special"), base = special & 0xff, amount = s.Int("damageamount");
 		if (base == 115 || amount >= 1000) sectors[i].hazard = 2;
@@ -87,6 +88,7 @@ MapGeom::MapGeom(const UdmfDoc& doc, double pass, double jump) : passHeight(pass
 		g.impact = l.Flag("impact") || l.Flag("playerpush");
 		g.repeat = l.Flag("repeatspecial");
 		g.ids = ParseIds(l);
+		g.acsCopy = l.Int("user_uzbacs", 0);
 		const auto& info = FindSpecial(g.special);
 		g.lock = l.Int("locknumber", 0);
 		if (!g.lock && info.lockArg >= 0) g.lock = g.args[info.lockArg];
@@ -523,6 +525,14 @@ ProgressResult ExploreFrom(const MapGeom& g, int startSector, const std::vector<
 				else
 					for (int s : g.TaggedSectors(l.args[0])) moved[size_t(s)] = 1;
 				// spaces next to moved sectors may open
+				for (size_t s = 0; s < ns; ++s)
+					for (int k = 0; k < int(g.sectors[s].spaces.size()); ++k)
+						if (reachedNode[size_t(base[s] + k)]) expand(int(s), k);
+				break;
+			case Effect::Script:
+				// what a script does is not known: it may move any tagged sector of its piece (FASE 1.6, part 2)
+				for (size_t s = 0; s < ns; ++s)
+					if (!g.sectors[s].ids.empty() && g.sectors[s].acsCopy == l.acsCopy) moved[s] = 1;
 				for (size_t s = 0; s < ns; ++s)
 					for (int k = 0; k < int(g.sectors[s].spaces.size()); ++k)
 						if (reachedNode[size_t(base[s] + k)]) expand(int(s), k);

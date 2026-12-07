@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 
 namespace BloomProc::Prefab
 {
@@ -98,7 +100,8 @@ Vec2 Xform::Apply(Vec2 p) const
 	return {r.x + dx, r.y + dy};
 }
 
-Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env)
+Prefab MakePrefab(const std::string& source, const std::string& map, const std::string& textmap, const PrefabEnv& env,
+	const std::vector<uint8_t>* behavior)
 {
 	Prefab p;
 	p.source = source;
@@ -106,6 +109,13 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 	p.id = source + ":" + map;
 	p.hash = Fnv1a(textmap.data(), textmap.size());
 	Checker c{p};
+	if (behavior && !behavior->empty())
+	{
+		p.behavior = std::make_shared<const std::vector<uint8_t>>(*behavior);
+		p.hash = Fnv1a(behavior->data(), behavior->size(), p.hash);
+		p.acs = ReadAcsObject(*behavior);
+		if (!p.acs.ok) c.Add("BadBehavior", true, "BEHAVIOR: " + p.acs.error);
+	}
 	try
 	{
 		p.doc = ParseUdmf(textmap);
@@ -201,6 +211,16 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		for (int id : Ids(l)) lineIds.insert(id);
 	for (const auto& t : p.doc.things)
 		if (const int id = t.Int("id")) tids.insert(id);
+	// polyobjects (FASE 1.6, part 2): the number is the angle of the anchor (9300) and of the start spot (9301-9303)
+	std::map<int, int> polyAnchors, polySpots;
+	std::set<int> polys;
+	for (const auto& t : p.doc.things)
+	{
+		const int type = t.Int("type");
+		if (type == 9300) ++polyAnchors[t.Int("angle")];
+		if (type >= 9301 && type <= 9303) ++polySpots[t.Int("angle")];
+		if (type >= 9300 && type <= 9303) polys.insert(t.Int("angle"));
+	}
 	auto checkSpecial = [&](const Block& b, const std::string& where) {
 		const int special = b.Int("special");
 		if (!special) return;
@@ -215,15 +235,31 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			const int v = b.Int("arg" + std::to_string(a));
 			if (!v) continue;
 			const Ref r = info.args[a];
-			const bool ok = r == Ref::None || (r == Ref::Tag && tags.count(v)) || (r == Ref::Line && lineIds.count(v)) || (r == Ref::Tid && tids.count(v));
+			if (r == Ref::Script) continue; // below
+			const bool ok = r == Ref::None || (r == Ref::Tag && tags.count(v)) || (r == Ref::Line && lineIds.count(v)) || (r == Ref::Tid && tids.count(v)) ||
+				(r == Ref::Poly && polys.count(v));
 			if (!ok)
 				c.Add("DanglingReference", true,
 					where + ": special " + std::to_string(special) + " arg" + std::to_string(a) + " = " + std::to_string(v) + " has no " +
-						(r == Ref::Tag ? "sector tag" : r == Ref::Line ? "line id" : "thing id") + " in the prefab");
+						(r == Ref::Tag ? "sector tag" : r == Ref::Line ? "line id" : r == Ref::Poly ? "polyobject" : "thing id") + " in the prefab");
+		}
+		// a script of the piece (FASE 1.6, part 2): by number, or by name in arg0str
+		if (info.args[0] == Ref::Script)
+		{
+			const bool named = b.Has("arg0str");
+			const std::string what = named ? "script \"" + b.Str("arg0str") + "\"" : "script " + std::to_string(b.Int("arg0"));
+			if (!p.HasScripts())
+				c.Add("ScriptMissing", true, where + ": special " + std::to_string(special) + " runs " + what + ", but the piece has no compiled scripts (BEHAVIOR)");
+			else if (named ? !p.acs.Find(b.Str("arg0str")) : !p.acs.Find(b.Int("arg0")))
+				c.Add("ScriptMissing", true, where + ": special " + std::to_string(special) + " runs " + what + ", which is not in the BEHAVIOR of the piece");
+			if (info.mapArg >= 0 && b.Int("arg" + std::to_string(info.mapArg)))
+				c.Add("ScriptOtherMap", true,
+					where + ": special " + std::to_string(special) + " runs a script of map " + std::to_string(b.Int("arg" + std::to_string(info.mapArg))) +
+						"; a piece runs only its own scripts (map 0)");
 		}
 		const int lock = b.Int("locknumber", 0) ? b.Int("locknumber", 0) : info.lockArg >= 0 ? b.Int("arg" + std::to_string(info.lockArg)) : 0;
 		if (lock) c.Add("UnsupportedSpecial", true, where + ": locked special (lock " + std::to_string(lock) + "); the assembler places locks and keys");
-		if (b.Has("arg0str")) c.Add("UnsupportedSpecial", true, where + ": arg0str (named ACS script)");
+		if (b.Has("arg0str") && info.args[0] != Ref::Script) c.Add("UnsupportedSpecial", true, where + ": arg0str (named ACS script)");
 		if (info.effect == Effect::Exit) p.hasExit = true;
 	};
 	for (size_t i = 0; i < p.doc.lines.size(); ++i) checkSpecial(p.doc.lines[i], "line " + std::to_string(i));
@@ -236,8 +272,10 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		const auto& t = p.doc.things[i];
 		const int type = t.Int("type");
 		checkSpecial(t, "thing " + std::to_string(i));
-		if ((type >= 9300 && type <= 9303) || (type >= 9070 && type <= 9075))
-			c.Add("UnsupportedThing", true, "thing " + std::to_string(i) + ": type " + std::to_string(type) + " (polyobject or camera path)");
+		if (type >= 9070 && type <= 9075) c.Add("UnsupportedThing", true, "thing " + std::to_string(i) + ": type " + std::to_string(type) + " (camera path)");
+		// SkyPicker: the SkyViewpoint of its sector, by thing id (0: the sky of the map)
+		if (type == 9081 && t.Int("arg0") && !tids.count(t.Int("arg0")))
+			c.Add("DanglingReference", true, "thing " + std::to_string(i) + ": SkyPicker arg0 = " + std::to_string(t.Int("arg0")) + " has no thing id in the prefab");
 		const int cls = env.classify ? env.classify(type) : Decoration;
 		if (cls & PlayerStart)
 		{
@@ -757,6 +795,61 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 			c.Add("UnreachableArea", false, "only " + std::to_string(int(100 * reached / total)) + " % of the floor area is reachable from the connectors");
 	}
 
+	// polyobjects (FASE 1.6, part 2): each one an anchor (9300), a start spot (9301-9303) and its lines
+	// (Polyobj_StartLine or Polyobj_ExplicitLine), all with the same number
+	{
+		std::set<int> withLines;
+		for (const auto& l : p.doc.lines)
+			if (l.Int("special") == 1 || l.Int("special") == 5) withLines.insert(l.Int("arg0"));
+		for (int n : polys)
+		{
+			const int anchors = polyAnchors.count(n) ? polyAnchors[n] : 0, spots = polySpots.count(n) ? polySpots[n] : 0;
+			if (anchors != 1 || spots != 1 || !withLines.count(n))
+				c.Add("BadPolyobject", true,
+					"polyobject " + std::to_string(n) + ": " + std::to_string(anchors) + " anchors (9300) and " + std::to_string(spots) +
+						" start spots (9301-9303); it needs one of each and its lines (Polyobj_StartLine or Polyobj_ExplicitLine)");
+		}
+		for (int n : withLines)
+			if (!polys.count(n)) c.Add("BadPolyobject", true, "polyobject " + std::to_string(n) + ": lines without an anchor (9300) and a start spot (9301-9303)");
+	}
+	// the scripts of the piece (FASE 1.6, part 2)
+	if (p.HasScripts())
+	{
+		for (const auto& s : p.acs.scripts)
+		{
+			const std::string what = s.name.empty() ? "script " + std::to_string(s.number) : "script \"" + s.name + "\"";
+			if (s.type != AcsClosed)
+				c.Add("ScriptNotStarted", false,
+					what + " (" + AcsScriptTypeName(s.type) + ") is not started in the procedural map: only scripts that lines, things or other scripts run");
+			if (s.name.empty() && s.number >= AcsScriptBase)
+				c.Add("ScriptNumber", true, what + ": the numbers from " + std::to_string(AcsScriptBase) + " up are those the engine gives to the copies");
+		}
+		// the numbers of the piece stay below those of the assembled map, so that a script never takes one of the
+		// map for one of its own
+		auto high = [&](const std::set<int>& ids, const char* what, int limit) {
+			for (int v : ids)
+				if (v >= limit || v < 0)
+				{
+					c.Add("IdTooHigh", true,
+						std::string(what) + " " + std::to_string(v) + ": a piece with scripts uses numbers from 1 to " + std::to_string(limit - 1));
+					return;
+				}
+		};
+		high(tags, "sector tag", AssembledIdBase);
+		high(lineIds, "line id", AssembledIdBase);
+		high(tids, "thing id", AssembledIdBase);
+		high(polys, "polyobject", AssembledPolyBase);
+	}
+	else if (!polys.empty())
+	{
+		for (int v : polys)
+			if (v >= AssembledPolyBase || v <= 0)
+			{
+				c.Add("IdTooHigh", true, "polyobject " + std::to_string(v) + ": a piece uses polyobjects from 1 to " + std::to_string(AssembledPolyBase - 1));
+				break;
+			}
+	}
+
 	p.valid = std::none_of(p.diags.begin(), p.diags.end(), [](const Diagnostic& d) { return d.error; });
 	p.usable = p.valid && AssembledKinds.count(p.kind);
 	return p;
@@ -765,7 +858,17 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 std::vector<Prefab> LoadPrefabWad(const std::vector<uint8_t>& wad, const std::string& source, const PrefabEnv& env)
 {
 	std::vector<Prefab> out;
-	for (const auto& [name, text] : UdmfMaps(ReadWad(wad))) out.push_back(MakePrefab(source, name, text, env));
+	const auto lumps = ReadWad(wad);
+	for (size_t i = 0; i + 1 < lumps.size(); ++i)
+	{
+		if (lumps[i + 1].name != "TEXTMAP") continue;
+		const auto& d = lumps[i + 1].data;
+		// the lumps of the map up to ENDMAP: its BEHAVIOR (FASE 1.6, part 2)
+		const std::vector<uint8_t>* behavior = nullptr;
+		for (size_t k = i + 2; k < lumps.size() && lumps[k].name != "ENDMAP"; ++k)
+			if (lumps[k].name == "BEHAVIOR") behavior = &lumps[k].data;
+		out.push_back(MakePrefab(source, lumps[i].name, std::string(d.begin(), d.end()), env, behavior));
+	}
 	return out;
 }
 
@@ -983,7 +1086,25 @@ InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDo
 	info.thing = out.things.size();
 	info.lines = p.doc.lines.size();
 	info.sectors = p.doc.sectors.size();
-	std::map<int, int> tagMap, lineMap, tidMap;
+	std::map<int, int> tagMap, lineMap, tidMap, polyMap, scriptMap;
+	std::map<std::string, std::string> nameMap;
+	// a piece with scripts (FASE 1.6, part 2): a copy of its own, whose scripts get new numbers and names now, in
+	// the order of the script directory
+	std::shared_ptr<AcsCopy> acs;
+	if (p.HasScripts())
+	{
+		acs = std::make_shared<AcsCopy>();
+		acs->piece = p.map;
+		acs->copy = ++ids.acsCopy;
+		acs->behavior = p.behavior;
+		for (const auto& s : p.acs.scripts)
+			if (!s.name.empty()) nameMap[AcsUpper(s.name)] = AcsCopyName(s.name, acs->copy);
+			else if (!scriptMap.count(s.number))
+			{
+				if (ids.script > AcsScriptLimit) throw std::runtime_error("more than " + std::to_string(AcsScriptLimit - AcsScriptBase + 1) + " ACS scripts in one map");
+				scriptMap[s.number] = ids.script++;
+			}
+	}
 	auto remap = [](std::map<int, int>& m, int& next, int v) {
 		if (!v) return 0;
 		auto it = m.find(v);
@@ -1017,8 +1138,26 @@ InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDo
 			case Ref::Tag: b.SetInt(key, remap(tagMap, ids.tag, v)); break;
 			case Ref::Line: b.SetInt(key, remap(lineMap, ids.line, v)); break;
 			case Ref::Tid: b.SetInt(key, remap(tidMap, ids.tid, v)); break;
+			case Ref::Poly: b.SetInt(key, remap(polyMap, ids.poly, v)); break;
+			case Ref::Script:
+				if (a == 0 && !b.Has("arg0str") && scriptMap.count(v)) b.SetInt(key, scriptMap[v]);
+				break;
 			default: break;
 			}
+		}
+		// a named script of the piece: its name in this copy
+		if (sp.args[0] == Ref::Script && b.Has("arg0str"))
+		{
+			auto it = nameMap.find(AcsUpper(b.Str("arg0str")));
+			if (it != nameMap.end()) b.SetStr("arg0str", it->second);
+		}
+		// Polyobj_MoveTo: a point of the map, moved with the piece
+		if (sp.pointArg >= 0)
+		{
+			const std::string kx = "arg" + std::to_string(sp.pointArg), ky = "arg" + std::to_string(sp.pointArg + 1);
+			const Vec2 q = xf.Apply({b.Num(kx), b.Num(ky)});
+			b.SetInt(kx, std::llround(q.x));
+			b.SetInt(ky, std::llround(q.y));
 		}
 		if (sp.heightArg >= 0 && xf.dz != 0)
 		{
@@ -1079,6 +1218,8 @@ InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDo
 			}
 		}
 		remapIds(s, tagMap, ids.tag);
+		// the tagged sectors a script of this copy may move (the progression check, MapGeom)
+		if (acs && s.Has("id") && s.Int("id")) s.SetInt("user_uzbacs", acs->copy);
 		out.sectors.push_back(std::move(s));
 	}
 	for (Block s : p.doc.sides)
@@ -1094,6 +1235,7 @@ InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDo
 		if (l.Has("sideback")) l.SetInt("sideback", l.Int("sideback") + long(info.side));
 		remapIds(l, lineMap, ids.line);
 		remapArgs(l);
+		if (acs && FindSpecial(l.Int("special")).effect == Effect::Script) l.SetInt("user_uzbacs", acs->copy);
 		l.Erase("user_conn");
 		out.lines.push_back(std::move(l));
 	}
@@ -1103,14 +1245,29 @@ InstanceInfo Instance(const Prefab& p, const Xform& xf, IdAllocator& ids, UdmfDo
 		const Vec2 q = xf.Apply({t.Num("x"), t.Num("y")});
 		t.SetNum("x", q.x);
 		t.SetNum("y", q.y);
-		if (theta != 0) t.SetInt("angle", (t.Int("angle") + int(theta)) % 360);
+		const int type = t.Int("type");
+		// the angle of the polyobject things is the number of the polyobject (FASE 1.6, part 2)
+		if (type >= 9300 && type <= 9303) t.SetInt("angle", remap(polyMap, ids.poly, t.Int("angle")));
+		else if (theta != 0) t.SetInt("angle", (t.Int("angle") + int(theta)) % 360);
 		if (t.Int("id")) t.SetInt("id", remap(tidMap, ids.tid, t.Int("id")));
+		// SkyPicker: the SkyViewpoint of its sector, by thing id
+		if (type == 9081 && t.Int("arg0")) t.SetInt("arg0", remap(tidMap, ids.tid, t.Int("arg0")));
 		// vertex height things (1504 floor, 1505 ceiling) give an absolute height to the vertex they stand on
 		// (p_slopes.cpp: zFloor = the thing's z): they move with the prefab. The other slope things (9500-9503,
 		// 1500, 1501) measure from the sector plane and need nothing.
 		if (xf.dz != 0 && (t.Int("type") == 1504 || t.Int("type") == 1505)) t.SetNum("height", t.Num("height", 0) + xf.dz);
 		remapArgs(t);
 		out.things.push_back(std::move(t));
+	}
+	if (acs)
+	{
+		acs->tags = tagMap;
+		acs->lines = lineMap;
+		acs->tids = tidMap;
+		acs->polys = polyMap;
+		acs->scripts = scriptMap;
+		acs->names = nameMap;
+		info.acs = acs;
 	}
 	return info;
 }

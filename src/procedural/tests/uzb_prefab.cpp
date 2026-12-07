@@ -478,8 +478,19 @@ int JsonVerdicts(std::vector<std::string> args)
 {
 	const auto env = JumpEnv(args);
 	for (const auto& f : Inputs(args))
-		for (const auto& [name, text] : UdmfMaps(ReadWad(ReadFile(f))))
-			std::printf("%s\t%s\n", name.c_str(), CheckJson(name, text, env).c_str());
+	{
+		const auto lumps = ReadWad(ReadFile(f));
+		for (size_t i = 0; i + 1 < lumps.size(); ++i)
+		{
+			if (lumps[i + 1].name != "TEXTMAP") continue;
+			// the BEHAVIOR of the map, up to ENDMAP (FASE 1.6, part 2), as LoadPrefabWad
+			const std::vector<uint8_t>* behavior = nullptr;
+			for (size_t k = i + 2; k < lumps.size() && lumps[k].name != "ENDMAP"; ++k)
+				if (lumps[k].name == "BEHAVIOR") behavior = &lumps[k].data;
+			const auto& d = lumps[i + 1].data;
+			std::printf("%s\t%s\n", lumps[i].name.c_str(), CheckJson(lumps[i].name, std::string(d.begin(), d.end()), env, behavior).c_str());
+		}
+	}
 	return 0;
 }
 

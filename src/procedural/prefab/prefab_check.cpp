@@ -34,9 +34,9 @@ std::string JsonString(const std::string& s)
 // The verdict of the engine on one prefab, plus what Prefab Forge draws: the
 // connectors the validator accepted, the control sectors, and the lines between
 // the sectors reached from the first connector and the rest.
-std::string CheckJson(const std::string& name, const std::string& textmap, const PrefabEnv& env)
+std::string CheckJson(const std::string& name, const std::string& textmap, const PrefabEnv& env, const std::vector<uint8_t>* behavior)
 {
-	const Prefab p = MakePrefab("forge", name, textmap, env);
+	const Prefab p = MakePrefab("forge", name, textmap, env, behavior);
 	std::ostringstream j;
 	j << "{\"valid\":" << (p.valid ? "true" : "false") << ",\"usable\":" << (p.usable ? "true" : "false") << ",\"kind\":" << JsonString(p.kind)
 	  << ",\"zone\":" << JsonString(p.zone) << ",\"diags\":[";
