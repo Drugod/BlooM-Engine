@@ -653,11 +653,15 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 		}
 		// groups that can never be joined (2026-12-05, asked by the user): since recipe 10 the assembler places a piece
 		// with several groups only where every other group gets joined by a portal to a free connector of the piece.
-		// The same rules as Builder::TryPortal (without the room behind, which depends on the place): a portal
-		// connector is open, of one line and 32 wide; the pair has 72 of headroom (the common one on one floor, each its
-		// own on two floors) and 48 of width when the widths differ. Tried from every way in (each connector 32 wide
-		// as the joint, and the start group with none taken and one left free to grow); groups joined one by one, each freeing its other
-		// connectors. No way in joins them all: the piece is never placed (UnjoinableGroups, a warning).
+		// The same rules as Builder::TryPortal: a portal connector is open, of one line and 32 wide; the pair has 72 of
+		// headroom (the common one on one floor, each its own on two floors) and 48 of width when the widths differ.
+		// Tried from every way in (each connector 32 wide as the joint, and the start group with none taken and one
+		// left free to grow); groups joined one by one, each freeing its other connectors. No way in joins them all:
+		// the piece is never placed (UnjoinableGroups, a warning).
+		// The room behind (2026-12-06, asked by the user): the small sector behind each portal connector (48 deep,
+		// Builder::PortalSpace) must be clear of the lines of the piece itself and of the sectors behind the portals
+		// made before, and the two of a portal apart. What other pieces leave free depends on the place and is not
+		// checked here (the mass test counts it per piece). When only the room behind is missing, the message says so.
 		if (groups > 1)
 		{
 			auto portal = [&](const Connector& k) { return !k.door && k.lines.size() <= 1 && k.len >= 32; };
@@ -667,8 +671,45 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 				if (sameFloor ? std::min(k.ceil, e.ceil) - k.floor < 72 : std::min(k.ceil - k.floor, e.ceil - e.floor) < 72) return false;
 				return sameWidth || std::min(k.len, e.len) >= 48;
 			};
-			auto joins = [&](int entry, int taken, bool grow) {
+			// the middle line of the sector behind a portal connector, w wide (as Builder::PortalSpace)
+			constexpr double depth = 48; // Builder's PortalDepth
+			auto behind = [](const Connector& k, double w, Vec2& c0, Vec2& c1) {
+				const double dx = (k.b.x - k.a.x) / k.len, dy = (k.b.y - k.a.y) / k.len;
+				const double mx = (k.a.x + k.b.x) / 2 + k.n.x * depth / 2, my = (k.a.y + k.b.y) / 2 + k.n.y * depth / 2;
+				c0 = {mx - dx * w / 2, my - dy * w / 2};
+				c1 = {mx + dx * w / 2, my + dy * w / 2};
+			};
+			using Segs = std::vector<std::pair<Vec2, Vec2>>;
+			auto clear = [&](Vec2 c0, Vec2 c1, const Segs& made) {
+				for (const auto& [a, b] : p.segments)
+					if (SegmentDistance(c0, c1, a, b) < depth / 2 - 0.5) return false;
+				for (const auto& [a, b] : made)
+					if (SegmentDistance(c0, c1, a, b) < depth / 2 - 0.5) return false;
+				return true;
+			};
+			// room behind both connectors of a portal; when there is, the walls of both sectors are kept (as
+			// Builder::AddPortalToGrid) for the portals that come after
+			auto room = [&](const Connector& k, const Connector& e, Segs& made) {
+				const double w = std::min(k.len, e.len);
+				Vec2 k0, k1, e0, e1;
+				behind(k, w, k0, k1);
+				behind(e, w, e0, e1);
+				if (!clear(k0, k1, made) || !clear(e0, e1, made) || SegmentDistance(k0, k1, e0, e1) < depth + 1) return false;
+				for (const Connector* q : {&k, &e})
+				{
+					const double dx = (q->b.x - q->a.x) / q->len, dy = (q->b.y - q->a.y) / q->len;
+					const double mx = (q->a.x + q->b.x) / 2, my = (q->a.y + q->b.y) / 2;
+					const Vec2 u1{mx - dx * w / 2, my - dy * w / 2}, u2{mx + dx * w / 2, my + dy * w / 2};
+					const Vec2 q1{u1.x + q->n.x * depth, u1.y + q->n.y * depth}, q2{u2.x + q->n.x * depth, u2.y + q->n.y * depth};
+					made.push_back({u1, q1});
+					made.push_back({q1, q2});
+					made.push_back({q2, u2});
+				}
+				return true;
+			};
+			auto joins = [&](int entry, int taken, bool grow, bool space) {
 				std::vector<char> open(n, 0), linked(size_t(groups), 0);
+				Segs made;
 				linked[size_t(entry)] = 1;
 				for (size_t k = 0; k < n; ++k) open[k] = group[k] == entry && int(k) != taken;
 				for (bool more = true; more;)
@@ -681,7 +722,7 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 						{
 							if (group[k] != x) continue;
 							for (size_t e = 0; e < n; ++e)
-								if (open[e] && pair(p.conns[k], p.conns[e]))
+								if (open[e] && pair(p.conns[k], p.conns[e]) && (!space || room(p.conns[k], p.conns[e], made)))
 								{
 									linked[size_t(x)] = 1;
 									open[e] = 0;
@@ -696,14 +737,21 @@ Prefab MakePrefab(const std::string& source, const std::string& map, const std::
 				// as the start room, a connector left free for the map to grow
 				return std::all_of(linked.begin(), linked.end(), [](char v) { return v != 0; }) && (!grow || std::count(open.begin(), open.end(), 1) > 0);
 			};
-			bool any = p.startable && joins(p.startGroup, -1, true);
-			for (size_t k = 0; k < n && !any; ++k)
-				if (p.conns[k].len >= 32 && (!p.hasExit || p.conns[k].exit)) any = joins(group[k], int(k), false);
-			if (!any)
+			auto anyWay = [&](bool space) {
+				if (p.startable && joins(p.startGroup, -1, true, space)) return true;
+				for (size_t k = 0; k < n; ++k)
+					if (p.conns[k].len >= 32 && (!p.hasExit || p.conns[k].exit) && joins(group[k], int(k), false, space)) return true;
+				return false;
+			};
+			if (!anyWay(false))
 				c.Add("UnjoinableGroups", false,
 					"the groups of connectors cannot be joined to one another by portals, whichever connector the player comes in by: the assembler never "
 					"places this piece (each group needs an open connector of one line, and the group the player comes in by one free besides the joint; "
 					"72 of headroom, 48 wide when the widths differ)");
+			else if (!anyWay(true))
+				c.Add("UnjoinableGroups", false,
+					"the groups of connectors cannot be joined to one another by portals: whichever connector the player comes in by, the piece itself is "
+					"in the way of the small sector (48 deep) behind a portal connector, or those of one portal touch: the assembler never places this piece");
 		}
 		if (total > 0 && reached < 0.5 * total)
 			c.Add("UnreachableArea", false, "only " + std::to_string(int(100 * reached / total)) + " % of the floor area is reachable from the connectors");

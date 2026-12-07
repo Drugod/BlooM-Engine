@@ -126,6 +126,14 @@ struct AssembleStats
 	std::map<std::string, int> zones;
 };
 
+// How one prefab fared (2026-12-06, asked by the user, for the pieces that are seldom placed): picked by the
+// assembler, placed and kept, taken back because its groups of connectors could not all be joined by portals, and of
+// those, the times some portal had no room behind (the other pieces were in the way of its small sector).
+struct PieceTries
+{
+	int picked = 0, placed = 0, groupsBack = 0, noRoomBehind = 0;
+};
+
 struct AssembleResult
 {
 	UdmfDoc doc;
@@ -133,6 +141,7 @@ struct AssembleResult
 	int attempt = 0;
 	std::vector<std::string> failures; // one per rejected attempt
 	AssembleStats stats;
+	std::map<std::string, PieceTries> tries; // by the map name of the prefab, over every attempt
 	std::string report;
 	double ms = 0;
 };

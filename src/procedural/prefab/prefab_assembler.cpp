@@ -234,6 +234,7 @@ public:
 	bool Run(std::string& failure);
 	UdmfDoc out;
 	AssembleStats stats;
+	std::map<std::string, PieceTries> pieceTries; // how each prefab fared (AssembleResult::tries)
 	std::string details;
 
 private:
@@ -334,6 +335,22 @@ private:
 	long why[5] = {0, 0, 0, 0, 0}; // attachment refusals: direction, length, headroom, overlap, joint gap
 	long portalWhy[4] = {0, 0, 0, 0}; // portal refusals: not a portal connector (door, several lines, narrow), width, floor or headroom, no room behind
 	long groupWhy = 0; // placements taken back because a group of connectors could not be joined to its own piece
+	// a piece placed: kept when its groups of connectors are all joined, otherwise taken back (counted)
+	bool KeepIfJoined(const Prefab* p)
+	{
+		PieceTries& t = pieceTries[p->map];
+		const long space = portalWhy[3];
+		if (LinkGroups(int(rooms.size()) - 1))
+		{
+			++t.placed;
+			return true;
+		}
+		Unplace();
+		++groupWhy;
+		++t.groupsBack;
+		if (portalWhy[3] > space) ++t.noRoomBehind;
+		return false;
+	}
 	std::vector<int> sealLines; // walls left by connectors (the rest beside a joint), textured as their neighbours
 	std::vector<std::vector<int>> jointLines; // the opened lines (door lines) of each joint, room A's first
 };
@@ -698,6 +715,7 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& al
 	for (int t = 0; t < tries; ++t)
 	{
 		const Prefab* p = Pick(candidates);
+		++pieceTries[p->map].picked;
 		std::vector<int> rots = {0, 1, 2, 3};
 		if (p->noRotate) rots = {0};
 		rng.Shuffle(rots);
@@ -746,11 +764,9 @@ bool Builder::TryAttach(int room, int conn, const std::vector<const Prefab*>& al
 				const char before = rooms[size_t(room)].used[size_t(conn)];
 				Place(p, xf, zone, room, conn, ci);
 				// every other group of connectors joined to its own piece, or the piece does not go there
-				if (!LinkGroups(int(rooms.size()) - 1))
+				if (!KeepIfJoined(p))
 				{
-					Unplace();
 					rooms[size_t(room)].used[size_t(conn)] = before;
-					++groupWhy;
 					continue;
 				}
 				return true;
@@ -1753,12 +1769,11 @@ bool Builder::Run(std::string& failure)
 				}
 			}
 			const Prefab* p = Pick(open2.empty() ? list : open2);
+			++pieceTries[p->map].picked;
 			Xform xf;
 			xf.rot = p->noRotate ? 0 : rng.Below(4);
 			Place(p, xf, zone.empty() ? p->zone : zone, -1, -1, -1);
-			if (LinkGroups(0)) break;
-			Unplace();
-			++groupWhy;
+			if (KeepIfJoined(p)) break;
 		}
 	}
 	int target = opt.roomsMin > 0 ? opt.roomsMin + rng.Below(std::max(1, opt.roomsMax - opt.roomsMin + 1)) : 4 + opt.level + rng.Below(4);
@@ -2221,6 +2236,14 @@ AssembleResult Assemble(const Catalog& catalog, const AssembleOptions& options)
 		Builder b(catalog, options, attempt, attempt + 1 == std::max(1, options.attempts));
 		std::string failure;
 		const bool ok = b.Run(failure);
+		for (const auto& [name, t] : b.pieceTries)
+		{
+			PieceTries& all = result.tries[name];
+			all.picked += t.picked;
+			all.placed += t.placed;
+			all.groupsBack += t.groupsBack;
+			all.noRoomBehind += t.noRoomBehind;
+		}
 		if (ok || attempt + 1 == std::max(1, options.attempts))
 		{
 			result.doc = std::move(b.out);

@@ -50,6 +50,8 @@ El escritor UDMF/PWAD, el proveedor y el cargador de UZDoom mantienen su interfa
 
 ### Grower global en FASE 1.2.8
 
+Fase cerrada el 2026-12-06 (decisión del responsable), sustituida por el port íntegro de la 1.2.9; el código se conserva como modo experimental `obsidian-global`.
+
 `obsidian/global_grower.cpp` separa grafo, brotes y pasillos. `GrowTopology` expande el grafo del Director antes de asignar llaves, cortes y secretos. Puede reasignar una rama hoja y conservar el enlace anterior como retorno. `GrowGlobal` mantiene propietarios de semillas compartidos, hace crecer el mapa desde el inicio y confirma cada recinto al superar la comprobación de espacio. Las ranuras lógicas orientan propuestas. Las bandas físicas se usan únicamente en el modo histórico.
 
 La conexión inicial admite cuatro patrones `SPROUT_DIRECT` de Obsidian. Se comprueban las semillas focales del recinto existente, el espacio libre y la huella que debe ocupar el nuevo recinto antes de abrir el portal. Los enlaces restantes usan el adaptador de pasillos de BlooM. Este reserva tramos rectos para umbrales y desniveles y prueba extensiones y giros en la superficie compartida. Mantiene las conexiones explícitas de progresión aunque no dispongan de una colocación directa. La búsqueda se acota por ventana, propuestas, nodos y reintentos del mapa.
@@ -57,6 +59,8 @@ La conexión inicial admite cuatro patrones `SPROUT_DIRECT` de Obsidian. Se comp
 `proc_level.cpp` emite sectores, acciones y portales con el propietario real. `ValidateLevelTopology`, `ValidateQuest` y el recorrido por celdas verifican conectividad, anchuras y dependencias antes de publicar. El nuevo realizador usa el catálogo de 144 reglas de la Fase 1.2.7, con sus sectores y diagonales. El Combat Director puebla la geometría ya validada. El proveedor usa el mismo PWAD en memoria y el cargador de UZDoom. `-procedural -obsidian-native -procglobalgrower` selecciona este realizador. La opción sin `-procglobalgrower` mantiene el realizador de la fase anterior.
 
 ### Portado nativo de Obsidian en FASE 1.2.7
+
+Fase cerrada el 2026-12-06 (decisión del responsable), sustituida por el port íntegro de la 1.2.9; el código se conserva como modo experimental `obsidian-native`.
 
 `obsidian/grower.cpp` preprocesa `obsidian/rules.inc` y aplica patrones de Obsidian a una rejilla local de celdas y triángulos. Las reglas enlazan referencias de áreas, comprueban asignaciones, prueban orientaciones y conservan la conectividad. `proc_level.cpp` recibe las huellas y conserva el plan de progresión. Convierte las áreas interiores aptas en sectores transitables con cambios de material, luz y cota. En habitaciones de exploración, `obsidian/cave.cpp` aplica el autómata de siete vueltas y conserva el espacio para portales y la conectividad real de las celdas.
 

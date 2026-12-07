@@ -992,3 +992,37 @@ Estos documentos expresan el contrato vigente del proyecto. Informes históricos
 - **Efecto:** `-pride` se ignora como cualquier opción desconocida, y una configuración antigua con `ui_colors` no da error.
 - **Riesgo:** al traer actualizaciones de UZDoom, estos archivos pueden dar conflictos.
 - **Instalado:** motor recompilado en `build-runtime-phase1.5`, con copia del anterior en `build-phase16/copias/runtime-antes-quitar-banderas`. Los archivos quitados o cambiados, tal como estaban, están en `build-phase16/copias/antes-quitar-banderas`. No se realizaron commits.
+
+### Sitio detrás de los portales, uso de cada pieza y cierre de las fases 1.2.7 y 1.2.8 (2026-12-06)
+
+- **Decisiones del responsable**, registradas en [KNOWN_ISSUES.md](KNOWN_ISSUES.md):
+  - UZBloom no distribuye ACC; cada usuario consigue el suyo.
+  - La circularidad del director avanzado se aplaza hasta que el proyecto esté casi terminado.
+  - Los intentos rechazados por pocas salas se resolverán al terminar las piezas.
+  - El alineado automático sin rampas ni 3D floors y la altura libre plana se aceptan así.
+  - No habrá más comparaciones con Obsidian v20.
+- **Fases 1.2.7 y 1.2.8 cerradas**, sustituidas por el port íntegro de la 1.2.9. Sus modos `obsidian-native` y `obsidian-global` se conservan como experimentales.
+- **Validador, `UnjoinableGroups`:** comprueba también el sitio de detrás de cada conector del portal, con la misma cuenta que `Builder::PortalSpace`:
+  - el sector de 48 de fondo no puede tocar las líneas de la propia pieza ni los sectores de los portales anteriores;
+  - los dos sectores de un portal no pueden tocarse.
+
+  Si los grupos se pueden emparejar pero falta ese sitio, el mensaje lo dice («the piece itself is in the way...»). Lo que ocupan las demás piezas no se puede saber al validar.
+- **Ensamblador:** cuenta, para cada pieza y en todos los intentos de un mapa (`AssembleResult::tries`):
+  - las veces que se eligió y que se colocó;
+  - las que se quitó porque sus grupos no se unían, y de ellas, las que fallaron por falta de sitio detrás de un portal.
+
+  Los mapas no cambian: los informes masivos son idénticos a los de la receta 10.
+- **`uzb_prefab mass`:** nuevo apartado «Uso de cada pieza», con una tabla por pieza y la lista de las que se retiran más de la mitad de las veces que caben o nunca llegan a un mapa verificado.
+- **Prefab Forge:** traducción del mensaje nuevo, explicación ampliada del aviso y apartado 7 del manual; validador WebAssembly recompilado.
+- **Hallazgo:** la copia de prueba `prefabs-groups.wad` (un MAP02 antiguo con la línea 52 marcada) da ahora el aviso. Es correcto: su línea 55 ocupa el sitio de detrás del conector 52, el único de su grupo, y el ensamblador no llega a colocar la pieza en 896 mapas. Se actualizó la prueba r50 de Prefab Forge, que esperaba que no hubiera aviso. El MAP02 actual del responsable no tiene ese problema.
+- **Instalado:** motor en `build-runtime-phase1.5`.
+- **Copias de seguridad:**
+  - fuentes y documentos anteriores en `build-phase16/copias/motor-antes-sitio-detras` y `docs-antes-decisiones`;
+  - motor anterior en `runtime-antes-sitio`;
+  - Forge en `forge-fuentes-antes-sitio`, `index.antes-sitio.html` e `index.antes-editor.antes-sitio.html`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Alineado de Prefab Forge probado por el responsable (2026-12-07)
+
+- El responsable probó `Ctrl+A` y `Ctrl+D` en la vista 3D sobre paredes, suelos y techos y lo dio por correcto. Queda cerrado. Siguen sin prueba manual el panel de propiedades, los papeles automáticos y `BlockedExit`.
+- El responsable abrió también el lanzador sin banderas y se ve bien. Queda cerrado.

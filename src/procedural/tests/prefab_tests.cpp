@@ -817,11 +817,11 @@ void TestAuthorChoices()
 // with connectors north, east and south (b); the case of a piece with one connector on one side and three on the
 // other that do not reach each other. Connector letters as in Room (lowercase: a door). floorB: the floor of B (a pit
 // below A when negative).
-std::string Split(const std::string& aw, const std::string& b, int floorB = 0)
+std::string Split(const std::string& aw, const std::string& b, int floorB = 0, int gap = 64)
 {
 	std::ostringstream t;
 	t << "namespace = \"zdoom\";\nthing { x = 128; y = 128; type = 32740; user_kind = \"room\"; user_zone = \"doom\"; }\n";
-	for (int x0 : {0, 320})
+	for (int x0 : {0, 256 + gap})
 		t << "vertex { x = " << x0 << ".0; y = 0.0; }\nvertex { x = " << x0 << ".0; y = 256.0; }\nvertex { x = " << x0 + 256 << ".0; y = 256.0; }\nvertex { x = "
 		  << x0 + 256 << ".0; y = 0.0; }\n";
 	const char* side[4] = {"W", "N", "E", "S"};
@@ -1028,6 +1028,56 @@ void TestPortals()
 	Expect(!HasCode(split, "UnjoinableGroups") && !HasCode(MakePrefab("t", "PIT", LedgePit(), {}), "UnjoinableGroups"), "groups: joinable pieces have no UnjoinableGroups");
 	// one connector on each side: the way in takes the only connector of its group, nothing is left for the portal
 	Expect(HasCode(MakePrefab("t", "P11", Split("W", "E"), {}), "UnjoinableGroups"), "groups: one connector in each group is never joined");
+	// the room behind (2026-12-06): the second room 32 away, its only connector facing the first one. The pair is
+	// good but the sector behind it would cross the wall of the first room: never joined, and the message says why
+	{
+		auto message = [](const Prefab& q) {
+			for (const auto& d : q.diags)
+				if (d.code == "UnjoinableGroups") return d.message;
+			return std::string();
+		};
+		const Prefab near = MakePrefab("t", "PNEAR", Split("WN", "W", 0, 32), {}), far = MakePrefab("t", "PFAR", Split("WN", "W"), {});
+		Expect(near.valid && near.groups == 2 && message(near).find("in the way") != std::string::npos, "groups: no room behind the portal: UnjoinableGroups says so");
+		Expect(!HasCode(far, "UnjoinableGroups"), "groups: the same piece 64 apart has room behind");
+		Expect(message(MakePrefab("t", "P11", Split("W", "E"), {})).find("in the way") == std::string::npos, "groups: no pair at all keeps the first message");
+		// the assembler agrees: the near piece is picked but never placed (each time taken back, with no room behind a
+		// portal), the far one goes in the verified maps; the counts per piece (AssembleResult::tries) say so
+		std::string exitRoom = Room("room", "doom", 256, 192, "S", 0, 128, "", "exit");
+		exitRoom.replace(exitRoom.find("v1 = 1; v2 = 2; sidefront = 1; blocking = true;"), 47, "v1 = 1; v2 = 2; sidefront = 1; blocking = true; special = 243; playeruse = true;");
+		AssembleOptions o = ParseAssembleOptions({{"rooms", "3-3"}, {"hallways", "0"}, {"corridors", "0"}, {"exitwall", "STARTAN2"}, {"exitswitch", "SW1EXIT"}});
+		int nearUsed = 0, farUsed = 0, verified = 0;
+		PieceTries nearTries, farTries;
+		for (const auto* name : {"PNEAR", "PFAR"})
+		{
+			const bool isNear = std::string(name) == "PNEAR";
+			const Catalog cat = MakeCatalog({MakePrefab("t", name, Split("WN", "W", 0, isNear ? 32 : 64), {}), MakePrefab("t", "R1", Room("room", "doom", 256, 256, "WNES", 0, 128), {}),
+				MakePrefab("t", "X1", exitRoom, {})});
+			for (uint64_t seed = 1; seed <= 16; ++seed)
+			{
+				o.seed = seed;
+				const auto a = Assemble(cat, o);
+				verified += a.ok;
+				if (a.ok)
+					for (const auto& piece : a.stats.pieces) (isNear ? nearUsed : farUsed) += piece == name;
+				if (a.tries.count(name))
+				{
+					PieceTries& t = isNear ? nearTries : farTries;
+					t.picked += a.tries.at(name).picked;
+					t.placed += a.tries.at(name).placed;
+					t.groupsBack += a.tries.at(name).groupsBack;
+					t.noRoomBehind += a.tries.at(name).noRoomBehind;
+				}
+			}
+		}
+		Expect(verified == 32, "groups: the maps with either piece are verified");
+		Expect(nearUsed == 0 && farUsed > 0, "groups: the assembler never places the piece without room behind, and places the other");
+		Expect(nearTries.picked > 0 && nearTries.placed == 0 && nearTries.groupsBack > 0 && nearTries.noRoomBehind == nearTries.groupsBack,
+			"groups: the counts per piece: picked, never placed, every time taken back for want of room behind");
+		Expect(farTries.placed > 0, "groups: the counts per piece: the far piece placed");
+		std::printf("  room behind: %d verified maps; near piece picked %d, placed %d, taken back %d (no room behind %d); far piece picked %d, placed %d, "
+					"%d copies in the maps\n",
+			verified, nearTries.picked, nearTries.placed, nearTries.groupsBack, nearTries.noRoomBehind, farTries.picked, farTries.placed, farUsed);
+	}
 	run(doors, 40, false, w2, p2, c2, ok2);
 	Expect(ok2 == 40 && w2 == 0 && c2 == 0, "portals: a piece whose groups cannot be joined is not placed; the maps verified");
 	// the other group 64 units higher: until recipe 8 it was closed (no free connector at its height); since recipe 9

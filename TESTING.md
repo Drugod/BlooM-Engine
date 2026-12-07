@@ -2001,4 +2001,27 @@ Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda
   - `uzbloom.exe -iwad wads/Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto;
   - con `-pride rainbow -norun`, también 1337: la opción ya no existe y se ignora.
 - **Búsqueda:** `git grep -i "pride|ui_colors|ui_color_mix|prideColors"` solo encuentra palabras de otros idiomas en las traducciones y el comentario del cambio.
-- **Límites:** el lanzador no se ha abierto para verlo; no lo ha probado aún el responsable.
+- **Prueba del responsable (2026-12-07):** abrió el lanzador y se ve bien, solo con el logotipo. Cerrado.
+
+### Sitio detrás de los portales y uso de cada pieza (2026-12-06)
+
+- **`prefab_tests`** (`build-phase15-tests`, Release): todas pasan.
+  - La segunda sala a 32 unidades, con su único conector mirando a la primera (`Split("WN","W",0,32)`): da `UnjoinableGroups` con el mensaje del sitio de detrás. La misma pieza a 64 no da el aviso. Una pieza sin ninguna pareja (`Split("W","E")`) conserva el primer mensaje.
+  - Ensamblador, 16 semillas por pieza: 32 de 32 mapas verificados.
+    - La pieza a 32 se elige 50 veces, no se coloca nunca y se retira 90 veces, todas por falta de sitio detrás.
+    - La pieza a 64 se coloca 14 veces y aparece 14 veces en los mapas.
+- **`uzb_prefab check sitio-test.wad`** (las tres piezas anteriores): el aviso sale en MAP01 (mensaje del sitio) y en MAP03 (primer mensaje), y no en MAP02. Con los prefabs del responsable (`user1505.wad`, igual byte a byte al `prefabs.wad` actual de su `bloom.pk3`) y con la copia fija no sale en ninguna pieza.
+- **`uzb_prefab mass --procinfo build-phase15/bloom-procinfo/procinfo.txt --seeds 128 --maps 7`:**
+  - Prefabs del responsable: 896/896 verificados. El informe, salvo el apartado nuevo y los tiempos, es idéntico al de la receta 10: los mapas no cambian.
+    - Uso de cada pieza: MAP02, la de dos grupos, cabe en 2.149 posiciones, se coloca en 418 y se retira en 1.731 (80 %), todas por falta de sitio detrás de un portal; llega a 383 mapas.
+    - Ninguna otra pieza se retira por sus grupos.
+  - Copia fija: 896/896; ninguna pieza se retira por sus grupos. MAP06 y MAP10 aparecen en la lista porque nunca llegan a un mapa verificado: se eligen, pero nunca caben en ningún hueco.
+- **Tiempo:** la versión anterior y la nueva, ejecutadas alternándolas, dan medias de 74 y 67 ms y luego de 67 y 65 ms, con máximos de 333/369 ms y 200/192 ms. La variación es del equipo; el recuento no añade un coste medible.
+- **Paridad del validador** (`node parity.js uzb-validator-r11.js uzb_prefab.exe sitio-test.wad unjoin-test.wad user1505.wad fix.wad`): 35 prefabs, 35 veredictos idénticos.
+- **Regresión de Prefab Forge** (`regress.sh`): 429 correctas y 0 fallos en las 20 pruebas.
+  - En la primera pasada, hecha mientras se compilaba el motor, r37 (20 fallos), r39 (1) y r42 (bloqueada) fallaron por la carga del equipo. Repetidas a solas: 68/68, 59/59 y 11/11, como el 2026-12-05.
+  - r50 tuvo un fallo real de expectativa: la copia de prueba `prefabs-groups.wad` (MAP02 con la línea 52 marcada otra vez) da ahora `UnjoinableGroups` con el mensaje del sitio de detrás, porque la línea 55 de la propia pieza está a menos de 32 unidades detrás del conector 52, único de su grupo. El ensamblador lo confirma: con ese WAD, 896/896 verificados; MAP02 cabe en 15.635 posiciones y no se coloca en ninguna, siempre por falta de sitio detrás. Se cambió la prueba para que espere el aviso; repetida, 11/11. El MAP02 actual del responsable no tiene ese problema.
+- **Motor:** recompilado e instalado en `build-runtime-phase1.5`. `uzbloom.exe -iwad wads\Doom2.wad -procedural -seed 12345 -norun` termina con 1337, el código previsto. En Bash ese código sale como 57 (módulo 256); se comprobó con `Start-Process -PassThru` de PowerShell.
+- **Límites:**
+  - el validador no puede saber qué dejan libre las demás piezas; eso solo lo mide la prueba masiva con un catálogo concreto;
+  - el responsable aún no lo ha probado.

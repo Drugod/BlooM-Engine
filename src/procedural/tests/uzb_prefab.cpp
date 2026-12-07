@@ -557,6 +557,8 @@ int Mass(std::vector<std::string> args)
 	double msSum = 0, msMax = 0;
 	std::map<std::string, int> causes;
 	std::map<std::string, double> sums;
+	std::map<std::string, PieceTries> tries; // how each piece fared, over every attempt (2026-12-06)
+	std::map<std::string, int> inMaps;		 // its copies in the verified maps
 	std::vector<std::string> failed;
 	for (int s = 0; s < seeds; ++s)
 		for (int m = 1; m <= maps; ++m)
@@ -578,6 +580,16 @@ int Mass(std::vector<std::string> args)
 				cause = cause.substr(0, cause.find_first_of("0123456789(") == std::string::npos ? cause.size() : cause.find_first_of("0123456789("));
 				++causes[cause];
 			}
+			for (const auto& [name, t] : r.tries)
+			{
+				PieceTries& all = tries[name];
+				all.picked += t.picked;
+				all.placed += t.placed;
+				all.groupsBack += t.groupsBack;
+				all.noRoomBehind += t.noRoomBehind;
+			}
+			if (r.ok)
+				for (const auto& name : r.stats.pieces) ++inMaps[name];
 			if (!r.ok) failed.push_back("seed " + std::to_string(o.seed) + " map " + std::to_string(m) + ": " + (r.failures.empty() ? "?" : r.failures.back()));
 			const auto& st = r.stats;
 			sums["rooms"] += st.rooms;
@@ -632,6 +644,38 @@ int Mass(std::vector<std::string> args)
 	md << "- Medias por mapa:";
 	for (const auto& [k, v] : sums) md << " " << k << " " << v / std::max(1, total) << ";";
 	md << "\n";
+	// each room and hallway of the catalog: how often the assembler picked it, fitted it in a gap (placed it), kept it
+	// or took it back because its groups of connectors could not be joined (and of those, with no room behind a
+	// portal), and its copies in the verified maps. Most picks fail for the shape of the gap, as for any piece; the
+	// groups are the trouble of a piece taken back in more than half of the places it fitted (8 at least), and a
+	// piece picked but never in a verified map is listed too
+	{
+		std::vector<std::string> names;
+		for (const auto& p : c.prefabs)
+			if (p.usable && (p.IsRoom() || p.IsLink()) && p.source != "uzbloom") names.push_back(p.map);
+		std::sort(names.begin(), names.end());
+		names.erase(std::unique(names.begin(), names.end()), names.end());
+		std::vector<std::string> seldom;
+		md << "\n## Uso de cada pieza\n\n";
+		md << "Elegida: veces que el ensamblador la escogió para un hueco; en cada una prueba varias posiciones y giros, y casi siempre la forma del "
+			  "hueco no deja ponerla, como a cualquier pieza. Cabía: posiciones en que se pudo poner. De ellas, colocada: se quedó puesta; retirada por "
+			  "grupos: se quitó porque sus grupos de conectores no se podían unir con portales, y sin sitio detrás: de esas, cuando algún portal no "
+			  "tenía sitio para su pequeño sector de detrás. Todos los intentos cuentan, también los de mapas rechazados.\n\n";
+		md << "| Pieza | Elegida | Cabía | Colocada | Retirada por grupos | Sin sitio detrás | En mapas verificados |\n|---|---:|---:|---:|---:|---:|---:|\n";
+		for (const auto& name : names)
+		{
+			const PieceTries t = tries.count(name) ? tries[name] : PieceTries{};
+			const int used = inMaps.count(name) ? inMaps[name] : 0, fit = t.placed + t.groupsBack;
+			md << "| " << name << " | " << t.picked << " | " << fit << " | " << t.placed << " | " << t.groupsBack << " | " << t.noRoomBehind << " | " << used
+			   << " |\n";
+			if ((fit >= 8 && t.groupsBack * 2 > fit) || (t.picked > 0 && used == 0))
+				seldom.push_back(name + " (" + std::to_string(fit ? 100 * t.groupsBack / fit : 0) + " % retirada)");
+		}
+		md << "\n- Piezas con problemas por sus grupos (retiradas más de la mitad de las veces que cabían) o que nunca llegan a un mapa verificado: ";
+		if (seldom.empty()) md << "ninguna";
+		for (size_t i = 0; i < seldom.size(); ++i) md << (i ? ", " : "") << seldom[i];
+		md << "\n";
+	}
 	if (!failed.empty())
 	{
 		md << "- Mapas no verificados (primeros 20):\n";
