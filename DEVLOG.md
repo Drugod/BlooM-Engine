@@ -1056,3 +1056,14 @@ Pedida por el responsable («completa la fase 1.6 parte 2 mientras yo sigo con l
 - **Pruebas:** `TestLowConnector` en `prefab_tests`.
 - **Copias de seguridad:** `build-phase16/copias/antes-conector-bajo` (fuentes y documentos) y `runtime-antes-conector-bajo` (motor anterior).
 - **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.
+
+### Prefab Forge: zonas de cualquier mod (2026-12-08)
+
+- **Petición del responsable:** que la zona de las piezas no se limite a las de BlooM. El motor ya aceptaba cualquier nombre (`user_zone`, `overlay.<zona>`), pero Prefab Forge solo ofrecía `doom`, `blood` y `neutral`, y ponía `doom` a toda pieza nueva.
+- **Cambio** (`scratchpad/forge/new/zones.js`, incluido por `build.py`):
+  - el campo Zona ofrece las zonas de la colección y las del `PROCINFO` del archivo abierto, más «otra…»;
+  - el `PROCINFO` se busca como lump en un WAD y como `procinfo.*` en la raíz de un PK3, leyendo por partes;
+  - una pieza nueva toma la zona de la última de la colección, si no la primera del `PROCINFO`, y si no `neutral`;
+  - la zona se guarda en minúsculas y sin espacios ni comas; manual actualizado.
+- **Copias de seguridad:** `build-phase16/copias/forge-antes-zonas`.
+- **Verificado** (detalle en [TESTING.md](TESTING.md)). No se realizaron commits.

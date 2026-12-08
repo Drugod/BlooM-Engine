@@ -2077,3 +2077,20 @@ Fallo del validador encontrado y corregido: `sideback = -1` contaba como segunda
 - **Límites:**
   - con la receta 12, los mapas de una misma semilla vuelven a ser otros y las partidas guardadas con la receta 11 no corresponden;
   - el responsable aún no lo ha probado.
+
+### Prefab Forge: zonas de cualquier mod (2026-12-08)
+
+- **Cambio:** el campo Zona del editor era una lista fija (`doom`, `blood`, `neutral`) y toda pieza nueva empezaba en `doom`. Ahora ofrece las zonas de la colección y las del `PROCINFO` del archivo abierto, más «otra…» para escribir una nueva. El motor ya admitía cualquier nombre.
+- **`cdp57`** (Chrome sin ventana, `scratchpad/forge/cdp57.js`): 24 correctas y ninguna fallida.
+  - Con `bloom.pk3`, las zonas de su `PROCINFO` son `doom` y `blood`, y la lista ofrece además `neutral` y «otra…».
+  - Elegir otra zona la cambia en la marca 32740 y deja el proyecto sin guardar.
+  - «otra…» muestra un cuadro de texto con el cursor dentro. «Castillo» e Intro dan `castillo`, que la lista pasa a ofrecer; el validador del motor y la comprobación local no dan `BadZone`.
+  - «dos x» no se acepta: la barra de estado dice por qué y la zona no cambia. Escape cancela. La Q escrita en el cuadro no abre la vista 3D.
+  - «Exportar WAD» escribe `user_zone = "castillo"`.
+  - WAD con un lump `PROCINFO` (`zones` «Nieve:1, cripta:2, dos palabras:1», `overlay.lava`, `overlay.cripta` y líneas comentadas): da `nieve`, `cripta` y `lava`. Sin colección, una pieza nueva toma `nieve`.
+  - PK3 con `procinfo.txt` en la raíz y otro en `docs/`: solo cuenta el de la raíz.
+  - WAD sin `PROCINFO`: ninguna zona del archivo; una pieza nueva sin colección es `neutral`.
+  - El manual lo explica en castellano; no hay errores de consola.
+  - Una primera pasada falló porque seguía abierto el Chrome sin ventana de una ejecución interrumpida, con el mismo puerto y perfil. Se cerraron solo esos procesos (los que usaban el perfil `r_z57`) y la prueba se repitió.
+- **Regresión de Prefab Forge** (`regress.sh`, 22 pruebas con `cdp57`): 470 correctas y ninguna fallida.
+- **Límites:** las zonas del `PROCINFO` se leen al abrir el archivo; un `PROCINFO` cargado desde otro PK3 que el motor cargue después no se ve. El responsable aún no lo ha probado.

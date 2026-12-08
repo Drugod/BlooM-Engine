@@ -85,6 +85,8 @@ Para regenerar el validador integrado tras cambiar el código del motor: python 
 
 Si el validador se cierra (su ventana minimizada), la página lo dice y se reconecta sola en unos segundos cuando vuelves a abrir PrefabForge.bat; no hace falta recargarla ni pierdes la colección.
 
+Zona de la pieza (user_zone): desde el 2026-12-08 es cualquier palabra sin espacios ni comas, no solo doom, blood o neutral; los nombres los decide el mod. La lista del editor ofrece las zonas de las piezas de la colección y las del PROCINFO del archivo abierto (el lump PROCINFO de un WAD o el procinfo.txt de la raíz de un PK3: sus «zones» y sus claves «overlay.<zona>»); «otra…» deja escribir una nueva (Intro la acepta, Escape la cancela). Una pieza nueva toma la zona de la última pieza de la colección; si no hay ninguna, la primera del PROCINFO, y si tampoco, neutral.
+
 Validación al momento:
 - Cada prefab se comprueba con las reglas del motor (incluido si se puede recorrer) al añadirlo y con cada cambio: tipo, zona, rol, conectores, marcas.
 - El panel VALIDATION muestra el veredicto (VÁLIDO o RECHAZADO), qué significa cada error y cómo corregirlo.
